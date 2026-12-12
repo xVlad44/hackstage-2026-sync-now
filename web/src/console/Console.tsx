@@ -438,8 +438,8 @@ export function CatalogueSection({
       <h2 id="cn-cat-h">Gata de licențiat?</h2>
       <p className="cn-sub">
         {songs && songs.length
-          ? `${fmtInt(clear)} din ${fmtInt(songs.length)} ${plural(songs.length, "piesă are", "piese au", "de piese au")} drepturile clare. Doar acestea sunt oferite clienților.`
-          : "Doar piesele cu drepturile clare sunt oferite clienților."}
+          ? `${fmtInt(clear)} din ${fmtInt(songs.length)} ${plural(songs.length, "piesă are", "piese au", "de piese au")} drepturile clare. Doar acestea sunt oferite clienților. Stare exemplu, pentru demo.`
+          : "Doar piesele cu drepturile clare sunt oferite clienților. Stare exemplu, pentru demo."}
       </p>
       {!songs && !res.failed && <Notice><p>Încărcăm catalogul.</p></Notice>}
       {!songs && res.failed && (
@@ -507,7 +507,7 @@ export function RulesSection({
   return (
     <section className="cn-section" aria-labelledby="cn-rules-h">
       <h2 id="cn-rules-h">Regulile artiștilor</h2>
-      <p className="cn-sub">Ce categorii refuză fiecare artist și ce parte din fiecare preț exemplu îi revine.</p>
+      <p className="cn-sub">Ce categorii refuză fiecare artist și ce parte din fiecare preț exemplu îi revine. Reguli exemplu pentru demo, nu pozițiile reale ale artiștilor.</p>
       {!songs && !res.failed && <Notice><p>Încărcăm regulile artiștilor.</p></Notice>}
       {!songs && res.failed && (
         <Notice>

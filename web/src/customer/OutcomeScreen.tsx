@@ -39,7 +39,7 @@ export default function OutcomeScreen({
           </p>
         </header>
         <Notice tone="accent" title={refusalText(sale.refusal_reason)}>
-          <p className="label">Regula vine de la artist și se aplică oricărui client din această categorie.</p>
+          <p className="label">Regula vine de la artist și se aplică oricărui client din această categorie. În acest demo, regulile sunt exemple.</p>
         </Notice>
         <div className="actions">
           {hasOther ? (

@@ -13,6 +13,11 @@ Folders and who owns them:
 | `api/`, `web/` | C | HTTP API, customer flow, price grid, rules, draft licence, label console |
 | `data/` | shared | Media and JSON. Never committed: the organiser's files stay out of git (Art. 9.3, 9.4) |
 
+**UI ownership since 12 Dec, about 12:15 (Vlad): Fineas does the UI work.** `web/` (the phone flow and the console)
+and the look of `api/templates/` are his. Vlad's Claude window no longer edits them; it keeps the engine
+(`songbrain/`, `cutter/`, `sync/`, the API) and tells Fineas when an endpoint or a field changes. Open UI points
+are listed in `docs/ui-open-points.md`.
+
 ## 1. SongAnalysis (A writes, B and C read): `songs/<song_id>/analysis.json`
 
 ```json
