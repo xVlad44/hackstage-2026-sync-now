@@ -37,6 +37,8 @@ export default function UseScreen({
   const [sendError, setSendError] = useState<string | null>(null)
   const sendAbort = useRef<AbortController | null>(null)
   const nameId = useId()
+  const nameRef = useRef<HTMLInputElement>(null)
+  const [nameMissing, setNameMissing] = useState(false)
   const songId = song.candidate.song_id
   const noPlatform = use.platforms.length === 0
 
@@ -70,6 +72,12 @@ export default function UseScreen({
 
   const submit = async () => {
     if (noPlatform || sending) return
+    if (!customerName.trim()) {
+      setNameMissing(true)
+      nameRef.current?.focus({ preventScroll: true })
+      nameRef.current?.scrollIntoView({ block: 'center' })
+      return
+    }
     setSending(true)
     setSendError(null)
     const ac = new AbortController()
@@ -94,6 +102,32 @@ export default function UseScreen({
           pentru {categoryLabel.toLowerCase()}.
         </p>
       </header>
+
+      <div className="field">
+        <label className="label" htmlFor={nameId}>
+          Numele mărcii
+        </label>
+        <input
+          id={nameId}
+          ref={nameRef}
+          aria-invalid={nameMissing}
+          className="input"
+          type="text"
+          autoComplete="organization"
+          maxLength={80}
+          value={customerName}
+          placeholder="ex. Cafea Exemplu"
+          onChange={(e) => {
+            setNameMissing(false)
+            onCustomerName(e.target.value)
+          }}
+        />
+        {nameMissing && (
+          <p className="label" role="alert">
+            Scrie numele mărcii. Apare pe licența draft.
+          </p>
+        )}
+      </div>
 
       <ChipMulti legend="Platforme" options={options.platforms} values={use.platforms} onChange={(platforms) => set({ platforms })} />
       {noPlatform && <p className="label">Alege cel puțin o platformă.</p>}
@@ -125,48 +159,6 @@ export default function UseScreen({
         value={String(use.months)}
         onChange={(m) => set({ months: Number(m) })}
       />
-
-      <div className="field">
-        <label className="label" htmlFor={nameId}>
-          Numele mărcii (opțional)
-        </label>
-        <input
-          id={nameId}
-          className="input"
-          type="text"
-          autoComplete="organization"
-          maxLength={80}
-          value={customerName}
-          placeholder="ex. Cafea Exemplu"
-          onChange={(e) => onCustomerName(e.target.value)}
-        />
-      </div>
-
-      <section className="panel price" aria-live="polite" aria-label="Preț exemplu">
-        <p className="label">Preț exemplu</p>
-        {quote.state === 'error' ? (
-          <>
-            <p>Nu am putut calcula prețul exemplu: {quote.message}</p>
-            <button type="button" className="btn btn-secondary" onClick={() => setRetry((n) => n + 1)}>
-              Încearcă din nou
-            </button>
-          </>
-        ) : noPlatform ? (
-          <p className="label">Alege o platformă ca să vezi un preț exemplu.</p>
-        ) : shown ? (
-          <>
-            <p className="price-amount num">{money(shown.price.amount, shown.price.currency)}</p>
-            <p className="label">
-              {quote.state === 'loading' ? 'Recalculăm prețul exemplu' : 'exemplu, nu o ofertă; licența este draft'}
-            </p>
-          </>
-        ) : (
-          <p className="label" role="status">
-            Calculăm prețul exemplu
-          </p>
-        )}
-      </section>
-
       {sendError && (
         <Notice tone="accent" title="Cererea nu a ajuns la casa de discuri.">
           <p className="label">{sendError}</p>
@@ -174,6 +166,27 @@ export default function UseScreen({
       )}
 
       <div className="actions">
+        <section className="price-row" aria-live="polite" aria-label="Preț exemplu">
+          {quote.state === 'error' ? (
+            <>
+              <span className="label">Nu am putut calcula prețul exemplu: {quote.message}</span>
+              <button type="button" className="btn btn-secondary" onClick={() => setRetry((n) => n + 1)}>
+                Încearcă din nou
+              </button>
+            </>
+          ) : noPlatform ? (
+            <span className="label">Alege o platformă ca să vezi un preț exemplu.</span>
+          ) : shown ? (
+            <>
+              <span className="label">{quote.state === 'loading' ? 'Recalculăm prețul exemplu' : 'Preț exemplu'}</span>
+              <span className="price-amount num">{money(shown.price.amount, shown.price.currency)}</span>
+            </>
+          ) : (
+            <span className="label" role="status">
+              Calculăm prețul exemplu
+            </span>
+          )}
+        </section>
         <button
           type="button"
           className="btn btn-primary"
@@ -182,7 +195,7 @@ export default function UseScreen({
         >
           {sending ? 'Trimitem cererea' : 'Cere licența'}
         </button>
-        <p className="label hint">Primești o licență draft. Prețul este un exemplu.</p>
+        <p className="label hint">Primești o licență draft, nu o ofertă. Prețul este un exemplu.</p>
       </div>
     </main>
   )

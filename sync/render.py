@@ -425,7 +425,7 @@ def _audio_input(cut: dict, length: float) -> tuple[list[str], str, str | None]:
 
 
 def _encoders() -> list[list[str]]:
-    vt = ["-c:v", "h264_videotoolbox", "-b:v", "9M", "-maxrate", "14M", "-bufsize", "14M",
+    vt = ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-maxrate", "9M", "-bufsize", "12M",
           "-profile:v", "high", "-allow_sw", "1"]
     x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-profile:v", "high"]
     return [vt, x264]

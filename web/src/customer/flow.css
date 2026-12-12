@@ -588,3 +588,24 @@
     padding-top: calc(var(--gutter) * 2);
   }
 }
+
+/* Segmented buttons never break a word in two ("Români / a"); a long label wraps between words. */
+.seg {
+  padding-inline: calc(var(--space) * 2);
+  text-align: center;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+}
+
+/* The example price sits in the sticky bar so it stays in view while the options change. */
+.price-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--space) * 2) calc(var(--space) * 3);
+}
+.price-row .price-amount {
+  font-size: 24px;
+}

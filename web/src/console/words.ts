@@ -39,7 +39,9 @@ const CATEGORY: Record<string, string> = {
 const PLATFORM: Record<string, string> = {
   tiktok: "TikTok",
   instagram: "Instagram",
+  instagram_reels: "Instagram",
   youtube: "YouTube",
+  youtube_shorts: "YouTube Shorts",
   facebook: "Facebook",
   snapchat: "Snapchat",
 };
