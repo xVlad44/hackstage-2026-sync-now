@@ -6,4 +6,10 @@ The submission has to list every library, dataset and AI tool, and what was AI-a
 |---|---|---|
 | Claude Code (Anthropic) | all code | The code in this repo was written at the event with AI coding agents, directed and reviewed by the team |
 | FFmpeg | sync, cutter, tools | Decoding, cutting, rendering |
-| NumPy, SoundFile | tools, songbrain | Audio arrays and files |
+| NumPy, SoundFile | tools, songbrain, cutter | Audio arrays and files |
+| librosa, SciPy | songbrain | Beat tracking, bar phase, sections, spectral features |
+| FastAPI, Uvicorn, python-multipart | api | HTTP server and uploads |
+| Jinja2 | api | The draft licence page |
+| segno | api | QR code for the licence page |
+| SQLite (Python standard library) | api | Sales |
+| ElevenLabs forced alignment (optional, off without a key) | songbrain/lyrics.py | Word timings from lyrics. Not used so far |

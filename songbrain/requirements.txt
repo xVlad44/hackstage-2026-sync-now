@@ -1,0 +1,7 @@
+# songbrain/analyze.py, features.py, lyrics.py (all already in the shared .venv; nothing extra installed)
+numpy
+scipy
+librosa>=1.0
+soundfile
+httpx
+# system: ffmpeg on PATH (decoding any audio format; soundfile is the fallback for wav/flac)
