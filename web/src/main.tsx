@@ -1,0 +1,48 @@
+import { StrictMode, Suspense, lazy } from 'react'
+import { createRoot } from 'react-dom/client'
+import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
+import './theme.css'
+import CustomerFlow from './customer/CustomerFlow'
+
+const Console = lazy(() => import('./console/Console'))
+
+function Loading({ what }: { what: string }) {
+  return (
+    <p className="label" role="status" style={{ padding: 'var(--gutter)' }}>
+      {what}
+    </p>
+  )
+}
+
+function NotFound() {
+  return (
+    <main style={{ padding: 'var(--gutter)', display: 'grid', gap: 'var(--gap)' }}>
+      <h1>Pagina nu există</h1>
+      <p>
+        <Link to="/">Înapoi la început</Link>
+      </p>
+    </main>
+  )
+}
+
+const root = document.getElementById('root')
+if (!root) throw new Error('#root missing in index.html')
+
+createRoot(root).render(
+  <StrictMode>
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<CustomerFlow />} />
+        <Route
+          path="/console/*"
+          element={
+            <Suspense fallback={<Loading what="Deschidem consola" />}>
+              <Console />
+            </Suspense>
+          }
+        />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </BrowserRouter>
+  </StrictMode>,
+)

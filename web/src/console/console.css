@@ -1,0 +1,556 @@
+/* Label console. Only DESIGN.md tokens (set on :root by the shell); no raw colours here. */
+
+.cn {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 24px var(--gutter-console) 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  color: var(--ink);
+  background: var(--bg);
+  font-family: var(--body);
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.cn h1,
+.cn h2 {
+  font-family: var(--display);
+  font-weight: 700;
+  margin: 0;
+}
+.cn h1 {
+  font-size: 28px;
+  line-height: 1.15;
+}
+.cn h2 {
+  font-size: 20px;
+  line-height: 1.2;
+}
+.cn p {
+  margin: 0;
+}
+.cn ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cn-sub {
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 4px;
+  max-width: 72ch;
+}
+.cn-muted {
+  color: var(--muted);
+}
+.cn-strong {
+  font-weight: 600;
+}
+.cn-small {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.cn-label {
+  display: block;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.cn-num {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+}
+.cn-id {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.cn-r {
+  text-align: right;
+}
+.cn-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* header */
+.cn-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.cn-live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  font-size: 14px;
+  max-width: 320px;
+}
+.cn-live .cn-small {
+  flex-basis: 100%;
+  padding-left: 16px;
+}
+.cn-live .cn-dot {
+  background: var(--ink);
+}
+.cn-live .cn-dot--off {
+  background: transparent;
+  border: 2px solid var(--muted);
+}
+
+/* dots and status: colour is never the only signal, the text is always there */
+.cn-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.cn-status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.cn-status .cn-dot {
+  transform: translateY(-1px);
+}
+.cn-status--issued .cn-dot {
+  background: var(--ink);
+}
+.cn-status--refused .cn-dot {
+  background: var(--a);
+}
+.cn-status--pending .cn-dot,
+.cn-rights--check .cn-dot {
+  background: transparent;
+  border: 2px solid var(--muted);
+}
+.cn-rights--clear .cn-dot {
+  background: var(--ok);
+}
+.cn-rights--excluded .cn-dot {
+  background: var(--a);
+}
+
+/* buttons, notices, banner, unreachable state */
+.cn-btn {
+  min-height: var(--touch);
+  padding: 0 16px;
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font: 600 15px/1.2 var(--body);
+  cursor: pointer;
+}
+.cn-btn:hover {
+  border-color: var(--muted);
+}
+.cn-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.cn-btn:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.cn-notice,
+.cn-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 16px 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.cn-down {
+  max-width: 640px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 28px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.cn-down p {
+  color: var(--muted);
+}
+
+/* figures */
+.cn-figures {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1.4fr;
+  gap: var(--gap);
+}
+.cn-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+.cn-tile__label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.cn-tile__value {
+  font-family: var(--display);
+  font-size: 40px;
+  line-height: 1.1;
+  font-weight: 600;
+}
+.cn-tile__unit {
+  font-size: 13px;
+  color: var(--muted);
+}
+.cn-tag {
+  display: inline-block;
+  vertical-align: middle;
+  font: 500 13px/1.3 var(--body);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  padding: 2px 8px;
+}
+
+.cn-kinds {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.cn-kind {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  font-size: 14px;
+}
+.cn-kind__n {
+  text-align: right;
+}
+.cn-kind__track {
+  grid-column: 1 / -1;
+  display: block;
+  height: 8px;
+}
+.cn-kind__bar {
+  display: block;
+  height: 8px;
+  min-width: 4px;
+  background: var(--b);
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+/* sections */
+.cn-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  min-width: 0;
+}
+.cn-section__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+.cn-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.cn-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cn-swatch {
+  display: inline-block;
+}
+.cn-legend .cn-swatch {
+  width: 16px;
+  height: 8px;
+  border-radius: var(--radius);
+}
+.cn-swatch--master {
+  background: var(--a);
+}
+.cn-swatch--composition {
+  background: var(--b);
+}
+.cn-swatch--artist {
+  background: var(--muted);
+}
+
+/* tables */
+.cn-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+.cn-table th {
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.cn-table th.cn-r {
+  text-align: right;
+}
+.cn-table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.cn-table td:first-child,
+.cn-table th:first-child {
+  padding-left: 12px;
+}
+
+.cn-row td {
+  transition: background-color 600ms ease;
+}
+.cn-row td:first-child {
+  border-left: 2px solid transparent;
+}
+.cn-row--new td {
+  background: var(--panel);
+}
+.cn-row--new td:first-child {
+  border-left-color: var(--a);
+}
+.cn-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.cn-new .cn-dot {
+  background: var(--a);
+}
+
+.cn-table--sales th:nth-child(1) {
+  width: 9%;
+}
+.cn-table--sales th:nth-child(2) {
+  width: 15%;
+}
+.cn-table--sales th:nth-child(5) {
+  width: 18%;
+}
+.cn-table--sales th:nth-child(7) {
+  width: 16%;
+}
+.cn-table--sales th:nth-child(8) {
+  width: 16%;
+}
+
+/* split bar: one whole in three parts, 2px surface gap, values written out */
+.cn-split__bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  min-width: 120px;
+  margin-top: 6px;
+}
+.cn-split__seg {
+  flex-basis: 0;
+  flex-shrink: 1;
+  min-width: 2px;
+  border-radius: var(--radius);
+}
+.cn-split__vals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.cn-split__vals .cn-num {
+  color: var(--ink);
+}
+
+/* catalogue and rules */
+.cn-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 32px;
+}
+
+.cn-rules {
+  display: flex;
+  flex-direction: column;
+}
+.cn-rule {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1.2fr;
+  gap: 12px 20px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+.cn-rule:first-child {
+  border-top: 1px solid var(--line);
+}
+.cn-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cn-chip {
+  font-size: 13px;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+}
+.cn-meter {
+  display: block;
+  width: 100%;
+  max-width: 160px;
+  height: 8px;
+  margin: 6px 0 2px;
+  background: var(--line);
+  border-radius: var(--radius);
+}
+.cn-meter__fill {
+  display: block;
+  height: 8px;
+  background: var(--muted);
+  border-radius: var(--radius);
+}
+
+/* narrower screens */
+@media (max-width: 1100px) {
+  .cn-figures {
+    grid-template-columns: 1fr 1fr;
+  }
+  .cn-two {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 860px) {
+  .cn-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .cn-table,
+  .cn-table tbody,
+  .cn-table tr,
+  .cn-table td {
+    display: block;
+    width: 100%;
+  }
+  .cn-table tr {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .cn-table td,
+  .cn-table td:first-child {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 0 12px;
+    padding: 4px 12px;
+    border-bottom: 0;
+    text-align: left;
+  }
+  .cn-table td > * {
+    grid-column: 2;
+  }
+  .cn-table td::before {
+    content: attr(data-label);
+    grid-column: 1;
+    grid-row: 1 / span 4;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    padding-top: 2px;
+  }
+  .cn-row td:first-child {
+    border-left: 0;
+  }
+  .cn-row--new {
+    background: var(--panel);
+    border-left: 2px solid var(--a);
+  }
+  .cn-new {
+    margin-left: 0;
+  }
+  .cn-rule {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .cn {
+    padding: 20px var(--gutter) 40px;
+    gap: 24px;
+  }
+  .cn-figures {
+    grid-template-columns: 1fr;
+  }
+  .cn-tile__value {
+    font-size: 34px;
+  }
+  .cn-table td,
+  .cn-table td:first-child {
+    grid-template-columns: 96px minmax(0, 1fr);
+    padding: 4px 0;
+  }
+  .cn-rule {
+    padding: 12px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cn-row td {
+    transition: none;
+  }
+}
