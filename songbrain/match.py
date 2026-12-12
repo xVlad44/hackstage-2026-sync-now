@@ -33,6 +33,7 @@ from common.paths import data_dir, to_abs  # noqa: E402
 log = logging.getLogger("songbrain.match")
 
 MAX_CANDIDATES = 3
+MIN_PICK_FIT = 0.4  # a model pick it rates lower than this is not shown; the feature ranking fills the gap
 DEFAULT_LENGTH = 15.0
 FRAME_COUNT = 4
 FRAME_WIDTH = 320
@@ -865,6 +866,8 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
         want = wanted_for(brief, info, category_cue_text(used, None, labels))
         ranked, signal = rank(songs, want, recent, used)
     picks = outcome["picks"][:MAX_CANDIDATES]
+    # Best first, and nothing the model itself rates as a poor fit (it sometimes lists one only to say so).
+    picks = sorted((p for p in picks if float(p["fit"]) >= MIN_PICK_FIT), key=lambda p: -float(p["fit"]))
     if used in FLAG_EXCLUDED_CATEGORIES:  # the prompt says so too; this makes it certain
         picks = [p for p in picks if not song_flags(by_id[p["song_id"]])]
     candidates = []

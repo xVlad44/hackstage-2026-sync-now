@@ -424,6 +424,16 @@ def test_unknown_and_repeated_ids_are_dropped_and_filled(made_up, monkeypatch):
     assert res["candidates"][0]["reasons"][0] == "Rapidă."
 
 
+def test_a_pick_the_model_rates_as_poor_is_dropped_and_the_rest_come_best_first(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(_answer(
+        ("tare", 0.72, "Caldă."), ("vis", 0.1, "se potrivește doar parțial"), ("zeu", 0.8, "Rapidă."))))
+    res = m.match(brief="credit ipotecar", category="Tehnologie")
+    ids = [c["song_id"] for c in res["candidates"]]
+    assert ids[:2] == ["zeu", "tare"] and len(ids) == 3 and len(set(ids)) == 3
+    assert all(c["score"] >= m.MIN_PICK_FIT for c in res["candidates"][:2])
+    assert [s["song_id"] for s in res["explain"]["songs"]] == ["zeu", "tare"]
+
+
 def test_fewer_than_three_picks_are_filled_from_features(made_up, monkeypatch):
     _cli_backend(monkeypatch, FakeCli(_answer(("vis", 0.6, "Singura potrivită."))))
     res = m.match(brief="ceva", category="Tehnologie")
