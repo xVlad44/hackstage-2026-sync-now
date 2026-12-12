@@ -76,4 +76,11 @@ def align(audio_path, lyrics_text) -> list:
                 out.append({"text": text, "start": round(float(w["start"]), 3), "end": round(float(w["end"]), 3)})
         except (KeyError, TypeError, ValueError):
             continue
+    # An alignment that puts the words on top of each other (seen on audio with no singing) is worse than none:
+    # the cutter would treat those spots as words. Drop it.
+    if len(out) >= 3:
+        lengths = sorted(w["end"] - w["start"] for w in out)
+        if lengths[len(lengths) // 2] < 0.03:
+            print("lyrics.align: timings are degenerate (no sung words found?), ignored", file=sys.stderr)
+            return []
     return out
