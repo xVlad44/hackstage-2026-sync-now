@@ -6,6 +6,7 @@ The submission has to list every library, dataset and AI tool, and what was AI-a
 |---|---|---|
 | Claude Code (Anthropic) | all code | The code in this repo was written at the event with AI coding agents, directed and reviewed by the team |
 | FFmpeg | sync, cutter, tools | Decoding, cutting, rendering |
+| yt-dlp | tools/fetch_official_audio.py | Fetching the demo's songs from the official Global Records channel (rules Art. 9.1, on the organiser's word), channel checked per file. Not part of the running product |
 | NumPy, SoundFile | tools, songbrain, cutter, sync | Audio arrays and files |
 | OpenCV, PySceneDetect | sync | Shot detection, motion and colour measures of a clip |
 | librosa, SciPy | songbrain | Beat tracking, bar phase, sections, spectral features |
