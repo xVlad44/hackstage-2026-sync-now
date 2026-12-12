@@ -70,9 +70,9 @@ export function PriceReceipt({ quote, busy }: { quote: FullQuote; busy: boolean 
         <ChevronIcon open={open} />
       </button>
       <p className="label cm-receipt-caption" aria-hidden="true">
-        Calculul prețului exemplu
+        Calculul prețului
       </p>
-      <ol id={listId} className="cm-lines" aria-label="Calculul prețului exemplu" aria-busy={busy} tabIndex={open ? 0 : undefined}>
+      <ol id={listId} className="cm-lines" aria-label="Calculul prețului" aria-busy={busy} tabIndex={open ? 0 : undefined}>
         {quote.lines.map((l, i) => (
           <li key={l.key} className={i === 0 ? 'cm-line cm-line--base' : l.key === 'promo' ? 'cm-line cm-line--promo' : 'cm-line'}>
             <span className="cm-line-label">

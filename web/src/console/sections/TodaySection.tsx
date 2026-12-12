@@ -38,15 +38,14 @@ function Missing({ label, why }: { label: string; why: string }) {
 }
 
 function ExampleTotal({ t }: { t: Today }) {
-  if (!t.issuedTotal) return <Missing label="Total exemplu" why="Serverul nu trimite încă suma prețurilor exemplu de azi." />
+  if (!t.issuedTotal) return <Missing label="Total" why="Serverul nu trimite încă suma prețurilor de azi." />
   return (
     <div className="in-fig">
-      <p className="cn-tile__label">Total exemplu</p>
+      <p className="cn-tile__label">Total</p>
       <p className="in-fig__money">
         <span className="cn-tile__value cn-num">{fmtMoney(t.issuedTotal.amount, t.issuedTotal.currency)}</span>
-        <span className="cn-tag">exemplu</span>
       </p>
-      <p className="cn-tile__unit">Suma prețurilor exemplu din drafturile de azi, nu bani încasați.</p>
+      <p className="cn-tile__unit">Suma prețurilor din drafturile de azi, nu bani încasați.</p>
     </div>
   )
 }
@@ -110,7 +109,7 @@ export default function TodaySection({ artist }: SectionProps) {
   const poll = usePoll(fetchToday, POLL_MS)
   const t = poll.data
   const day = fmtDay(t?.date ?? null)
-  const period = `${day ? `${day}, de la` : 'De la'} miezul nopții, ${t?.includeSeed ? 'cu' : 'fără'} cererile de exemplu.`
+  const period = `${day ? `${day}, de la` : 'De la'} miezul nopții.`
 
   return (
     <section className="cn-section in-sec" aria-labelledby="in-today-h">

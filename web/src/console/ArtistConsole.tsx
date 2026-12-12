@@ -547,7 +547,7 @@ function useArtist(source: ArtistSource, artist: string | null, example: boolean
         say(`Prețul nu s-a salvat: ${r.message}`);
         return r.message;
       }
-      say(base === null ? `${song.title}: prețul vine din grilă` : `${song.title}: ${fmtMoney(base, "EUR")} exemplu`);
+      say(base === null ? `${song.title}: prețul vine din grilă` : `${song.title}: ${fmtMoney(base, "EUR")}`);
       return null;
     },
 
@@ -645,7 +645,7 @@ function Stats({ queue, today }: { queue: PendingSale[] | null; today: Today | n
       k: "Drafturile de azi, total",
       v: (
         <>
-          <span className="ac-stat-n">{fmtMoney(mine.issued_total.amount, mine.issued_total.currency)}</span> exemplu
+          <span className="ac-stat-n">{fmtMoney(mine.issued_total.amount, mine.issued_total.currency)}</span>
         </>
       ),
     });
@@ -726,7 +726,7 @@ function RequestCard({ a, sale, onGone }: { a: Artist; sale: PendingSale; onGone
           )}
           <div>
             <dt>Preț</dt>
-            <dd>{sale.price ? <><strong className="ac-num">{fmtMoney(sale.price.amount, sale.price.currency)}</strong> exemplu</> : "Fără preț încă"}</dd>
+            <dd>{sale.price ? <><strong className="ac-num">{fmtMoney(sale.price.amount, sale.price.currency)}</strong></> : "Fără preț încă"}</dd>
           </div>
         </dl>
         <div className="ac-why">
@@ -901,14 +901,14 @@ function PriceField({ a, song }: { a: Artist; song: RulesSong }) {
               if (e.key === "Enter") void commit();
             }}
           />
-          <span className="ac-price-unit">EUR exemplu</span>
+          <span className="ac-price-unit">EUR</span>
         </span>
         {own ? (
           <button type="button" className="ac-link" onClick={() => void a.setPrice(song, null)}>
             Înapoi la grilă
           </button>
         ) : (
-          song.price.base !== null && <span className="ac-price-grid">Grila: {fmtMoney(song.price.base, song.price.currency)} exemplu</span>
+          song.price.base !== null && <span className="ac-price-grid">Grila: {fmtMoney(song.price.base, song.price.currency)}</span>
         )}
       </div>
       {error && (
@@ -1271,7 +1271,7 @@ function AssistRules({ a }: { a: Artist }) {
         />
         <div className="ac-assist-row">
           <p className="ac-assist-ex" id={`${id}-ex`}>
-            De exemplu: Fără pariuri și fără politică. Alcoolul doar cu acordul meu. Cafenelele pot folosi orice.
+            De pildă: Fără pariuri și fără politică. Alcoolul doar cu acordul meu. Cafenelele pot folosi orice.
           </p>
           {near && (
             <p className="ac-assist-count" id={`${id}-n`}>

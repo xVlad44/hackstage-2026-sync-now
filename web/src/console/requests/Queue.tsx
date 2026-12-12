@@ -232,7 +232,6 @@ function QueueCard({
           <h3 className="cn-card__brand">{brand}</h3>
           <p className="cn-small">
             {kindLabel(sale.customer_kind)} · cerută la <span className="cn-num">{fmtWhen(sale.created_at)}</span>
-            {sale.seed ? " · rând de exemplu" : ""}
           </p>
           {waited && <p className="cn-wait cn-num">{waited}</p>}
         </div>
@@ -253,12 +252,10 @@ function QueueCard({
             </dd>
           </div>
           <div>
-            <dt>Preț exemplu</dt>
+            <dt>Preț</dt>
             <dd>
               {sale.price ? (
-                <>
-                  <span className="cn-num cn-strong">{fmtMoney(sale.price.amount, sale.price.currency)}</span> exemplu
-                </>
+                <span className="cn-num cn-strong">{fmtMoney(sale.price.amount, sale.price.currency)}</span>
               ) : (
                 DASH
               )}

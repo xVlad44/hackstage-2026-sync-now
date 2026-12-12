@@ -618,11 +618,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ac-songcard-ex {
-  font-weight: 500;
-  color: var(--muted);
-}
-
 /* a song that is not on offer: no price, its state in words */
 .ac-songcard-off {
   flex: none;

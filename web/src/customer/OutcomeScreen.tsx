@@ -240,8 +240,7 @@ function RefusedView({ sale, title, artist, category, brand, hasOther, onPickAno
       <div className="pane">
         <Notice tone="accent" title={refusalLine(sale.refusal_reason)}>
           <p className="label">
-            Regula vine de la {artist ?? 'artist'} și se aplică oricărui client din această categorie. În acest demo,
-            regulile sunt exemple.
+            Regula vine de la {artist ?? 'artist'} și se aplică oricărui client din această categorie.
           </p>
         </Notice>
         {actions}
@@ -279,7 +278,7 @@ function PendingView({ sale, title, category, onRestart, watch }: ViewProps & { 
                 <span>{title}</span>
                 <span className="num">{sale.price.amount === 0 ? FREE_WITH_CREDIT : money(sale.price.amount, sale.price.currency)}</span>
               </p>
-              <p className="label">Preț exemplu. Draftul de licență se emite după acord.</p>
+              <p className="label">Draftul de licență se emite după acord.</p>
             </section>
           )}
 
@@ -310,8 +309,8 @@ function LeadView({ sale, title, brand, onRestart }: ViewProps) {
       <header className="intro">
         <h1>Campanie mare: fără preț pe loc</h1>
         <p className="lead">
-          Cererea trece de limita unei cereri directe (o limită exemplu). Echipa de parteneriate a casei de discuri o
-          vede în consolă. Nu s-a trimis niciun mesaj.
+          Cererea trece de limita unei cereri directe. Echipa de parteneriate a casei de discuri o vede în consolă. Nu
+          s-a trimis niciun mesaj.
         </p>
       </header>
 
@@ -400,7 +399,7 @@ function DraftView({
             <span>{title}</span>
             <span className="num">{free ? FREE_WITH_CREDIT : money(sale.price.amount, sale.price.currency)}</span>
           </p>
-          <p className="label">Preț exemplu. Draft de licență.</p>
+          <p className="label">Draft de licență.</p>
           {credit && !revoked && <CreditLine text={credit} />}
           {id && !revoked && (
             <div className="qr-wrap">

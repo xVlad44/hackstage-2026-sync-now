@@ -133,7 +133,7 @@ function NowItem({
           {priced && sale.price && (
             <span className="cn-num">
               {" "}
-              · {fmtMoney(sale.price.amount, sale.price.currency)} exemplu
+              · {fmtMoney(sale.price.amount, sale.price.currency)}
             </span>
           )}
         </p>

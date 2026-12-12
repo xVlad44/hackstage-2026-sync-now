@@ -85,7 +85,7 @@ function SceneCard({ scene, since }: { scene: Scene; since: string | null }) {
 
       {(!scene.ready || warned) && (
         <div className="st-card__problems">
-          <p className="label">{scene.ready ? 'De verificat înainte de demo' : 'De rezolvat înainte de scenă'}</p>
+          <p className="label">{scene.ready ? 'De verificat înainte de scenă' : 'De rezolvat înainte de scenă'}</p>
           <ul>
             {(scene.problems.length ? scene.problems : ['Serverul nu spune ce lipsește.']).map((p, i) => (
               <li key={i}>{p}</li>
@@ -117,7 +117,7 @@ function AccountsBlock({ state, since, onRetry }: { state: Accounts; since: stri
   if (state.kind === 'loading') {
     body = (
       <p className="st-launch__status" role="status">
-        Citim conturile de exemplu
+        Citim conturile
       </p>
     )
   } else if (state.kind === 'error') {
@@ -151,7 +151,7 @@ function AccountsBlock({ state, since, onRetry }: { state: Accounts; since: stri
   return (
     <section className="st-accounts" aria-labelledby="st-accounts-title">
       <h2 id="st-accounts-title">Telefonul, fără scenă</h2>
-      <p className="label">Conturi de exemplu, fără parolă</p>
+      <p className="label">Conturi de brand, fără parolă</p>
       {body}
     </section>
   )
@@ -163,8 +163,8 @@ function readyLine(ready: number, count: number): string {
 }
 
 function queueLine(n: number): string {
-  if (n === 1) return '1 cerere așteaptă deja în consolă: aprob-o sau refuz-o înainte de demo'
-  return `${countOf(n, 'cerere', 'cereri')} așteaptă deja în consolă: aprobă sau refuză-le înainte de demo`
+  if (n === 1) return '1 cerere așteaptă deja în consolă: aprob-o sau refuz-o înainte să începi'
+  return `${countOf(n, 'cerere', 'cereri')} așteaptă deja în consolă: aprobă sau refuză-le înainte să începi`
 }
 
 export default function LauncherPage() {
@@ -318,7 +318,7 @@ export default function LauncherPage() {
       <header className="st-launch__head">
         <p className="brand">SYNC NOW · pentru echipă</p>
         <h1>Scene repetate</h1>
-        <p className="st-launch__lead">Fiecare scenă deschide telefonul în contul unui brand de exemplu, cu un clip pregătit.</p>
+        <p className="st-launch__lead">Fiecare scenă deschide telefonul în contul unui brand, cu un clip pregătit.</p>
         {count !== null && ready !== null && count > 0 && (
           <p className="label">
             {readyLine(ready, count)}

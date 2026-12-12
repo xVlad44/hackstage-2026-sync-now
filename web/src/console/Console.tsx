@@ -394,7 +394,7 @@ export function SalesSection({
           <h2 id="cn-sales-h">Cereri și drafturi</h2>
           <p className="cn-sub">
             Cele mai noi sus{artist ? `, doar piesele cu ${artist}` : ""}. Deschide un rând pentru montaj, istoric și
-            decizie. Fiecare preț este un exemplu, fiecare document emis este un draft de licență.
+            decizie. Fiecare document emis este un draft de licență.
           </p>
         </div>
         {sales && sales.length > 0 && (
@@ -498,7 +498,7 @@ export function SalesSection({
               <th scope="col">Piesa</th>
               <th scope="col">Utilizare</th>
               <th scope="col" className="cn-r">
-                Preț exemplu
+                Preț
               </th>
               <th scope="col">Împărțire</th>
               <th scope="col">Stare</th>
@@ -613,10 +613,7 @@ function SaleRow({
         </td>
         <td data-label="Client">
           <span className="cn-strong">{brand}</span>
-          <span className="cn-small">
-            {kindLabel(sale.customer_kind)}
-            {sale.seed ? " · rând de exemplu" : ""}
-          </span>
+          <span className="cn-small">{kindLabel(sale.customer_kind)}</span>
         </td>
         <td data-label="Categorie">{saleCategory(sale)}</td>
         <td data-label="Piesa">
@@ -627,17 +624,17 @@ function SaleRow({
           {use.main}
           {use.detail && <span className="cn-small">{use.detail}</span>}
         </td>
-        <td data-label="Preț exemplu" className="cn-r">
+        <td data-label="Preț" className="cn-r">
           {sale.price && !refused && !lead ? (
             <>
               <span className="cn-num">{fmtMoney(sale.price.amount, sale.price.currency)}</span>
-              <span className="cn-small">{revoked ? "exemplu, draft retras" : "exemplu"}</span>
+              {revoked && <span className="cn-small">draft retras</span>}
             </>
           ) : (
             <>
               <span className="cn-num cn-muted">{DASH}</span>
               {refused && <span className="cn-small">fără preț</span>}
-              {lead && <span className="cn-small">fără preț exemplu automat</span>}
+              {lead && <span className="cn-small">fără preț automat</span>}
             </>
           )}
         </td>
@@ -736,8 +733,8 @@ export function CatalogueSection({
       <h2 id="cn-cat-h">Drepturile pieselor</h2>
       <p className="cn-sub">
         {songs && songs.length
-          ? `${fmtInt(verified)} din ${fmtInt(songs.length)} ${plural(songs.length, "piesă are", "piese au", "de piese au")} drepturile verificate${artist ? ` (piesele cu ${artist})` : ""}. Doar acestea sunt oferite clienților. Stare exemplu, pentru demo.`
-          : "Doar piesele cu drepturile verificate sunt oferite clienților. Stare exemplu, pentru demo."}
+          ? `${fmtInt(verified)} din ${fmtInt(songs.length)} ${plural(songs.length, "piesă are", "piese au", "de piese au")} drepturile verificate${artist ? ` (piesele cu ${artist})` : ""}. Doar acestea sunt oferite clienților.`
+          : "Doar piesele cu drepturile verificate sunt oferite clienților."}
       </p>
       {!songs && !failed && (
         <Notice>
@@ -949,7 +946,7 @@ export default function Console() {
             <p className="cn-sub">
               {artist
                 ? `Filtrată după ${artist}: cererile, acordurile și campaniile mari pentru piesele unde apare.`
-                : "Ce așteaptă acordul, ce drafturi s-au emis, cum se împarte fiecare preț exemplu și ce au refuzat regulile artiștilor."}
+                : "Ce așteaptă acordul, ce drafturi s-au emis, cum se împarte fiecare preț și ce au refuzat regulile artiștilor."}
             </p>
           </div>
           <div className="cn-head__tools">
@@ -979,7 +976,7 @@ export default function Console() {
         <section className="cn-down" aria-labelledby="cn-down-h">
           <h2 id="cn-down-h">Consola nu ajunge la server</h2>
           <p>
-            Nu primim cererile și catalogul. Verifică dacă serverul rulează pe laptopul de demo. Încercăm singuri din nou.
+            Nu primim cererile și catalogul. Verifică dacă serverul rulează pe laptop. Încercăm singuri din nou.
           </p>
           <Retry onRetry={retry} retrying={retrying} />
         </section>
@@ -1076,7 +1073,7 @@ export default function Console() {
       {!stage && (
         <footer className="cn-foot">
           <p>
-            Pentru echipa demo:{" "}
+            Pentru echipă:{" "}
             <a className="cn-foot__link" href={otherScreen("/stage")} target="_blank" rel="noopener noreferrer">
               Scenă <NewTabIcon />
               <span className="cn-sr"> (se deschide într-o filă nouă)</span>

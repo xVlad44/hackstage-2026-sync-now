@@ -881,7 +881,7 @@ const MOCK_TEMPLATES: MockTemplate[] = [
 // Two parts, as the engine sends them now, with its note.
 const MOCK_SPLIT: Split = { master: 0.5, composition: 0.5 };
 const MOCK_SPLIT_NOTE =
-  "Artistul este plătit din partea de master, după contractul lui cu casa de discuri. Împărțire exemplu.";
+  "Artistul este plătit din partea de master, după contractul lui cu casa de discuri.";
 
 const pad = (n: number, w: number) => String(n).padStart(w, "0");
 
@@ -1046,7 +1046,7 @@ function mockTrail(row: Obj): Obj[] {
   }
   if (t?.status === "draft_issued") {
     const amount = num(obj(row.price)?.amount) ?? 0;
-    out.push(mockEvent("draft_issued", at, "rules", `Draft ${String(row.licence_id)}, ${amount} EUR, exemplu.`));
+    out.push(mockEvent("draft_issued", at, "rules", `Draft ${String(row.licence_id)}, ${amount} EUR.`));
   }
   return out;
 }
@@ -1135,7 +1135,7 @@ export function createMockSource(opts: MockOptions = {}): Source {
       if (approve) {
         ev.push(mockEvent("approved", at, "label", "Aprobată în consola casei de discuri."));
         if (rememberBrand) ev.push(mockEvent("brand_validated", at, "label", `Brandul ${String(row.customer_name)} este validat pentru piesele lui ${firstOf(row)}.`));
-        ev.push(mockEvent("draft_issued", at, "label", `Draft ${licence}, ${num(obj(row.price)?.amount) ?? 0} EUR, exemplu.`));
+        ev.push(mockEvent("draft_issued", at, "label", `Draft ${licence}, ${num(obj(row.price)?.amount) ?? 0} EUR.`));
       } else {
         ev.push(mockEvent("refused", at, "label", String(change.refusal_reason)));
         if (rememberBrand) ev.push(mockEvent("brand_blocked", at, "label", `Brandul ${String(row.customer_name)} este blocat pentru piesele lui ${firstOf(row)}.`));
@@ -1172,7 +1172,7 @@ export function createMockSource(opts: MockOptions = {}): Source {
         readLeadBrief({
           brief: {
             summary: `${name} cere piesa ${String(row.song_title)} pentru o campanie peste pragul unei cereri directe. Echipa stabilește oferta.`,
-            points: reasons.length ? reasons : ["Cererea e peste pragul unei cereri directe (prag exemplu)."],
+            points: reasons.length ? reasons : ["Cererea e peste pragul unei cereri directe."],
             questions: ["Pe ce perioadă rulează campania?", "Ce buget de promovare plătită are campania?"],
           },
           note: "Rezumat pregătit pentru echipa de parteneriate. Nimic nu a fost trimis.",

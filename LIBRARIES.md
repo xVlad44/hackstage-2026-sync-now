@@ -17,7 +17,7 @@ The submission has to list every library, dataset and AI tool, and what was AI-a
 | segno | api | QR code for the licence page |
 | SQLite (Python standard library) | api | Sales |
 | React, React Router, Vite, TypeScript, Vitest | web | The phone flow and the label console |
-| Fontsource: Bricolage Grotesque, Instrument Sans, IBM Plex Mono | web | Fonts bundled with the app, no CDN |
+| Fontsource: Syne, Schibsted Grotesk | web | Fonts bundled with the app, no CDN |
 | Claude (Sonnet 5.5) through the Claude Code command line in print mode (optional, `SYNC_NOW_LLM=cli`) | songbrain/llm_cli.py, songbrain/explain.py | What the model sees in the clip and one reason per song, from the brief, song data and clip frames. Frames with a face are not sent |
 | Claude API through the `anthropic` Python SDK (optional, with a key) | songbrain/llm.py | The same request by API key. Not called so far |
 | OpenCV, scikit-image | songbrain, sync | Reading frames; a face check that stops frames with a person being sent to a model |
@@ -27,3 +27,5 @@ The submission has to list every library, dataset and AI tool, and what was AI-a
 | Claude, same backend as above (optional) | songbrain/assist.py, POST /api/assist/lead-brief/{sale_id} | A summary, facts and questions for the label's partnerships team about a big campaign; nothing is sent |
 | Claude, same backend as above (optional) | songbrain/assist.py, POST /api/assist/screen/{sale_id} | What an ad's frames show and which restricted categories are visible. Frames with a face are not sent |
 | Claude, same backend as above (optional) | songbrain/assist.py, POST /api/assist/edits | Up to three style edits (pace, zoom, colour look, opening title, frame) for a montage, from its frames, measurements and song; validated against the renderer's values, never applied by itself. Frames with a face are not sent |
+| ElevenLabs text to speech (model eleven_multilingual_v2, a Romanian voice from its voice library) | the presentation film only, not the app | The film's narration, from a script the team wrote. No song audio and no personal data was sent |
+| Playwright (headless Chromium), FFmpeg, NumPy | the presentation film only, not the app | The film is an HTML page drawn frame by frame and encoded; its background music is synthesised in code |

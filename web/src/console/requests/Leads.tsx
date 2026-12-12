@@ -34,8 +34,8 @@ export function LeadsSection({
     <section className="cn-section" aria-labelledby="cn-leads-h">
       <h2 id="cn-leads-h">Campanii mari, pregătite pentru echipa de parteneriate</h2>
       <p className="cn-sub">
-        Cereri peste limita unei cereri directe (limite exemplu): folosire în toată lumea, buget mare de promovare,
-        multe clipuri sau artistul în reclamă. Nu primesc preț exemplu și nici draft automat.
+        Cereri peste limita unei cereri directe: folosire în toată lumea, buget mare de promovare,
+        multe clipuri sau artistul în reclamă. Nu primesc preț automat și nici draft automat.
         {items && n > 0 ? ` ${fmtInt(n)} ${plural(n, "campanie", "campanii", "de campanii")}${artist ? ` pentru piesele cu ${artist}` : ""}.` : ""}
       </p>
       <p className="cn-next">
@@ -82,7 +82,6 @@ function LeadCard({ sale, songs, assist }: { sale: Sale; songs: Map<string, Cata
           <h3 className="cn-card__brand">{brand}</h3>
           <p className="cn-small">
             {kindLabel(sale.customer_kind)} · cerută la <span className="cn-num">{fmtWhen(sale.created_at)}</span>
-            {sale.seed ? " · rând de exemplu" : ""}
           </p>
         </div>
         <StatusChip sale={sale} />
@@ -125,7 +124,7 @@ function LeadCard({ sale, songs, assist }: { sale: Sale; songs: Map<string, Cata
           <div>
             <dt>Preț</dt>
             <dd>
-              Fără preț exemplu automat
+              Fără preț automat
               <span className="cn-small">Echipa stabilește oferta.</span>
             </dd>
           </div>

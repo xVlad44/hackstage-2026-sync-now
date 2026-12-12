@@ -51,9 +51,10 @@ Next to the pipeline:
 
 ## Words on screen
 
-`DESIGN.md` has the list. The ones that must never slip: every price says "exemplu", every licence says "draft",
-never "licență validă", Romanian with correct diacritics (ă â î ș ț), no exclamation marks, no emoji, and no
-"AI-powered" labels. A pinned demo result is a saved earlier run: no screen may say it was computed just now.
+`DESIGN.md` has the list. The ones that must never slip: every licence says "draft", never "licență validă", Romanian with
+correct diacritics (ă â î ș ț), no exclamation marks, no emoji, and no "AI-powered" labels. Prices and splits carry no
+"exemplu" or "demo" label on screen (Vlad, 12 Dec 18:50: "remove exemplu/demo text from the pages"); no screen may
+claim a price is the label's own. A pinned demo result is a saved earlier run: no screen may say it was computed just now.
 
 ## Rules of the event that bind every session
 

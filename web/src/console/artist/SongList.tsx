@@ -180,7 +180,7 @@ export function SongList({ page, query, onQuery, onPage, selected, onSelect, cat
                     ) : (
                       s.price.base !== null && (
                         <span className="ac-songcard-price">
-                          {fmtMoney(s.price.base, s.price.currency)} <span className="ac-songcard-ex">exemplu</span>
+                          {fmtMoney(s.price.base, s.price.currency)}
                         </span>
                       )
                     )}

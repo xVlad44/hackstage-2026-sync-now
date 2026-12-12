@@ -127,15 +127,15 @@ export function SaleDetailPanel({
           )}
           {sale.price && sale.status !== "lead" && sale.status !== "refused" && (
             <div>
-              <dt>Preț exemplu</dt>
+              <dt>Preț</dt>
               <dd>
-                <span className="cn-num">{fmtMoney(sale.price.amount, sale.price.currency)}</span> exemplu
+                <span className="cn-num">{fmtMoney(sale.price.amount, sale.price.currency)}</span>
               </dd>
             </div>
           )}
           {splitParts(sale.split).length > 0 && sale.status !== "lead" && sale.status !== "refused" && (
             <div>
-              <dt>Împărțire exemplu</dt>
+              <dt>Împărțire</dt>
               <dd>
                 <SplitCell split={sale.split} price={sale.price} />
                 {sale.split_note && <span className="cn-small">{sale.split_note}</span>}

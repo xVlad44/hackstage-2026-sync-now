@@ -56,7 +56,8 @@ Shape: glass cards 22px radius, inputs 16px, the video 28px, buttons, chips and 
 ## Words
 
 - Romanian with correct diacritics (ă â î ș ț). Short labels, no exclamation marks, no emoji.
-- Every price carries the word "exemplu". Every licence page says "draft". Never "licență validă", never revenue.
+- Every licence page says "draft". Never "licență validă", never revenue. Prices and splits carry no "exemplu" or
+  "demo" label (Vlad, 12 Dec 18:50); no screen claims a price is the label's own.
 - Buttons say what happens: "Filmează", "Alege piesa", "Cere licența".
 - A refusal names the rule: "Refuzat: artistul nu acceptă pariuri".
 

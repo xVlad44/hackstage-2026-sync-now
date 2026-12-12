@@ -797,7 +797,7 @@ export function createArtistMockSource(): ArtistSource {
       const s = songs.find((x) => x.song_id === songId);
       if (!s) throw new ArtistApiError(404, `Piesa ${songId} nu este în catalog.`, "unknown_song");
       if (change.price_base !== undefined && change.price_base !== null && (change.price_base < PRICE_MIN || change.price_base > PRICE_MAX)) {
-        throw new ArtistApiError(422, "Prețul artistului este un număr întreg de euro, între 20 și 20000, sau null pentru grila de exemplu.", "bad_request");
+        throw new ArtistApiError(422, "Prețul artistului este un număr întreg de euro, între 20 și 20000, sau null pentru grilă.", "bad_request");
       }
       if (change.categories) Object.assign(s.categories, change.categories);
       if (change.price_base !== undefined) {

@@ -159,7 +159,7 @@ export default function DemandSection({ artist }: SectionProps) {
   const max = rows.reduce((m, r) => Math.max(m, r.total), 0)
 
   const totals = data?.totals ?? null
-  const period = mock ? 'Date de exemplu, nu de la server' : `De la început, ${data?.includeSeed ? 'cu' : 'fără'} cererile de exemplu`
+  const period = mock ? 'Date de exemplu, nu de la server' : 'De la început'
   const showOther = totals ? otherOf(totals) > 0 : false
   const showUnknown = rows.some((r) => unknownOf(r) > 0)
   const legend = LEGEND.filter((p) => p.key !== 'other' || showOther)

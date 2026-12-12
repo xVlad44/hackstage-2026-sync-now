@@ -190,7 +190,7 @@ function messageOf(body: unknown, status: number): string {
     if (dd && typeof dd.message === 'string') return dd.message
     if (typeof o.message === 'string' && o.message.trim()) return o.message
   }
-  if (status === 0) return 'Serverul nu răspunde. Verifică legătura cu laptopul de demo.'
+  if (status === 0) return 'Serverul nu răspunde. Verifică legătura cu laptopul serverului.'
   if (status === 413) return 'Fișierul este mai mare de 200 MB.'
   if (status >= 500) return 'Serverul nu a putut verifica fișierul acum. Încearcă din nou.'
   return 'Verificarea nu a mers. Încearcă alt fișier.'
@@ -258,7 +258,7 @@ export function detectFile(file: File, hooks: DetectHooks, signal?: AbortSignal)
         reject(failure(xhr.status, body))
       }
     }
-    xhr.onerror = () => reject(new DetectFailure(0, null, 'Încărcarea s-a întrerupt. Verifică legătura cu laptopul de demo.'))
+    xhr.onerror = () => reject(new DetectFailure(0, null, 'Încărcarea s-a întrerupt. Verifică legătura cu laptopul serverului.'))
     xhr.onabort = () => reject(new DOMException('Aborted', 'AbortError'))
     signal?.addEventListener('abort', () => xhr.abort(), { once: true })
     const form = new FormData()

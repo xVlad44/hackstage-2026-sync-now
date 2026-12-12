@@ -646,7 +646,7 @@ function Expect() {
         </div>
         <div>
           <dt>Drafturile</dt>
-          <dd>câte drafturi de licență există pentru piesă, de la orice brand; dacă nu există, un preț exemplu</dd>
+          <dd>câte drafturi de licență există pentru piesă, de la orice brand; dacă nu există, un preț</dd>
         </div>
       </dl>
     </div>
@@ -770,14 +770,14 @@ function Found({
           </p>
           {!result.offerable ? (
             <p className="cn-small">
-              Nu calculăm un preț exemplu pentru această piesă
+              Nu calculăm un preț pentru această piesă
               {rightsWords(result) ? `: ${rightsWords(result)}` : ''}.
             </p>
           ) : offerOpen ? (
             <Offer song={song} offer={result.offer} headRef={offerHead} />
           ) : (
             <button type="button" className="cn-btn cn-btn--go" onClick={onOffer}>
-              Calculează prețul exemplu
+              Calculează prețul
             </button>
           )}
         </div>
@@ -832,7 +832,7 @@ function Offer({
   return (
     <div className="fs-offer" role="group" aria-labelledby={headId}>
       <h4 className="fs-h4" id={headId} ref={headRef} tabIndex={-1}>
-        Preț exemplu calculat
+        Preț calculat
       </h4>
       <p className="fs-offer__song">
         <span className="cn-strong">{song.title}</span>
@@ -844,14 +844,13 @@ function Offer({
             <span className="fs-amount cn-num">
               {moneyFmt.format(offer.total)} {offer.currency}
             </span>
-            <span className="cn-tag">exemplu</span>
           </p>
           <p className="cn-small">Prețul grilei pentru folosirea de referință a piesei.</p>
         </>
       ) : (
-        <p className="cn-small">Prețul exemplu nu a putut fi calculat acum.</p>
+        <p className="cn-small">Prețul nu a putut fi calculat acum.</p>
       )}
-      <p className="fs-offer__stay">Prețul exemplu e doar calculat aici. Nu s-a trimis niciun mesaj.</p>
+      <p className="fs-offer__stay">Prețul e doar calculat aici. Nu s-a trimis niciun mesaj.</p>
     </div>
   )
 }

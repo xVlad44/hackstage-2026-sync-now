@@ -37,11 +37,11 @@ function expectFrom(preview: OutcomePreview | null | undefined, rule: SongRule |
 /** The line under the button promises only what the rules allow; a refusal has none (the button says it). */
 function hintFor(handoff: boolean, expect: Expect, preview: OutcomePreview | null | undefined): string | null {
   if (preview?.line && expect !== 'refused') return preview.line
-  if (handoff) return 'Nu afișăm un preț. Echipa de parteneriate a casei de discuri vede cererea în consolă. Limita este un exemplu.'
+  if (handoff) return 'Nu afișăm un preț. Echipa de parteneriate a casei de discuri vede cererea în consolă.'
   if (expect === 'refused') return null
-  if (expect === 'approval') return 'Cererea așteaptă acordul artistului înainte de draft. Prețul este un exemplu.'
-  if (expect === 'draft') return 'Primești un draft de licență, nu o ofertă. Prețul este un exemplu.'
-  return 'Regulile artistului decid dacă primești draftul pe loc. Prețul este un exemplu.'
+  if (expect === 'approval') return 'Cererea așteaptă acordul artistului înainte de draft.'
+  if (expect === 'draft') return 'Primești un draft de licență, nu o ofertă.'
+  return 'Regulile artistului decid dacă primești draftul pe loc.'
 }
 
 export default function UseScreen({
@@ -170,7 +170,7 @@ export default function UseScreen({
       if (e instanceof DOMException && e.name === 'AbortError') return
       if (e instanceof ApiError && e.code === 'price_changed') {
         // The artist changed the price since the quote: show the new one and let the person press once more.
-        setSendError({ title: 'Prețul exemplu s-a schimbat', text: e.message })
+        setSendError({ title: 'Prețul s-a schimbat', text: e.message })
         setRetry((n) => n + 1)
       } else {
         setSendError({ title: 'Cererea nu s-a salvat. Încearcă din nou.', text: e instanceof ApiError ? e.message : null })
@@ -323,19 +323,19 @@ export default function UseScreen({
           {handoff && shown ? (
             <HandoffPanel handoff={shown.handoff} />
           ) : (
-            <section className="price-row" aria-live="polite" aria-label="Preț exemplu">
+            <section className="price-row" aria-live="polite" aria-label="Preț">
               {quote.state === 'error' ? (
                 <>
-                  <span className="label">Nu am putut calcula prețul exemplu. {quote.message}</span>
+                  <span className="label">Nu am putut calcula prețul. {quote.message}</span>
                   <button type="button" className="btn btn-secondary" onClick={() => setRetry((n) => n + 1)}>
                     Încearcă din nou
                   </button>
                 </>
               ) : noPlatform ? (
-                <span className="label">Alege o platformă ca să vezi un preț exemplu.</span>
+                <span className="label">Alege o platformă ca să vezi prețul.</span>
               ) : shown ? (
                 <>
-                  <span className="label">{busy ? 'Recalculăm prețul exemplu' : 'Preț exemplu'}</span>
+                  <span className="label">{busy ? 'Recalculăm prețul' : 'Preț'}</span>
                   <span className="cm-amount">
                     <span className={shown.amount === 0 ? 'price-amount cm-free' : 'price-amount num'}>
                       {shown.amount === 0 ? FREE_WITH_CREDIT : money(shown.amount, shown.currency)}
@@ -350,7 +350,7 @@ export default function UseScreen({
                 </>
               ) : (
                 <span className="label" role="status">
-                  Calculăm prețul exemplu
+                  Calculăm prețul
                 </span>
               )}
             </section>

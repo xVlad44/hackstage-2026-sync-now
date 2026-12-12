@@ -456,7 +456,7 @@ export default function RulesSection({ artist }: SectionProps) {
     if (d.text.trim() === d.base.trim()) return
     const song = currentRules()?.songs.find((x) => x.song_id === id) ?? s
     const before = priceText(song)
-    const back = before ? `${nf.format(Number(before))} ${song.price.currency} exemplu` : 'prețul grilei'
+    const back = before ? `${nf.format(Number(before))} ${song.price.currency}` : 'prețul grilei'
     const parsed = parsePrice(d.text)
     if (parsed === 'bad') {
       const text = `Scrie un număr întreg între ${PRICE_MIN} și ${nf.format(PRICE_MAX)}, sau lasă gol. A rămas ${back}.`
@@ -474,8 +474,8 @@ export default function RulesSection({ artist }: SectionProps) {
         if (latest.current[key] !== token) return
         setAnnounce(
           parsed === null
-            ? `${s.title}: prețul grilei${u.price.base !== null ? `, ${nf.format(u.price.base)} ${u.price.currency} exemplu` : ''}.`
-            : `${s.title}: prețul artistului, ${nf.format(parsed)} ${u.price.currency} exemplu.`,
+            ? `${s.title}: prețul grilei${u.price.base !== null ? `, ${nf.format(u.price.base)} ${u.price.currency}` : ''}.`
+            : `${s.title}: prețul artistului, ${nf.format(parsed)} ${u.price.currency}.`,
         )
       })
       .catch((e: unknown) => {
@@ -506,7 +506,7 @@ export default function RulesSection({ artist }: SectionProps) {
     return (
       <td className="ru-price">
         <label className="cn-sr" htmlFor={inputId}>
-          Preț stabilit de artist pentru {s.title}, în {currency}, exemplu
+          Preț stabilit de artist pentru {s.title}, în {currency}
         </label>
         <span className="ru-price__row">
           <input
@@ -533,11 +533,11 @@ export default function RulesSection({ artist }: SectionProps) {
           ) : msg ? (
             msg
           ) : source === 'artist' ? (
-            'Prețul artistului, exemplu'
+            'Prețul artistului'
           ) : base !== null ? (
-            `Gol: grila, ${nf.format(base)} ${currency} exemplu`
+            `Gol: grila, ${nf.format(base)} ${currency}`
           ) : (
-            'Gol: prețul grilei, exemplu'
+            'Gol: prețul grilei'
           )}
         </span>
       </td>
@@ -900,7 +900,7 @@ export default function RulesSection({ artist }: SectionProps) {
                         Piesa
                       </th>
                       <th scope="col" rowSpan={2} className="ru-price">
-                        Preț stabilit de artist, exemplu
+                        Preț stabilit de artist
                         <span className="ru-th-sub">Gol: prețul grilei</span>
                       </th>
                       {layout.groups.map((g) => {
@@ -992,7 +992,7 @@ export default function RulesSection({ artist }: SectionProps) {
                       Piesa
                     </th>
                     <th scope="col" className="ru-price">
-                      Preț stabilit de artist, exemplu
+                      Preț stabilit de artist
                       <span className="ru-th-sub">Gol: prețul grilei</span>
                     </th>
                     {columns.map((c, i) => (
@@ -1046,7 +1046,6 @@ export default function RulesSection({ artist }: SectionProps) {
             lui.{artist ? ` Piesele lui ${artist}.` : ''}
           </p>
         </div>
-        <span className="cn-tag">Reguli exemplu</span>
       </div>
       {body}
       <p className="cn-sr" aria-live="polite">

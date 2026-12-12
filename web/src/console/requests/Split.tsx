@@ -42,7 +42,7 @@ export function SplitCell({ split, price }: { split: Split | null; price: Money 
   const parts = splitParts(split);
   if (!parts.length) return <span className="cn-muted">{DASH}</span>;
   const amounts = parts
-    .map((p) => `${p.name} ${fmtPct(p.share)}${price ? `, ${fmtMoney(price.amount * p.share, price.currency)} exemplu` : ""}`)
+    .map((p) => `${p.name} ${fmtPct(p.share)}${price ? `, ${fmtMoney(price.amount * p.share, price.currency)}` : ""}`)
     .join("; ");
   return (
     <div className="cn-split" title={amounts}>
