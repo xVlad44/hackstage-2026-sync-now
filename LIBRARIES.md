@@ -15,6 +15,7 @@ The submission has to list every library, dataset and AI tool, and what was AI-a
 | SQLite (Python standard library) | api | Sales |
 | React, React Router, Vite, TypeScript, Vitest | web | The phone flow and the label console |
 | Fontsource: Bricolage Grotesque, Instrument Sans, IBM Plex Mono | web | Fonts bundled with the app, no CDN |
-| Claude API through the `anthropic` Python SDK (optional, off without a key) | songbrain/llm.py | Richer match reasons from the brief, song data and clip frames. Not called so far |
+| Claude (Sonnet 5.5) through the Claude Code command line in print mode (optional, `SYNC_NOW_LLM=cli`) | songbrain/llm_cli.py, songbrain/explain.py | What the model sees in the clip and one reason per song, from the brief, song data and clip frames. Frames with a face are not sent |
+| Claude API through the `anthropic` Python SDK (optional, with a key) | songbrain/llm.py | The same request by API key. Not called so far |
 | OpenCV, scikit-image | songbrain, sync | Reading frames; a face check that stops frames with a person being sent to a model |
 | ElevenLabs forced alignment (optional, off without a key) | songbrain/lyrics.py | Word timings from lyrics. Not used so far |

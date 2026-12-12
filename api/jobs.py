@@ -153,3 +153,67 @@ class JobStore:
 
 
 store = JobStore()
+
+
+class ExplainStore:
+    """`songbrain.explain.explain` runs, one background thread each, kept in memory (the newest MAX_KEEP).
+
+    A record is {"explain_id", "status": "running" | "done" | "off" | "failed", ...}; when done it also holds the
+    explain result. "off" (no backend configured, or songbrain.explain missing) is answered at once, no thread.
+    """
+
+    MAX_KEEP = 200
+
+    def __init__(self) -> None:
+        self._items: dict[str, dict[str, Any]] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _backend() -> tuple[str | None, str | None]:
+        try:
+            chosen = load_seat("songbrain.explain", "select_backend")()
+        except Exception:  # noqa: BLE001 - no explainer means no model text, never an error
+            return None, None
+        if isinstance(chosen, tuple):
+            return (chosen[0] if chosen else None), (chosen[1] if len(chosen) > 1 else None)
+        return chosen, None
+
+    def _put(self, record: dict[str, Any]) -> None:
+        with self._lock:
+            self._items[record["explain_id"]] = record
+            while len(self._items) > self.MAX_KEEP:
+                self._items.pop(next(iter(self._items)))
+
+    def start(self, brief: str | None, clip_path: str | None, customer_kind: str, candidates: list[dict]) -> str:
+        explain_id = "x_" + uuid.uuid4().hex[:10]
+        backend, note = self._backend()
+        record: dict[str, Any] = {"explain_id": explain_id, "status": "off" if backend is None else "running",
+                                  "backend": backend, "note": note, "started_at": time.time()}
+        self._put(record)
+        if backend is not None:
+            kwargs = {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind,
+                      "candidates": copy.deepcopy(candidates)}
+            threading.Thread(target=self._run, args=(explain_id, kwargs), name=f"explain-{explain_id}",
+                             daemon=True).start()
+        return explain_id
+
+    def _run(self, explain_id: str, kwargs: dict[str, Any]) -> None:
+        try:
+            result = call_seat("songbrain.explain", "explain", **kwargs)
+            if not isinstance(result, dict):
+                raise SeatUnavailable("songbrain.explain.explain", f"returned {type(result).__name__}, not a dict")
+            fields = {k: v for k, v in result.items() if k not in ("explain_id", "status")}
+            fields["status"] = "done"
+        except Exception as exc:  # noqa: BLE001 - an explanation never takes the server down
+            fields = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"[:300]}
+        with self._lock:
+            if explain_id in self._items:
+                self._items[explain_id].update(fields, finished_at=time.time())
+
+    def get(self, explain_id: str) -> dict | None:
+        with self._lock:
+            rec = self._items.get(explain_id)
+            return copy.deepcopy(rec) if rec is not None else None
+
+
+explains = ExplainStore()

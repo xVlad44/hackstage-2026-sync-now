@@ -60,9 +60,24 @@ class Seats:
     """Stand-in seats installed into sys.modules; records calls."""
 
     def __init__(self, monkeypatch, data: Path, tiny_video: Path):
-        self.calls: dict[str, list] = {"match": [], "render": [], "render_cut": []}
+        self.calls: dict[str, list] = {"match": [], "render": [], "render_cut": [], "explain": []}
         self.render_hook = None
         self.data = data
+        self.explain_backend: str | None = None  # the stand-in explainer is off unless a test turns it on
+        self.explain_hook = None
+
+        def select_backend():
+            return self.explain_backend, None if self.explain_backend else "niciun model nu este pornit"
+
+        def explain(brief=None, clip_path=None, customer_kind="agency", candidates=None):
+            self.calls["explain"].append({"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind,
+                                          "candidates": candidates})
+            if self.explain_hook:
+                self.explain_hook()
+            return {"source": "model", "backend": self.explain_backend, "model": "stand-in", "saw_frames": True,
+                    "clip_summary": "O cană pe o masă.", "note": None, "elapsed_s": 0.01,
+                    "songs": [{"song_id": c["song_id"], "fit": 0.8, "reason": f"Motiv pentru {c['song_id']}."}
+                              for c in candidates or []]}
 
         def match(brief=None, clip_path=None, customer_kind="agency", clip_length=None):
             self.calls["match"].append(
@@ -93,6 +108,7 @@ class Seats:
             "cutter.cut": {"render_cut": render_cut, "choose_cut": lambda a, **k: make_cut("x")},
             "sync.render": {"render": render},
             "sync.clipinfo": {"describe": lambda p: {}},
+            "songbrain.explain": {"explain": explain, "select_backend": select_backend},
         }.items():
             mod = types.ModuleType(name)
             for k, v in attrs.items():
@@ -291,6 +307,77 @@ def test_match_and_render_named_preloaded_and_own_clip(client, seats, tiny_video
     assert seats.calls["match"][-1]["clip_path"] == clip["clip_path"]
     for c in body["candidates"]:
         wait_job(client, c["job_id"])
+
+
+# ---------------------------------------------------------------- explain (the model's reasons, later)
+
+
+def wait_explain(client: TestClient, explain_id: str, timeout: float = 5.0) -> dict:
+    t_end = time.time() + timeout
+    while time.time() < t_end:
+        rec = client.get(f"/api/explain/{explain_id}").json()
+        if rec["status"] != "running":
+            return rec
+        time.sleep(0.02)
+    raise AssertionError(f"explain {explain_id} did not finish")
+
+
+def test_explain_off_answers_at_once(client, seats):
+    body = client.post("/api/match-and-render", json={"brief": "cafea", "customer_kind": "agency"}).json()
+    assert body["explain_id"]
+    rec = client.get(f"/api/explain/{body['explain_id']}").json()
+    assert rec["status"] == "off" and rec["note"]
+    assert seats.calls["explain"] == []  # no thread, no call
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+def test_explain_runs_in_background_and_does_not_hold_the_match(client, seats):
+    seats.explain_backend = "cli"
+    gate = threading.Event()
+    seats.explain_hook = lambda: gate.wait(5)
+    t0 = time.perf_counter()
+    r = client.post("/api/match-and-render", json={"brief": "cafea", "customer_kind": "festival_sponsor"})
+    assert r.status_code == 200 and time.perf_counter() - t0 < 2.0
+    body = r.json()
+    assert client.get(f"/api/explain/{body['explain_id']}").json()["status"] == "running"
+    gate.set()
+    rec = wait_explain(client, body["explain_id"])
+    assert rec["status"] == "done" and rec["source"] == "model" and rec["backend"] == "cli"
+    assert rec["clip_summary"] == "O cană pe o masă."
+    assert [s["song_id"] for s in rec["songs"]] == ["demo-01", "demo-02", "demo-03"]
+    call = seats.calls["explain"][-1]
+    assert call["brief"] == "cafea" and call["customer_kind"] == "festival_sponsor"
+    assert call["clip_path"] == "clips/preloaded/a_first.mp4"  # the clip the video plays over
+    assert all("job_id" not in c and "cut" in c for c in call["candidates"])
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+def test_explain_failure_is_reported_not_raised(client, seats):
+    seats.explain_backend = "api"
+
+    def boom():
+        raise RuntimeError("model down")
+
+    seats.explain_hook = boom
+    body = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": "agency"}).json()
+    rec = wait_explain(client, body["explain_id"])
+    assert rec["status"] == "failed" and "model down" in rec["error"]
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+def test_explain_missing_module_is_off(client, seats, monkeypatch):
+    monkeypatch.setitem(sys.modules, "songbrain.explain", None)
+    body = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": "agency"}).json()
+    assert client.get(f"/api/explain/{body['explain_id']}").json()["status"] == "off"
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+def test_unknown_explain_404(client):
+    assert client.get("/api/explain/x_nope").status_code == 404
 
 
 # ---------------------------------------------------------------- 503 when a seat is missing or raises

@@ -129,7 +129,17 @@ interface MockJob {
   songId: string
 }
 
+interface MockExplain {
+  explain_id: string
+  created: number
+  readyAfter: number
+  fromClip: boolean
+  songIds: string[]
+}
+
 const jobs = new Map<string, MockJob>()
+const explains = new Map<string, MockExplain>()
+let explainSeq = 0
 let jobSeq = 0
 let saleSeq = 0
 let clipSeq = 0
@@ -244,7 +254,17 @@ export async function mockFetch(input: string, init?: RequestInit): Promise<Resp
     if (path === '/api/match') return json({ candidates })
     const now = Date.now()
     const failSecond = url.searchParams.get('fail') === '1' || brief.toLowerCase().includes('eșec')
+    explainSeq++
+    const explain_id = `x_${String(explainSeq).padStart(3, '0')}`
+    explains.set(explain_id, {
+      explain_id,
+      created: now,
+      readyAfter: 4800, // a few seconds after the first video (2.6 s)
+      fromClip: !pre,
+      songIds: candidates.map((c) => c.song_id),
+    })
     return json({
+      explain_id,
       candidates: candidates.map((c, i) => {
         jobSeq++
         const job_id = `r_${String(jobSeq).padStart(3, '0')}`
@@ -283,6 +303,40 @@ export async function mockFetch(input: string, init?: RequestInit): Promise<Resp
     const j = jobs.get(decodeURIComponent(jobMatch[1] ?? ''))
     if (!j) return json({ detail: 'Nu există această lucrare.' }, 404)
     return json(jobResult(j))
+  }
+
+  const explainMatch = /^\/api\/explain\/([^/]+)$/.exec(path)
+  if (method === 'GET' && explainMatch) {
+    await wait(60, signal)
+    const e = explains.get(decodeURIComponent(explainMatch[1] ?? ''))
+    if (!e) return json({ detail: 'Nu există această explicație.' }, 404)
+    if (Date.now() - e.created < e.readyAfter * speed) {
+      return json({ explain_id: e.explain_id, status: 'running', backend: 'cli' })
+    }
+    const said: Record<string, { fit: number; reason: string }> = {
+      'demo-01': {
+        fit: 0.84,
+        reason: 'Cana filmată lent, într-o singură tură, merge cu tempoul 100 și cu refrenul cald, care intră pe un timp tare.',
+      },
+      'demo-02': {
+        fit: 0.58,
+        reason: 'Strofa alertă la 124 de bătăi dă ritm prim-planurilor, dar e mai grăbită decât lumina caldă din clip.',
+      },
+    }
+    return json({
+      explain_id: e.explain_id,
+      status: 'done',
+      source: 'model',
+      backend: 'cli',
+      model: 'claude-sonnet (mod demo)',
+      saw_frames: true,
+      clip_summary: e.fromClip
+        ? 'O cană albă pe o masă de lemn, în lumină caldă de dimineață, cu camera care se apropie încet.'
+        : 'Un obiect pe o masă, filmat de aproape, în lumină caldă și cu mișcare lentă.',
+      songs: e.songIds.filter((id) => id in said).map((id) => ({ song_id: id, ...said[id] })),
+      note: null,
+      elapsed_s: e.readyAfter / 1000,
+    })
   }
 
   if (method === 'POST' && path === '/api/quote') {

@@ -1,9 +1,9 @@
 """Match songs from the label's catalogue to a brief or a clip (CONTRACTS.md, shape 4).
 
-Path 1, always available: what is wanted (tempo, energy, moods) comes from a small Romanian/English keyword lexicon
-for the brief and from `sync.clipinfo.describe` for a clip; each clear song's analysis is scored against it.
-Path 2, only with ANTHROPIC_API_KEY: one model call rates the songs too, inside a hard five-second budget, and its fit
-is blended with the feature score. Frames go to the model only when no face is found in any of them.
+What is wanted (tempo, energy, moods) comes from a small Romanian/English keyword lexicon for the brief and from
+`sync.clipinfo.describe` for a clip; each clear song's analysis is scored against it. No model call happens here, so
+the match answers in well under a second; the model's richer reasons come later from `songbrain.explain`, which
+reuses the frame sampling and the face guard below.
 
 CLI: python -m songbrain.match --brief "..." | --clip clips/x.mp4 [--customer-kind agency] [--clip-length 10]
 """
@@ -16,10 +16,8 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unicodedata
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -27,23 +25,17 @@ if __package__ in (None, ""):  # allow `python songbrain/match.py`
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from common.paths import data_dir, to_abs  # noqa: E402
-from songbrain import llm  # noqa: E402
 
 log = logging.getLogger("songbrain.match")
 
-MODEL_BUDGET_S = 5.0
 MAX_CANDIDATES = 3
 DEFAULT_LENGTH = 15.0
 FRAME_COUNT = 4
 FRAME_WIDTH = 320
-MODEL_WEIGHT = 0.5
 
 NO_MODEL = "Potrivire după tempo și energie, fără model."
-TIMEOUT_NOTE = "Modelul nu a răspuns în 5 secunde: potrivire după tempo și energie, fără model."
-ERROR_NOTE = "Modelul nu a fost disponibil: potrivire după tempo și energie, fără model."
 FACE_NOTE = "Cadrele clipului nu au fost trimise modelului: în ele apare o față."
-UNRATED_NOTE = "Modelul nu a evaluat această piesă: potrivire după tempo și energie, fără model."
-FACE_UNCHECKED_NOTE ="Cadrele clipului nu au fost trimise modelului: verificarea fețelor nu a putut rula."
+FACE_UNCHECKED_NOTE = "Cadrele clipului nu au fost trimise modelului: verificarea fețelor nu a putut rula."
 
 TIER_RANK = {"hit": 0, "new_release": 1, "catalogue": 2}
 
@@ -98,11 +90,6 @@ MOOD_RO = {
     "chill": "relaxată", "playful": "jucăușă", "groovy": "ritmată",
 }
 
-_STOPWORDS = {
-    "the", "and", "you", "your", "for", "that", "this", "with", "are", "was", "but", "not", "all", "can", "its",
-    "care", "pentru", "este", "sunt", "cum", "din", "mai", "cel", "cea", "ale", "lui", "nu", "eu", "tu", "noi",
-    "voi", "ei", "ele", "un", "una", "unei", "unui", "dar", "sau", "iar", "fie", "pe", "la", "de", "si", "ca", "se",
-}
 
 
 # ---------------------------------------------------------------------------------------------------------------- data
@@ -407,68 +394,6 @@ def frames_have_face(frames: list[bytes]) -> bool | None:
         return None
 
 
-# -------------------------------------------------------------------------------------------------------------- model
-
-def lyric_words(analysis: dict, top: int = 8) -> list[str]:
-    counts = Counter()
-    for w in analysis.get("words") or []:
-        token = re.sub(r"[^\w]", "", str(w.get("text", "")).lower())
-        if len(token) >= 3 and token.isalpha() and _plain(token) not in _STOPWORDS:
-            counts[token] += 1
-    return [w for w, _ in counts.most_common(top)]
-
-
-def song_summary(analysis: dict) -> dict:
-    feats = analysis.get("features") or {}
-    return {
-        "song_id": analysis["song_id"],
-        "title": analysis.get("title", ""),
-        "artist": analysis.get("artist", ""),
-        "tempo_bpm": round(float(analysis.get("tempo_bpm") or 0.0), 1),
-        "energy": round(song_energy(analysis), 2),
-        "moods": list(feats.get("moods") or []),
-        "frequent_lyric_words": lyric_words(analysis),
-    }
-
-
-def model_pass(brief: str | None, customer_kind: str, clip_abs: Path | None, info: dict | None,
-               analyses: list[dict]) -> dict:
-    """Run the model inside MODEL_BUDGET_S. Returns {"ratings": {...} | None, "note": str | None}."""
-    deadline = time.monotonic() + MODEL_BUDGET_S
-    frames: list[bytes] = []
-    face_note = None
-    if clip_abs is not None:
-        frames = sample_frames(clip_abs, float((info or {}).get("duration") or 0.0) or 10.0,
-                               timeout=min(2.0, MODEL_BUDGET_S / 2))
-        if frames:
-            face = frames_have_face(frames)
-            if face is not False:
-                frames = []
-                face_note = FACE_NOTE if face else FACE_UNCHECKED_NOTE
-    songs = [song_summary(a) for a in analyses]
-    box: dict[str, Any] = {}
-
-    def call() -> None:
-        try:
-            remaining = max(0.5, deadline - time.monotonic())
-            client = llm.make_client(remaining)
-            box["ratings"] = llm.rate_songs(brief, songs, frames, customer_kind=customer_kind, clip=info,
-                                            client=client, timeout=remaining)
-        except Exception as exc:  # noqa: BLE001 - every failure falls back to path 1
-            box["error"] = exc
-
-    worker = threading.Thread(target=call, name="songbrain-model", daemon=True)
-    worker.start()
-    worker.join(max(0.0, deadline - time.monotonic()))
-    if worker.is_alive():
-        log.warning("model call over budget (%.1f s); using features", MODEL_BUDGET_S)
-        return {"ratings": None, "note": TIMEOUT_NOTE, "face_note": face_note}
-    if "error" in box:
-        log.warning("model call failed (%s); using features", box["error"])
-        return {"ratings": None, "note": ERROR_NOTE, "face_note": face_note}
-    return {"ratings": box.get("ratings") or None, "note": None, "face_note": face_note}
-
-
 # ---------------------------------------------------------------------------------------------------------------- cut
 
 def _fallback_cut(analysis: dict, target: float) -> dict:
@@ -529,22 +454,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     if not songs:
         return {"candidates": []}
 
-    scored = []
-    for entry, analysis in songs:
-        scored.append({"entry": entry, "analysis": analysis, "feature": score_song(analysis, want)})
-
-    model = {"ratings": None, "note": None, "face_note": None, "used": False}
-    if llm.available():
-        model.update(model_pass(brief, customer_kind, clip_abs, info, [s["analysis"] for s in scored]))
-        model["used"] = True
-
-    ratings = model["ratings"] or {}
-    for s in scored:
-        rated = ratings.get(s["analysis"]["song_id"])
-        s["score"] = s["feature"] if rated is None else \
-            (1 - MODEL_WEIGHT) * s["feature"] + MODEL_WEIGHT * rated["fit"]
-        s["model_reason"] = (rated or {}).get("reason") or None
-
+    scored = [{"entry": entry, "analysis": analysis, "score": score_song(analysis, want)} for entry, analysis in songs]
     scored.sort(key=lambda s: (-s["score"], TIER_RANK.get(s["entry"].get("tier"), 9), s["analysis"]["song_id"]))
 
     if clip_length:
@@ -557,16 +467,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     candidates = []
     for s in scored[:MAX_CANDIDATES]:
         a = s["analysis"]
-        reasons = [tempo_reason(a, want, info)]
-        if ratings and s["model_reason"]:
-            reasons.append(s["model_reason"])
-            reasons.append(model["face_note"] or mood_reason(a, want))
-        elif ratings:
-            reasons.append(mood_reason(a, want))
-            reasons.append(UNRATED_NOTE)
-        else:
-            reasons.append(mood_reason(a, want))
-            reasons.append(model["note"] or (ERROR_NOTE if model["used"] else NO_MODEL))
+        reasons = [tempo_reason(a, want, info), mood_reason(a, want), NO_MODEL]
         candidates.append({"song_id": a["song_id"], "score": round(_clamp(s["score"]), 2),
                            "reasons": reasons, "cut": cut_for(a, target)})
     return {"candidates": candidates}

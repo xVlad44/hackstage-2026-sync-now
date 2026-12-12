@@ -35,6 +35,18 @@
   color: var(--muted);
 }
 
+/* The model's reasons arrive after the first video: one quiet line while reading, then what it saw and where the
+   text comes from. Always rendered so the live region is in place before its text changes. */
+.explain {
+  display: grid;
+  gap: var(--space);
+}
+
+.explain-seen {
+  color: var(--ink);
+  font-size: 15px;
+}
+
 .row-between {
   display: flex;
   justify-content: space-between;

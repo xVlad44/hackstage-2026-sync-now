@@ -91,8 +91,23 @@ Result: three candidates, best first.
 ]}
 ```
 
-If the model call fails or takes more than five seconds, A answers from audio features alone and says so in
-`reasons`.
+The match never waits for a model: it answers from audio features, the clip's measurements and the words in the
+brief, in under a second.
+
+### 4b. Explain (C asks, A answers, a few seconds after the match)
+
+`songbrain.explain.explain(brief=None, clip_path=None, customer_kind="agency", candidates=None)` asks a model what it
+sees in the clip and why each candidate fits. It returns
+
+```json
+{"source": "model", "backend": "cli", "model": "claude-sonnet-5-5", "saw_frames": true,
+ "clip_summary": "o ceașcă pe o masă de lemn, lumină caldă",
+ "songs": [{"song_id": "demo-01", "fit": 0.8, "reason": "…"}], "note": null, "elapsed_s": 4.9}
+```
+
+`source` is `features` when no model answered (none configured, a timeout, an error); the screen then keeps the
+match's own reasons. Frames with a face in them are never sent (`saw_frames` false, `note` says why). The model
+does not reorder the songs. Which way the model is reached is set by `SYNC_NOW_LLM` (see `.env.example`).
 
 ## 5. Sale (C writes; the console reads)
 
@@ -137,6 +152,8 @@ price on screen is an example, and every licence page says "draft".
 | `POST /api/match` | Shape 4 |
 | `POST /api/render` | Starts a RenderJob, returns `{"job_id"}` |
 | `GET /api/jobs/{job_id}` | The RenderJob result |
+| `POST /api/match-and-render` | Match, start a render per candidate, start the explain; returns candidates with `job_id`, and `explain_id` |
+| `GET /api/explain/{explain_id}` | `{"status": "running" \| "done" \| "off" \| "failed", …}` with shape 4b when done |
 | `POST /api/sales` | Creates a Sale (or a refusal) |
 | `GET /api/sales` | The console's list, newest first |
 | `GET /licence/{licence_id}` | The public verification page for a draft licence |
@@ -177,8 +194,8 @@ the label console (its entry is `web/src/console/Console.tsx`, default export). 
 4. **Capture.** The phone page uses `<input type="file" accept="video/*" capture="environment">`, which works over
    plain HTTP on a local address (camera APIs in the page do not). Uploads up to 200 MB. Inputs may be HEVC, HDR or
    rotated: `sync` normalises them first (upright, SDR, 30 fps).
-5. **No model call is needed for the demo to work.** A model only makes the match reasons richer. Without one, the
-   matcher uses `sync.clipinfo` and the words in the brief, and says so in `reasons`. Licence text is a template.
+5. **No model call is needed for the demo to work.** A model only writes richer reasons, and they arrive after
+   the first video (shape 4b). Without one, the matcher's own reasons stay on screen. Licence text is a template.
 6. **Storage** is SQLite and files under `data/`. No Supabase, no Stripe.
 7. **The typed brief** gives three audio cuts, each played over a pre-loaded clip the customer picks, so there is
    always a video.

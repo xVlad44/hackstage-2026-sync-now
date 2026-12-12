@@ -186,59 +186,16 @@ def test_missing_clip_raises(no_model):
 
 # ---------------------------------------------------------------------------------------------------------- model path
 
-ANSWER = {"songs": [
-    {"song_id": "demo-02", "fit": 0.95, "reason": "Refrenul luminos se potrivește cu un promo de cafea."},
-    {"song_id": "demo-01", "fit": 0.1, "reason": "Prea așezată pentru acest brief."},
-]}
-
-
-def test_model_path_blends_and_uses_model_reason(monkeypatch):
-    client = FakeClient(ANSWER)
+def test_match_never_calls_the_model(monkeypatch):
+    """The model moved to songbrain.explain: match() answers from features even when a key is configured."""
+    client = FakeClient({"songs": []}, delay=3.0)
     _with_model(monkeypatch, client)
-    cands = m.match(brief="promo de toamnă pentru o cafenea")["candidates"]
-    assert len(client.calls) == 1
-    params = client.calls[0]
-    assert params["model"] == llm.model_id()
-    assert params["output_config"]["format"]["type"] == "json_schema"
-    text = params["messages"][0]["content"][-1]["text"]
-    assert "demo-01" in text and "demo-02" in text and "demo-03" not in text  # only clear songs go out
-    assert _images(params) == []  # no clip, no frames
-    assert cands[0]["song_id"] == "demo-02"  # the model's strong preference wins the blend
-    assert cands[0]["reasons"][1] == ANSWER["songs"][0]["reason"]
-    assert not any("fără model" in r for c in cands for r in c["reasons"])
-    feat = m.score_song(json.loads((DATA / "songs/demo-02/analysis.json").read_text()),
-                        m.combine(m.wanted_from_brief("promo de toamnă pentru o cafenea"), None))
-    assert cands[0]["score"] == round(0.5 * feat + 0.5 * 0.95, 2)
-
-
-def test_model_path_sends_frames_when_no_face(monkeypatch):
-    client = FakeClient(ANSWER)
-    _with_model(monkeypatch, client)
-    monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
-    m.match(clip_path=CLIP)
-    imgs = _images(client.calls[0])
-    assert 1 <= len(imgs) <= 4
-    assert all(b["source"]["media_type"] == "image/jpeg" for b in imgs)
-
-
-def test_face_guard_sends_no_frames(monkeypatch):
-    client = FakeClient(ANSWER)
-    _with_model(monkeypatch, client)
-    monkeypatch.setattr(m, "frames_have_face", lambda frames: True)
+    t0 = time.monotonic()
     cands = m.match(brief="cafea", clip_path=CLIP)["candidates"]
-    params = client.calls[0]
-    assert _images(params) == []
-    assert "cafea" in params["messages"][0]["content"][-1]["text"]  # brief and song data still go
-    assert any(r == m.FACE_NOTE for c in cands for r in c["reasons"])
-
-
-def test_face_check_that_cannot_run_fails_closed(monkeypatch):
-    client = FakeClient(ANSWER)
-    _with_model(monkeypatch, client)
-    monkeypatch.setattr(m, "frames_have_face", lambda frames: None)
-    cands = m.match(clip_path=CLIP)["candidates"]
-    assert _images(client.calls[0]) == []
-    assert any(r == m.FACE_UNCHECKED_NOTE for c in cands for r in c["reasons"])
+    assert time.monotonic() - t0 < 2.0
+    assert client.calls == []
+    for c in cands:
+        assert c["reasons"][-1] == m.NO_MODEL
 
 
 def test_face_detector_on_real_frames():
@@ -250,31 +207,6 @@ def test_face_detector_on_real_frames():
 
     ok, jpeg = cv2.imencode(".jpg", cv2.cvtColor(skdata.astronaut(), cv2.COLOR_RGB2BGR))  # bundled sample image
     assert ok and m.frames_have_face([jpeg.tobytes()]) is True
-
-
-def test_model_timeout_falls_back_within_budget(monkeypatch):
-    client = FakeClient(ANSWER, delay=3.0)
-    _with_model(monkeypatch, client)
-    monkeypatch.setattr(m, "MODEL_BUDGET_S", 0.4)
-    t0 = time.monotonic()
-    cands = m.match(brief="cafea")["candidates"]
-    assert time.monotonic() - t0 < 2.0
-    assert [c["song_id"] for c in cands] == ["demo-01", "demo-02"]
-    for c in cands:
-        assert c["reasons"][-1] == m.TIMEOUT_NOTE and "fără model" in c["reasons"][-1]
-
-
-def test_model_error_falls_back(monkeypatch):
-    _with_model(monkeypatch, FakeClient(error=RuntimeError("boom")))
-    for c in m.match(brief="cafea")["candidates"]:
-        assert c["reasons"][-1] == m.ERROR_NOTE
-
-
-def test_model_bad_json_falls_back(monkeypatch):
-    client = FakeClient("not an object")
-    _with_model(monkeypatch, client)
-    for c in m.match(brief="cafea")["candidates"]:
-        assert "fără model" in c["reasons"][-1]
 
 
 def test_parse_answer_clamps_and_filters():

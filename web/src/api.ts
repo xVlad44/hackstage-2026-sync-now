@@ -85,6 +85,32 @@ export interface RenderedCandidate extends MatchCandidate {
 
 export interface MatchAndRenderResult {
   candidates: RenderedCandidate[]
+  /** Poll GET /api/explain/{explain_id} for the model's reasons; null when there is nothing to explain. */
+  explain_id?: string | null
+}
+
+/** GET /api/explain/{explain_id}: the model's text for a match, arriving a few seconds after the first video. */
+export type ExplainStatus = 'running' | 'done' | 'off' | 'failed'
+
+export interface ExplainSong {
+  song_id: string
+  fit: number
+  reason: string
+}
+
+export interface ExplainResult {
+  explain_id?: string
+  status: ExplainStatus
+  source?: 'model' | 'features'
+  backend?: 'api' | 'cli' | null
+  model?: string | null
+  saw_frames?: boolean
+  /** One Romanian sentence on what the clip shows; only when frames were sent. */
+  clip_summary?: string | null
+  songs?: ExplainSong[]
+  note?: string | null
+  elapsed_s?: number
+  error?: string | null
 }
 
 export interface ClipUpload {
@@ -523,6 +549,8 @@ export const api = {
   sales: async (signal?: AbortSignal): Promise<Sale[]> => asList(await request<unknown>('GET', '/api/sales', undefined, signal), 'sales') as Sale[],
   matchAndRender: (req: MatchAndRenderRequest, signal?: AbortSignal) =>
     request<MatchAndRenderResult>('POST', '/api/match-and-render', req, signal),
+  explain: (explainId: string, signal?: AbortSignal) =>
+    request<ExplainResult>('GET', `/api/explain/${encodeURIComponent(explainId)}`, undefined, signal),
   preloadedClips: async (signal?: AbortSignal): Promise<PreloadedClip[]> =>
     normalisePreloaded(await request<unknown>('GET', '/api/preloaded-clips', undefined, signal)),
   options: async (signal?: AbortSignal): Promise<Options> =>

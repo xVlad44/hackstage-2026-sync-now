@@ -8,6 +8,7 @@ import {
   tempoFromBeats,
   type CatalogueSong,
   type CustomerKind,
+  type ExplainResult,
   type Options,
   type PreloadedClip,
   type RenderResult,
@@ -16,7 +17,7 @@ import {
   type SaleUse,
 } from '../api'
 import './flow.css'
-import { isFinished, type Run, type SongView, type Source } from './model'
+import { fromModel, isFinished, type Run, type SongView, type Source } from './model'
 import StartScreen from './StartScreen'
 import BriefScreen from './BriefScreen'
 import WorkingScreen from './WorkingScreen'
@@ -27,6 +28,8 @@ import OutcomeScreen from './OutcomeScreen'
 type Step = 'start' | 'brief' | 'working' | 'results' | 'use' | 'outcome'
 
 const POLL_MS = 700
+const EXPLAIN_POLL_MS = 800
+const EXPLAIN_GIVE_UP_MS = 30_000
 
 function messageOf(e: unknown): string {
   if (e instanceof ApiError) return e.message
@@ -100,6 +103,8 @@ export default function CustomerFlow() {
         candidates: [],
         jobs: {},
         startedAt: Date.now(),
+        explainId: null,
+        explain: null,
       })
       setStep('working')
       try {
@@ -132,7 +137,18 @@ export default function CustomerFlow() {
           )
           return
         }
-        setRun((r) => (r && r.source === source ? { ...r, phase: 'rendering', candidates } : r))
+        const explainId = typeof res.explain_id === 'string' && res.explain_id ? res.explain_id : null
+        setRun((r) =>
+          r && r.source === source
+            ? {
+                ...r,
+                phase: 'rendering',
+                candidates,
+                explainId,
+                explain: explainId ? { explain_id: explainId, status: 'running' } : null,
+              }
+            : r,
+        )
       } catch (e) {
         if (isAbort(e)) return
         setRun((r) => (r && r.source === source ? { ...r, phase: 'failed', error: messageOf(e) } : r))
@@ -184,17 +200,58 @@ export default function CustomerFlow() {
     }
   }, [jobIds])
 
+  // The model's reasons: poll every 800 ms until done, off or failed; give up quietly after 30 s.
+  const explainId = run?.explainId ?? null
+  useEffect(() => {
+    if (!explainId) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const ac = new AbortController()
+    const until = Date.now() + EXPLAIN_GIVE_UP_MS
+    const settle = (e: ExplainResult) =>
+      setRun((r) => (r && r.explainId === explainId ? { ...r, explain: e } : r))
+    const tick = async () => {
+      let res: ExplainResult | null = null
+      try {
+        res = await api.explain(explainId, ac.signal)
+      } catch (e) {
+        if (isAbort(e)) return
+        if (e instanceof ApiError && e.status === 404) res = { explain_id: explainId, status: 'failed' }
+        // other errors: a dropped poll is retried on the next tick
+      }
+      if (stopped) return
+      if (res && res.status !== 'running') {
+        settle(res)
+        return
+      }
+      if (Date.now() >= until) {
+        settle({ explain_id: explainId, status: 'failed' })
+        return
+      }
+      timer = setTimeout(tick, EXPLAIN_POLL_MS)
+    }
+    timer = setTimeout(tick, EXPLAIN_POLL_MS)
+    return () => {
+      stopped = true
+      ac.abort()
+      if (timer) clearTimeout(timer)
+    }
+  }, [explainId])
+
   const songs: SongView[] = useMemo(() => {
     if (!run) return []
+    const modelSongs = fromModel(run.explain) ? (run.explain.songs ?? []) : []
     return run.candidates.map((c) => {
       const cat = catalogue.find((s) => s.song_id === c.song_id)
       const extra = c as RenderedCandidate & { title?: string; artist?: string; tempo_bpm?: number }
+      const said = modelSongs.find((s) => s.song_id === c.song_id)?.reason?.trim()
       return {
         candidate: c,
         title: extra.title ?? cat?.title ?? c.song_id,
         artist: extra.artist ?? cat?.artist ?? null,
         tempo: extra.tempo_bpm ?? cat?.tempo_bpm ?? tempoFromBeats(c.cut.beats),
         job: run.jobs[c.job_id] ?? null,
+        modelReason: said || null,
       }
     })
   }, [run, catalogue])
@@ -306,6 +363,8 @@ export default function CustomerFlow() {
       {step === 'results' && run && (
         <ResultsScreen
           songs={songs}
+          explain={run.explain}
+          hasBrief={run.source.type === 'preloaded' && run.source.brief.trim() !== ''}
           selected={selected}
           refused={refused}
           userPicked={userPicked}

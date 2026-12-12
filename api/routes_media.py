@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.datastructures import UploadFile
 
-from api.jobs import SeatUnavailable, call_seat, load_seat, media_url, store
+from api.jobs import SeatUnavailable, call_seat, explains, load_seat, media_url, store
 from common.paths import data_dir, to_abs, to_rel
 
 router = APIRouter()
@@ -293,11 +293,25 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
         if not isinstance(cut, dict):
             raise SeatUnavailable("songbrain.match.match", f"candidate {cand.get('song_id')!r} has no cut")
         cand["job_id"] = store.submit(clip, cut, body.output)
+    # The model's reasons come later: explain() runs on its own thread, after the renders have been queued, and
+    # the phone polls GET /api/explain/{explain_id}. It reads the clip the video plays over (own or pre-loaded).
+    result["explain_id"] = None
+    if result["candidates"]:
+        for_model = [{k: v for k, v in c.items() if k != "job_id"} for c in result["candidates"]]
+        result["explain_id"] = explains.start(brief, clip, body.customer_kind, for_model)
     result["clip_path"] = clip
     result["clip_url"] = media_url(clip)
     result["preloaded"] = used_preloaded
     result["match_elapsed_s"] = match_s
     return result
+
+
+@router.get("/api/explain/{explain_id}")
+def get_explain(explain_id: str) -> dict:
+    rec = explains.get(explain_id)
+    if rec is None:
+        raise HTTPException(404, f"no explanation {explain_id!r}")
+    return rec
 
 
 # ---------------------------------------------------------------- media files

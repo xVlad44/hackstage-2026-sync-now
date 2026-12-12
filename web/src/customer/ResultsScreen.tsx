@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { videoUrlOf } from '../api'
+import { videoUrlOf, type ExplainResult } from '../api'
 import { bpm, clock, secs } from './format'
-import type { SongView } from './model'
+import { fromModel, type SongView } from './model'
 import { Notice, StatusChip } from './ui'
 import VideoPlayer from './VideoPlayer'
 
@@ -19,8 +19,16 @@ function renderStatus(s: SongView, refusal: string | undefined) {
   }
 }
 
+/** Where the model's text came from, said plainly (no badge). */
+function provenance(sawFrames: boolean, hasBrief: boolean): string {
+  const clip = sawFrames ? 'cadrele clipului' : 'măsurătorile clipului'
+  return `Motive scrise de un model AI (Claude) din ${hasBrief ? `brief și din ${clip}` : clip}.`
+}
+
 export default function ResultsScreen({
   songs,
+  explain,
+  hasBrief,
   selected,
   refused,
   userPicked,
@@ -30,6 +38,8 @@ export default function ResultsScreen({
   onRestart,
 }: {
   songs: SongView[]
+  explain: ExplainResult | null
+  hasBrief: boolean
   selected: string | null
   refused: Record<string, string>
   userPicked: boolean
@@ -100,6 +110,17 @@ export default function ResultsScreen({
             ? 'Am găsit o piesă potrivită.'
             : `Am găsit ${songs.length} piese. Atinge una ca să vezi montajul ei.`}
         </p>
+        <div className="explain" aria-live="polite">
+          {explain?.status === 'running' && <p className="label">Citim clipul tău pentru motive mai bune</p>}
+          {fromModel(explain) && (
+            <>
+              {explain.saw_frames && explain.clip_summary && (
+                <p className="explain-seen">Ce am văzut în clip: {explain.clip_summary}</p>
+              )}
+              <p className="label">{provenance(Boolean(explain.saw_frames), hasBrief)}</p>
+            </>
+          )}
+        </div>
       </header>
 
       <VideoPlayer src={src} title={current?.title ?? ''} autoTry={autoTry} placeholder={placeholder} />
@@ -109,7 +130,11 @@ export default function ResultsScreen({
           const id = s.candidate.song_id
           const on = id === selected
           const cut = s.candidate.cut
-          const reasons = s.candidate.reasons.length ? s.candidate.reasons : [cut.reason]
+          const reasons = s.modelReason
+            ? [s.modelReason]
+            : s.candidate.reasons.length
+              ? s.candidate.reasons
+              : [cut.reason]
           return (
             <button
               key={id}

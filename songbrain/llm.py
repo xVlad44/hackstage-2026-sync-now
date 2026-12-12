@@ -1,8 +1,9 @@
-"""The optional model call behind the matcher.
+"""The model request behind `songbrain.explain` (path A: the official `anthropic` SDK, with ANTHROPIC_API_KEY).
 
-One request: the brief, a short summary of each song (title, tempo, moods, frequent lyric words) and up to four small
-JPEG frames from the clip. The model answers, per song, a fit from 0 to 1 and one Romanian sentence. Everything here
-raises on failure; `songbrain.match` owns the five-second budget and the fallback to audio features.
+One request: the brief, a short summary of each song (title, tempo, moods, where the cut sits) and up to four small
+JPEG frames from the clip. The model answers, per song, a fit from 0 to 1 and one Romanian sentence, plus one
+sentence on what the clip shows. `build_user_content` is shared with path B (`songbrain.llm_cli`). Everything here
+raises on failure; `songbrain.explain` owns the fallback to audio features.
 
 Nothing personal may reach the model (event rule): the caller strips frames that show a face before calling.
 """
@@ -121,11 +122,10 @@ def _text_of(response: Any) -> str:
     raise ModelError("no text block in the answer")
 
 
-def parse_answer(text: str, song_ids: set[str]) -> dict[str, dict]:
-    try:
-        data = json.loads(text)
-    except (TypeError, ValueError) as exc:
-        raise ModelError(f"answer is not JSON: {exc}") from exc
+_CEDILLA = str.maketrans({"ş": "ș", "Ş": "Ș", "ţ": "ț", "Ţ": "Ț"})
+
+
+def _songs_from(data: Any, song_ids: set[str], max_len: int = 200) -> dict[str, dict]:
     if not isinstance(data, dict) or not isinstance(data.get("songs"), list):
         raise ModelError("answer has no song list")
     out: dict[str, dict] = {}
@@ -139,27 +139,35 @@ def parse_answer(text: str, song_ids: set[str]) -> dict[str, dict]:
             fit = float(item.get("fit"))
         except (TypeError, ValueError):
             continue
-        reason = " ".join(str(item.get("reason") or "").split())[:200]
+        reason = " ".join(str(item.get("reason") or "").split()).translate(_CEDILLA)[:max_len]
         out[sid] = {"fit": min(1.0, max(0.0, fit)), "reason": reason}
     if not out:
         raise ModelError("answer rated none of the songs")
     return out
 
 
-def rate_songs(brief: str | None, songs: list[dict], frames: list[bytes], *, customer_kind: str = "agency",
-               clip: dict | None = None, client: Any = None, timeout: float = 5.0) -> dict[str, dict]:
-    """Ask the model once. Returns {song_id: {"fit": 0..1, "reason": str}}; raises on any failure."""
+def parse_answer(text: str, song_ids: set[str]) -> dict[str, dict]:
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError) as exc:
+        raise ModelError(f"answer is not JSON: {exc}") from exc
+    return _songs_from(data, song_ids)
+
+
+def ask(system: str, schema: dict, content: list[dict], *, client: Any = None, timeout: float = 5.0) -> str:
+    """One request through the official SDK with a JSON-schema answer. Returns the answer's text; raises on any
+    failure (refusal, cut off, no text, SDK errors)."""
     model = model_id()
     client = client if client is not None else make_client(timeout)
     params: dict[str, Any] = {
         "model": model,
         "max_tokens": 4000,
-        "system": SYSTEM_PROMPT,
-        "messages": [{"role": "user", "content": build_user_content(brief, customer_kind, clip, songs, frames)}],
-        "output_config": {"format": {"type": "json_schema", "schema": RESPONSE_SCHEMA}},
+        "system": system,
+        "messages": [{"role": "user", "content": content}],
+        "output_config": {"format": {"type": "json_schema", "schema": schema}},
     }
     if model.startswith(_EFFORT_PREFIXES):
-        params["output_config"]["effort"] = "low"  # a short rating; keep it inside the five seconds
+        params["output_config"]["effort"] = "low"  # a short answer; keep it quick
     if model in _FALLBACK_MODELS:
         response = client.beta.messages.create(betas=[_FALLBACK_BETA], fallbacks="default", **params)
     else:
@@ -168,4 +176,82 @@ def rate_songs(brief: str | None, songs: list[dict], frames: list[bytes], *, cus
         raise ModelError("the model declined")
     if getattr(response, "stop_reason", None) == "max_tokens":
         raise ModelError("the answer was cut off")
-    return parse_answer(_text_of(response), {s["song_id"] for s in songs})
+    return _text_of(response)
+
+
+def rate_songs(brief: str | None, songs: list[dict], frames: list[bytes], *, customer_kind: str = "agency",
+               clip: dict | None = None, client: Any = None, timeout: float = 5.0) -> dict[str, dict]:
+    """Ask the model once. Returns {song_id: {"fit": 0..1, "reason": str}}; raises on any failure."""
+    text = ask(SYSTEM_PROMPT, RESPONSE_SCHEMA, build_user_content(brief, customer_kind, clip, songs, frames),
+               client=client, timeout=timeout)
+    return parse_answer(text, {s["song_id"] for s in songs})
+
+
+# ------------------------------------------------------------------------------------------------- explain a match
+
+EXPLAIN_SYSTEM_PROMPT = (
+    "You write the short texts a music label shows a brand next to the songs it matched to the brand's "
+    "ten-second product clip. You get the customer kind, the brand's brief (Romanian or English, sometimes "
+    "none), the clip's measurements, sometimes up to four frames of the clip, and the candidate songs with "
+    "title, tempo, moods, the section the cut comes from (intro, verse = strofă, chorus = refren, "
+    "bridge = punte, outro = final) and where the cut sits in the song, in seconds.\n"
+    "Write in Romanian with correct diacritics (ă, â, î, ș, ț; ș and ț with a comma below).\n"
+    "clip_summary: when frames are attached, one short sentence on what the clip shows: the object, the "
+    "setting, the light, the camera movement. When no frames are attached, an empty string. Never describe, "
+    "guess at or mention people.\n"
+    "For every song: a fit from 0 to 1 (how well it suits this clip and brief) and one sentence of at most 25 "
+    "words that names something concrete in the clip or the brief and what in the song meets it (the tempo, a "
+    "mood, the section of the cut). Use only the facts given here; do not invent lyrics, instruments, artists "
+    "or brands. Return every song id you were given, exactly once.\n"
+    "The brand reads this on a phone: plain Romanian only. Say moods and sections in Romanian words (cald, "
+    "relaxat, luminos, energic, calm; refren, strofă), never the English labels and never in quotes. Do not "
+    "quote the clip's 0 to 1 measurements as numbers; say them in words (mișcare lentă, lumină caldă). A tempo "
+    "is written like \"tempoul de 100 de bătăi pe minut\" or \"100 BPM\"."
+)
+
+EXPLAIN_JSON_RULE = (
+    "\nReply with one JSON object only: no prose, no code fences. Its shape: "
+    '{"clip_summary": "...", "songs": [{"song_id": "...", "fit": 0.0, "reason": "..."}]}'
+)
+
+EXPLAIN_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "clip_summary": {"type": "string"},
+        "songs": RESPONSE_SCHEMA["properties"]["songs"],
+    },
+    "required": ["clip_summary", "songs"],
+    "additionalProperties": False,
+}
+
+
+def json_object_in(text: str) -> dict:
+    """The first JSON object in a model's text, tolerating code fences and stray prose around it."""
+    if not isinstance(text, str):
+        raise ModelError("answer is not text")
+    stripped = text.strip()
+    try:
+        data = json.loads(stripped)
+        if isinstance(data, dict):
+            return data
+    except ValueError:
+        pass
+    decoder = json.JSONDecoder()
+    start = stripped.find("{")
+    while start != -1:
+        try:
+            data, _ = decoder.raw_decode(stripped, start)
+            if isinstance(data, dict):
+                return data
+        except ValueError:
+            pass
+        start = stripped.find("{", start + 1)
+    raise ModelError("answer holds no JSON object")
+
+
+def parse_explain(text: str, song_ids: set[str]) -> dict:
+    """{"clip_summary": str | None, "songs": {song_id: {"fit", "reason"}}}; raises ModelError when unusable."""
+    data = json_object_in(text)
+    songs = _songs_from(data, song_ids, max_len=240)
+    summary = " ".join(str(data.get("clip_summary") or "").split()).translate(_CEDILLA)[:240]
+    return {"clip_summary": summary or None, "songs": songs}
