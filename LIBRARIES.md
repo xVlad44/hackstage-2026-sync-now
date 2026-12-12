@@ -6,7 +6,8 @@ The submission has to list every library, dataset and AI tool, and what was AI-a
 |---|---|---|
 | Claude Code (Anthropic) | all code | The code in this repo was written at the event with AI coding agents, directed and reviewed by the team |
 | FFmpeg | sync, cutter, tools | Decoding, cutting, rendering |
-| NumPy, SoundFile | tools, songbrain, cutter | Audio arrays and files |
+| NumPy, SoundFile | tools, songbrain, cutter, sync | Audio arrays and files |
+| OpenCV, PySceneDetect | sync | Shot detection, motion and colour measures of a clip |
 | librosa, SciPy | songbrain | Beat tracking, bar phase, sections, spectral features |
 | FastAPI, Uvicorn, python-multipart, python-dotenv | api | HTTP server, uploads, reading .env |
 | Jinja2 | api | The draft licence page |
