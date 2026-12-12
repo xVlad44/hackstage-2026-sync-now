@@ -1,0 +1,369 @@
+"""Tests for the media half of the API. Seats are replaced by stand-ins, so these pass whether or not the real
+songbrain, cutter and sync exist yet. Media is generated here with ffmpeg; nothing is downloaded."""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import types
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.main import app
+
+FFMPEG = shutil.which("ffmpeg")
+pytestmark = pytest.mark.skipif(FFMPEG is None, reason="ffmpeg not on PATH")
+
+
+@pytest.fixture(scope="session")
+def tiny_video(tmp_path_factory) -> Path:
+    out = tmp_path_factory.mktemp("media") / "tiny.mp4"
+    subprocess.run(
+        [FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x288:rate=30:duration=1",
+         "-pix_fmt", "yuv420p", "-y", str(out)],
+        check=True,
+    )
+    return out
+
+
+@pytest.fixture()
+def data(tmp_path, monkeypatch, tiny_video) -> Path:
+    d = tmp_path / "data"
+    for sub in ("clips/preloaded", "renders", "cuts", "songs/demo-01"):
+        (d / sub).mkdir(parents=True)
+    (d / "songs/demo-01/analysis.json").write_text("{}")
+    shutil.copy(tiny_video, d / "clips/preloaded/a_first.mp4")
+    shutil.copy(tiny_video, d / "clips/preloaded/b_second.mp4")
+    monkeypatch.setenv("SYNC_NOW_DATA", str(d))
+    monkeypatch.setenv("SYNC_NOW_WEB_DIST", str(tmp_path / "no-dist"))
+    return d
+
+
+@pytest.fixture()
+def client(data) -> TestClient:
+    return TestClient(app)
+
+
+def make_cut(song_id: str, with_audio: bool = False) -> dict:
+    cut = {"song_id": song_id, "start": 48.5, "end": 56.5, "length": 8.0, "fade_in": 0.02, "fade_out": 0.35,
+           "beats": [0.0, 0.6], "downbeats": [0.0], "reason": "chorus"}
+    if with_audio:
+        cut["audio_path"] = f"cuts/{song_id}.wav"
+    return cut
+
+
+class Seats:
+    """Stand-in seats installed into sys.modules; records calls."""
+
+    def __init__(self, monkeypatch, data: Path, tiny_video: Path):
+        self.calls: dict[str, list] = {"match": [], "render": [], "render_cut": []}
+        self.render_hook = None
+        self.data = data
+
+        def match(brief=None, clip_path=None, customer_kind="agency", clip_length=None):
+            self.calls["match"].append(
+                {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind, "clip_length": clip_length})
+            return {"candidates": [
+                {"song_id": f"demo-0{i}", "score": 0.9 - i / 10, "reasons": ["test"], "cut": make_cut(f"demo-0{i}")}
+                for i in (1, 2, 3)
+            ]}
+
+        def render_cut(cut):
+            self.calls["render_cut"].append(cut)
+            wav = data / "cuts" / f"{cut['song_id']}.wav"
+            wav.write_bytes(b"RIFF" + b"\0" * 200)
+            return {**cut, "audio_path": f"cuts/{wav.name}"}
+
+        def render(job):
+            self.calls["render"].append(job)
+            if self.render_hook:
+                self.render_hook(job)
+            out = data / "renders" / f"{job['job_id']}.mp4"
+            shutil.copy(tiny_video, out)
+            return {"job_id": job["job_id"], "status": "done", "video_path": f"renders/{out.name}",
+                    "duration": 1.0, "shots": [{"src_start": 0, "src_end": 1, "dst_start": 0, "dst_end": 1}],
+                    "elapsed_s": 0.01, "error": None}
+
+        for name, attrs in {
+            "songbrain.match": {"match": match},
+            "cutter.cut": {"render_cut": render_cut, "choose_cut": lambda a, **k: make_cut("x")},
+            "sync.render": {"render": render},
+            "sync.clipinfo": {"describe": lambda p: {}},
+        }.items():
+            mod = types.ModuleType(name)
+            for k, v in attrs.items():
+                setattr(mod, k, v)
+            monkeypatch.setitem(sys.modules, name, mod)
+
+
+@pytest.fixture()
+def seats(monkeypatch, data, tiny_video) -> Seats:
+    return Seats(monkeypatch, data, tiny_video)
+
+
+def wait_job(client: TestClient, job_id: str, timeout: float = 10.0) -> dict:
+    t_end = time.time() + timeout
+    while time.time() < t_end:
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] in ("done", "failed"):
+            return job
+        time.sleep(0.02)
+    raise AssertionError(f"job {job_id} did not finish")
+
+
+def upload(client: TestClient, path: Path, name: str = "clip.mp4", ctype: str = "video/mp4"):
+    with open(path, "rb") as fh:
+        return client.post("/api/clips", files={"file": (name, fh, ctype)})
+
+
+# ---------------------------------------------------------------- upload
+
+
+def test_upload_clip(client, data, tiny_video):
+    r = upload(client, tiny_video)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["clip_id"].startswith("c_")
+    assert body["clip_path"] == f"clips/{body['clip_id']}.mp4"
+    assert abs(body["duration"] - 1.0) < 0.1
+    assert (data / body["clip_path"]).stat().st_size == tiny_video.stat().st_size
+    assert body["url"] == f"/media/{body['clip_path']}"
+
+
+def test_upload_keeps_iphone_mov_suffix(client, tiny_video):
+    r = upload(client, tiny_video, name="IMG_0001.MOV", ctype="video/quicktime")
+    assert r.status_code == 200, r.text
+    assert r.json()["clip_path"].endswith(".mov")
+
+
+def test_upload_rejects_non_video_and_missing_field(client, data, tmp_path):
+    junk = tmp_path / "junk.mp4"
+    junk.write_bytes(b"not a video at all")
+    r = upload(client, junk)
+    assert r.status_code == 422
+    assert not any(p.name.startswith("c_") for p in (data / "clips").iterdir())
+    r = client.post("/api/clips", files={"other": ("a.mp4", b"x", "video/mp4")})
+    assert r.status_code == 422
+
+
+def test_preloaded_clips(client):
+    clips = client.get("/api/preloaded-clips").json()["clips"]
+    assert [c["file"] for c in clips] == ["a_first.mp4", "b_second.mp4"]
+    assert clips[0]["url"] == "/media/clips/preloaded/a_first.mp4"
+    assert clips[0]["clip_path"] == "clips/preloaded/a_first.mp4"
+    assert abs(clips[0]["duration"] - 1.0) < 0.1
+
+
+# ---------------------------------------------------------------- media ranges
+
+
+@pytest.mark.parametrize("rel,ctype", [
+    ("renders/r_x.mp4", "video/mp4"),
+    ("clips/c_x.mov", "video/quicktime"),
+    ("cuts/demo.wav", "audio/wav"),
+])
+def test_media_range(client, data, rel, ctype):
+    payload = bytes(range(256)) * 40
+    (data / rel).write_bytes(payload)
+    full = client.get(f"/media/{rel}")
+    assert full.status_code == 200
+    assert full.headers["content-type"].startswith(ctype)
+    assert full.headers["accept-ranges"] == "bytes"
+    assert full.content == payload
+
+    r = client.get(f"/media/{rel}", headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206
+    assert r.headers["content-range"] == f"bytes 0-99/{len(payload)}"
+    assert r.headers["content-length"] == "100"
+    assert r.headers["content-type"].startswith(ctype)
+    assert r.content == payload[:100]
+
+    # Safari's probe and a mid-file seek
+    r = client.get(f"/media/{rel}", headers={"Range": "bytes=0-1"})
+    assert r.status_code == 206 and r.content == payload[:2]
+    r = client.get(f"/media/{rel}", headers={"Range": "bytes=5000-"})
+    assert r.status_code == 206
+    assert r.headers["content-range"] == f"bytes 5000-{len(payload) - 1}/{len(payload)}"
+    assert r.content == payload[5000:]
+
+    h = client.head(f"/media/{rel}")
+    assert h.status_code == 200 and h.headers["content-length"] == str(len(payload))
+
+
+def test_media_unknown_and_outside(client, data):
+    assert client.get("/media/songs/demo-01/analysis.json").status_code == 404
+    assert client.get("/media/renders/nope.mp4").status_code == 404
+    assert client.get("/media/renders/%2e%2e/songs/demo-01/analysis.json").status_code == 404
+
+
+# ---------------------------------------------------------------- match
+
+
+def test_match_with_brief(client, seats):
+    r = client.post("/api/match", json={"brief": "promo de toamnă", "customer_kind": "agency"})
+    assert r.status_code == 200, r.text
+    assert len(r.json()["candidates"]) == 3
+    assert seats.calls["match"][-1] == {"brief": "promo de toamnă", "clip_path": None,
+                                        "customer_kind": "agency", "clip_length": None}
+
+
+def test_match_with_clip(client, seats, tiny_video):
+    clip = upload(client, tiny_video).json()
+    r = client.post("/api/match", json={"clip_id": clip["clip_id"], "customer_kind": "festival_sponsor"})
+    assert r.status_code == 200, r.text
+    call = seats.calls["match"][-1]
+    assert call["clip_path"] == clip["clip_path"] and abs(call["clip_length"] - 1.0) < 0.1
+    assert call["brief"] is None and call["customer_kind"] == "festival_sponsor"
+
+
+def test_match_needs_brief_or_clip(client, seats):
+    assert client.post("/api/match", json={"customer_kind": "agency"}).status_code == 422
+    assert client.post("/api/match", json={"brief": "x", "customer_kind": "pirate"}).status_code == 422
+    assert client.post("/api/match", json={"clip_id": "c_missing", "customer_kind": "agency"}).status_code == 404
+    assert client.post("/api/match", json={"clip_path": "../etc/passwd", "customer_kind": "agency"}).status_code == 400
+
+
+# ---------------------------------------------------------------- render jobs
+
+
+def test_render_job_lifecycle(client, seats):
+    r = client.post("/api/render", json={"clip_path": "clips/preloaded/a_first.mp4",
+                                         "cut": make_cut("demo-01", with_audio=False)})
+    assert r.status_code == 200, r.text
+    job_id = r.json()["job_id"]
+    job = wait_job(client, job_id)
+    assert job["status"] == "done", job
+    assert job["video_url"] == f"/media/renders/{job_id}.mp4"
+    assert job["error"] is None and job["duration"] == 1.0
+    # the cut had no wav, so the job asked cutter.cut.render_cut for it first
+    assert seats.calls["render_cut"] and seats.calls["render"][-1]["cut"]["audio_path"] == "cuts/demo-01.wav"
+    assert seats.calls["render"][-1]["output"] == {"width": 1080, "height": 1920, "fps": 30}
+    v = client.get(job["video_url"], headers={"Range": "bytes=0-99"})
+    assert v.status_code == 206 and v.headers["content-type"] == "video/mp4"
+
+
+def test_render_job_error_lands_in_job(client, seats):
+    def boom(job):
+        raise RuntimeError("encoder exploded")
+
+    seats.render_hook = boom
+    job_id = client.post("/api/render", json={"clip_path": "clips/preloaded/a_first.mp4",
+                                              "cut": make_cut("demo-02")}).json()["job_id"]
+    job = wait_job(client, job_id)
+    assert job["status"] == "failed"
+    assert "sync.render.render" in job["error"] and "encoder exploded" in job["error"]
+    assert job["video_url"] is None
+
+
+def test_unknown_job_404(client):
+    assert client.get("/api/jobs/r_nope").status_code == 404
+
+
+def test_match_and_render_fans_out_at_once(client, seats):
+    barrier = threading.Barrier(3, timeout=5)
+    seats.render_hook = lambda job: barrier.wait()  # passes only if all three renders run together
+    r = client.post("/api/match-and-render", json={"brief": "cafenea", "customer_kind": "agency"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["preloaded"] is True and body["clip_path"] == "clips/preloaded/a_first.mp4"
+    assert body["clip_url"] == "/media/clips/preloaded/a_first.mp4"
+    ids = [c["job_id"] for c in body["candidates"]]
+    assert len(set(ids)) == 3
+    jobs = [wait_job(client, i) for i in ids]
+    assert all(j["status"] == "done" for j in jobs), jobs
+    assert [j["song_id"] for j in jobs] == ["demo-01", "demo-02", "demo-03"]
+    # brief only: the matcher gets no clip, but the length of the clip it will play over
+    call = seats.calls["match"][-1]
+    assert call["clip_path"] is None and abs(call["clip_length"] - 1.0) < 0.1
+
+
+def test_match_and_render_named_preloaded_and_own_clip(client, seats, tiny_video):
+    r = client.post("/api/match-and-render", json={"brief": "x", "preloaded": "b_second", "customer_kind": "agency"})
+    assert r.status_code == 200 and r.json()["clip_path"] == "clips/preloaded/b_second.mp4"
+    clip = upload(client, tiny_video).json()
+    r = client.post("/api/match-and-render", json={"clip_id": clip["clip_id"], "customer_kind": "agency"})
+    body = r.json()
+    assert body["preloaded"] is False and body["clip_path"] == clip["clip_path"]
+    assert seats.calls["match"][-1]["clip_path"] == clip["clip_path"]
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+# ---------------------------------------------------------------- 503 when a seat is missing or raises
+
+
+def test_503_when_seat_missing(client, seats, monkeypatch):
+    monkeypatch.setitem(sys.modules, "songbrain.match", None)
+    r = client.post("/api/match", json={"brief": "x", "customer_kind": "agency"})
+    assert r.status_code == 503
+    body = r.json()
+    assert body["error"] == "seat_unavailable" and body["seat"] == "songbrain.match.match"
+    assert "Traceback" not in r.text
+
+    monkeypatch.setitem(sys.modules, "sync.render", None)
+    r = client.post("/api/render", json={"clip_path": "clips/preloaded/a_first.mp4", "cut": make_cut("d")})
+    assert r.status_code == 503 and r.json()["seat"] == "sync.render.render"
+    r = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": "agency"})
+    assert r.status_code == 503 and r.json()["seat"] == "sync.render.render"
+
+
+def test_503_when_seat_raises(client, seats, monkeypatch):
+    def broken(**kwargs):
+        raise ValueError("no songs analysed")
+
+    monkeypatch.setattr(sys.modules["songbrain.match"], "match", broken)
+    r = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": "agency"})
+    assert r.status_code == 503
+    assert r.json()["seat"] == "songbrain.match.match" and "no songs analysed" in r.json()["detail"]
+
+
+# ---------------------------------------------------------------- health, CORS, web
+
+
+def test_health(client, seats):
+    h = client.get("/api/health").json()
+    assert h["seats"]["songbrain.match.match"]["ok"] is True
+    assert h["seats"]["sync.render.render"]["ok"] is True
+    assert "api.routes_commerce.router" in h["seats"]
+    assert h["ffmpeg"] is True and h["songs"] == 1 and h["preloaded_clips"] == 2
+    assert h["web_dist"] is False
+
+
+def test_health_reports_missing_seat(client, monkeypatch):
+    monkeypatch.setitem(sys.modules, "sync.render", None)
+    h = client.get("/api/health").json()
+    assert h["seats"]["sync.render.render"]["ok"] is False and h["ok"] is False
+
+
+def test_cors_for_vite(client):
+    r = client.options("/api/match", headers={"Origin": "http://localhost:5173",
+                                              "Access-Control-Request-Method": "POST"})
+    assert r.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+
+def test_web_not_built_message(client):
+    r = client.get("/")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
+    assert "not built" in r.text
+
+
+def test_spa_fallback(client, tmp_path, monkeypatch):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><div id=root></div>")
+    (dist / "assets/app.js").write_text("console.log(1)")
+    monkeypatch.setenv("SYNC_NOW_WEB_DIST", str(dist))
+    for path in ("/", "/console", "/console/sales/s_1"):
+        r = client.get(path)
+        assert r.status_code == 200 and "id=root" in r.text, path
+    js = client.get("/assets/app.js")
+    assert js.status_code == 200 and "javascript" in js.headers["content-type"]
+    assert client.get("/assets/missing.js").status_code == 404
+    # never shadow the API or media
+    r = client.get("/api/does-not-exist")
+    assert r.status_code == 404 and "id=root" not in r.text
+    assert client.get("/media/renders/none.mp4").status_code == 404

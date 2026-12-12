@@ -8,7 +8,7 @@ The submission has to list every library, dataset and AI tool, and what was AI-a
 | FFmpeg | sync, cutter, tools | Decoding, cutting, rendering |
 | NumPy, SoundFile | tools, songbrain, cutter | Audio arrays and files |
 | librosa, SciPy | songbrain | Beat tracking, bar phase, sections, spectral features |
-| FastAPI, Uvicorn, python-multipart | api | HTTP server and uploads |
+| FastAPI, Uvicorn, python-multipart, python-dotenv | api | HTTP server, uploads, reading .env |
 | Jinja2 | api | The draft licence page |
 | segno | api | QR code for the licence page |
 | SQLite (Python standard library) | api | Sales |

@@ -1,0 +1,29 @@
+# SYNC NOW, the whole Python side (Python 3.12). FFmpeg 8 must be on PATH separately.
+#   uv pip install --python .venv/bin/python -r requirements.txt
+
+# API (seat C)
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+python-dotenv>=1.0
+jinja2>=3.1
+httpx>=0.27            # TestClient
+
+# commerce: QR codes and the draft licence PDF
+segno>=1.6
+reportlab>=4.0
+pillow>=10.0
+
+# song analysis and matching (seat A)
+numpy>=1.26
+scipy>=1.11
+librosa>=0.10
+soundfile>=0.12
+anthropic>=0.40        # optional: richer match reasons; the demo works without a key
+
+# cut, shots, render (seat B)
+opencv-python-headless>=4.9
+scenedetect>=0.6
+
+# tests
+pytest>=8.0

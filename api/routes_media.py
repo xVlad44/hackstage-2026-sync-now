@@ -1,0 +1,355 @@
+"""The media half of the API: clips, match, render jobs, media files with HTTP ranges, health.
+
+Shapes are in CONTRACTS.md (sections 3, 4, 7). Seats are imported lazily through `api.jobs.load_seat`, so a
+missing seat answers 503 naming it instead of stopping the server.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from starlette.datastructures import UploadFile
+
+from api.jobs import SeatUnavailable, call_seat, load_seat, media_url, store
+from common.paths import data_dir, to_abs, to_rel
+
+router = APIRouter()
+
+MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+CHUNK = 1024 * 1024
+MEDIA_KINDS = ("renders", "cuts", "clips")
+VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".3gp", ".3g2", ".webm", ".mkv", ".avi", ".hevc"}
+EXT_BY_TYPE = {
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+    "video/x-m4v": ".m4v",
+    "video/3gpp": ".3gp",
+    "video/3gpp2": ".3g2",
+    "video/webm": ".webm",
+    "video/x-matroska": ".mkv",
+    "video/x-msvideo": ".avi",
+}
+CONTENT_TYPES = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/x-m4v",
+    ".mov": "video/quicktime",
+    ".3gp": "video/3gpp",
+    ".3g2": "video/3gpp2",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+    ".avi": "video/x-msvideo",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".json": "application/json",
+}
+CLIP_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+CustomerKind = Literal["festival_sponsor", "creator_brand_deal", "agency"]
+
+
+# ---------------------------------------------------------------- helpers
+
+_duration_cache: dict[tuple[str, float], float] = {}
+_duration_lock = threading.Lock()
+
+
+def probe_duration(path: Path) -> float | None:
+    """Container duration in seconds via ffprobe, cached by path and mtime; None when unreadable."""
+    try:
+        key = (str(path), path.stat().st_mtime)
+    except OSError:
+        return None
+    with _duration_lock:
+        if key in _duration_cache:
+            return _duration_cache[key]
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        dur = float(json.loads(out.stdout or "{}").get("format", {}).get("duration"))
+    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+        return None
+    dur = round(dur, 3)
+    with _duration_lock:
+        _duration_cache[key] = dur
+    return dur
+
+
+def clips_dir() -> Path:
+    d = data_dir() / "clips"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def preloaded_dir() -> Path:
+    return clips_dir() / "preloaded"
+
+
+def list_preloaded() -> list[Path]:
+    d = preloaded_dir()
+    if not d.is_dir():
+        return []
+    return sorted(p for p in d.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS)
+
+
+def resolve_clip(clip_id: str | None = None, clip_path: str | None = None) -> str | None:
+    """The clip's path relative to data/, or None when neither is given. 404 when it does not exist."""
+    if clip_id:
+        if not CLIP_ID_RE.match(clip_id):
+            raise HTTPException(400, f"bad clip_id: {clip_id!r}")
+        hits = sorted(p for p in clips_dir().glob(f"{clip_id}.*") if p.is_file())
+        if not hits:
+            raise HTTPException(404, f"no clip with id {clip_id!r}")
+        return to_rel(hits[0])
+    if clip_path:
+        base = clips_dir().resolve()
+        target = to_abs(clip_path).resolve()
+        if not target.is_relative_to(base):
+            raise HTTPException(400, "clip_path must point inside data/clips")
+        if not target.is_file():
+            raise HTTPException(404, f"no clip at {clip_path!r}")
+        return to_rel(target)
+    return None
+
+
+def pick_preloaded(name: str | None) -> str:
+    clips = list_preloaded()
+    if not clips:
+        raise HTTPException(409, "no pre-loaded clips in data/clips/preloaded")
+    if name:
+        wanted = Path(name).name
+        for p in clips:
+            if wanted in (p.name, p.stem):
+                return to_rel(p)
+        raise HTTPException(404, f"no pre-loaded clip named {name!r}")
+    return to_rel(clips[0])
+
+
+def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip_length: float | None) -> dict:
+    result = call_seat(
+        "songbrain.match",
+        "match",
+        brief=brief,
+        clip_path=clip_path,
+        customer_kind=customer_kind,
+        clip_length=clip_length,
+    )
+    if not isinstance(result, dict) or not isinstance(result.get("candidates"), list):
+        raise SeatUnavailable("songbrain.match.match", "returned no 'candidates' list")
+    return result
+
+
+# ---------------------------------------------------------------- clips
+
+
+@router.post("/api/clips")
+async def upload_clip(request: Request) -> dict:
+    """Store a clip from the multipart field `file` (up to 200 MB). Returns clip_id, clip_path, duration."""
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > MAX_UPLOAD_BYTES + CHUNK:
+        raise HTTPException(413, "the clip is larger than 200 MB")
+    form = await request.form(max_files=1, max_fields=10)
+    upload = form.get("file")
+    if not isinstance(upload, UploadFile):
+        raise HTTPException(422, "send the video in the multipart field 'file'")
+
+    suffix = Path(upload.filename or "").suffix.lower()
+    if suffix not in VIDEO_EXTS:
+        suffix = EXT_BY_TYPE.get((upload.content_type or "").split(";")[0].strip().lower(), ".mp4")
+    clip_id = "c_" + uuid.uuid4().hex[:10]
+    dest = clips_dir() / f"{clip_id}{suffix}"
+
+    def _save() -> int:
+        written = 0
+        upload.file.seek(0)
+        with open(dest, "wb") as out:
+            while chunk := upload.file.read(CHUNK):
+                written += len(chunk)
+                if written > MAX_UPLOAD_BYTES:
+                    break
+                out.write(chunk)
+        return written
+
+    try:
+        written = await run_in_threadpool(_save)
+    finally:
+        await upload.close()
+    if written > MAX_UPLOAD_BYTES:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(413, "the clip is larger than 200 MB")
+    if written == 0:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(422, "the uploaded file is empty")
+    duration = await run_in_threadpool(probe_duration, dest)
+    if duration is None:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(422, "the file is not a video ffprobe can read")
+    rel = to_rel(dest)
+    return {"clip_id": clip_id, "clip_path": rel, "duration": duration, "url": media_url(rel), "bytes": written}
+
+
+@router.get("/api/preloaded-clips")
+def preloaded_clips() -> dict:
+    out = []
+    for p in list_preloaded():
+        rel = to_rel(p)
+        out.append({"name": p.stem, "file": p.name, "clip_path": rel, "url": media_url(rel),
+                    "duration": probe_duration(p)})
+    return {"clips": out}
+
+
+# ---------------------------------------------------------------- match and render
+
+
+class MatchBody(BaseModel):
+    brief: str | None = None
+    clip_id: str | None = None
+    clip_path: str | None = None
+    customer_kind: CustomerKind = "agency"
+
+
+class RenderBody(BaseModel):
+    clip_id: str | None = None
+    clip_path: str | None = None
+    cut: dict[str, Any]
+    output: dict[str, Any] | None = None
+
+
+class MatchAndRenderBody(MatchBody):
+    preloaded: str | None = None
+    output: dict[str, Any] | None = None
+
+
+def _brief(text: str | None) -> str | None:
+    text = (text or "").strip()
+    return text or None
+
+
+@router.post("/api/match")
+def match(body: MatchBody) -> dict:
+    brief = _brief(body.brief)
+    clip = resolve_clip(body.clip_id, body.clip_path)
+    if not brief and not clip:
+        raise HTTPException(422, "send a brief, a clip_id or a clip_path")
+    clip_length = probe_duration(to_abs(clip)) if clip else None
+    t0 = time.perf_counter()
+    result = run_match(brief, clip, body.customer_kind, clip_length)
+    result.setdefault("elapsed_s", round(time.perf_counter() - t0, 3))
+    return result
+
+
+@router.post("/api/render")
+def render(body: RenderBody) -> dict:
+    clip = resolve_clip(body.clip_id, body.clip_path)
+    if not clip:
+        raise HTTPException(422, "send a clip_id or a clip_path")
+    job_id = store.submit(clip, body.cut, body.output)
+    return {"job_id": job_id}
+
+
+@router.get("/api/jobs/{job_id}")
+def get_job(job_id: str) -> dict:
+    job = store.get(job_id)
+    if job is None:
+        raise HTTPException(404, f"no job {job_id!r}")
+    return job
+
+
+@router.post("/api/match-and-render")
+def match_and_render(body: MatchAndRenderBody) -> dict:
+    """One call for the phone: match, then start a render for every candidate at once (decision 3)."""
+    brief = _brief(body.brief)
+    clip = resolve_clip(body.clip_id, body.clip_path)
+    if not brief and not clip:
+        raise HTTPException(422, "send a brief, a clip_id or a clip_path")
+    used_preloaded = clip is None
+    if used_preloaded:
+        clip = pick_preloaded(body.preloaded)  # decision 7: a typed brief plays over a pre-loaded clip
+    load_seat("sync.render", "render")  # fail fast, before the match, when the renderer is missing
+    clip_length = probe_duration(to_abs(clip))
+    t0 = time.perf_counter()
+    result = run_match(brief, None if used_preloaded else clip, body.customer_kind, clip_length)
+    match_s = round(time.perf_counter() - t0, 3)
+    for cand in result["candidates"]:
+        cut = cand.get("cut")
+        if not isinstance(cut, dict):
+            raise SeatUnavailable("songbrain.match.match", f"candidate {cand.get('song_id')!r} has no cut")
+        cand["job_id"] = store.submit(clip, cut, body.output)
+    result["clip_path"] = clip
+    result["clip_url"] = media_url(clip)
+    result["preloaded"] = used_preloaded
+    result["match_elapsed_s"] = match_s
+    return result
+
+
+# ---------------------------------------------------------------- media files
+
+
+@router.api_route("/media/{kind}/{rel:path}", methods=["GET", "HEAD"])
+def media(kind: str, rel: str) -> FileResponse:
+    """data/renders, data/cuts and data/clips. Starlette's FileResponse answers Range with 206."""
+    if kind not in MEDIA_KINDS:
+        raise HTTPException(404, "not found")
+    base = (data_dir() / kind).resolve()
+    target = (base / rel).resolve()
+    if not target.is_relative_to(base) or not target.is_file():
+        raise HTTPException(404, "not found")
+    ctype = CONTENT_TYPES.get(target.suffix.lower(), "application/octet-stream")
+    return FileResponse(target, media_type=ctype, headers={"Cache-Control": "no-cache"})
+
+
+# ---------------------------------------------------------------- health
+
+HEALTH_SEATS = [
+    ("songbrain.match", "match"),
+    ("cutter.cut", "choose_cut"),
+    ("cutter.cut", "render_cut"),
+    ("sync.render", "render"),
+    ("sync.clipinfo", "describe"),
+]
+
+
+@router.get("/api/health")
+def health(request: Request) -> dict:
+    seats: dict[str, dict] = {}
+    for module, attr in HEALTH_SEATS:
+        try:
+            load_seat(module, attr)
+            seats[f"{module}.{attr}"] = {"ok": True, "error": None}
+        except SeatUnavailable as exc:
+            seats[f"{module}.{attr}"] = {"ok": False, "error": exc.detail}
+    commerce = getattr(request.app.state, "commerce", {"ok": False, "error": "not loaded"})
+    seats["api.routes_commerce.router"] = commerce
+    songs_dir = data_dir() / "songs"
+    songs = len(list(songs_dir.glob("*/analysis.json"))) if songs_dir.is_dir() else 0
+    clips = [p for p in clips_dir().iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS]
+    web_dist = getattr(request.app.state, "web_dist", None)
+    return {
+        "ok": all(s["ok"] for s in seats.values()) and bool(shutil.which("ffmpeg")),
+        "seats": seats,
+        "ffmpeg": bool(shutil.which("ffmpeg")),
+        "ffprobe": bool(shutil.which("ffprobe")),
+        "songs": songs,
+        "clips": len(clips),
+        "preloaded_clips": len(list_preloaded()),
+        "jobs": store.counts(),
+        "web_dist": bool(web_dist and Path(web_dist()).joinpath("index.html").is_file()),
+    }
