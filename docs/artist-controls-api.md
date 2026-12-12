@@ -1,35 +1,54 @@
-# Artist controls: industries and brands (API for the console and the phone)
+# Artist controls and category detection (API for the console and the phone)
 
-Where it comes from: the Global Records CEO, at the table on 12 Dec, about 12:55: "Idee să poți alege industriile
-unde pot folosi piesa automat, ce branduri validezi tu să îți folosească piesa."
+Where it comes from, 12 Dec, at the table:
 
-What it means in the product: for every song the artist (or the label for them) sets, per industry, one of three
-modes, and keeps a list of brands they have validated or blocked. A request is then decided by those settings.
+- The Global Records CEO: "Idee să poți alege industriile unde pot folosi piesa automat, ce branduri validezi tu să
+  îți folosească piesa."
+- The mentors, as Vlad wrote it down: the app connects content creators and brands with artists and labels. The
+  songs are listed; the artists choose which categories are restricted, the price and other details. A local
+  brand or a creator uploads a video; the AI detects the category of the ad by itself and recommends a few songs,
+  each with its best passage. In a category the artist restricted, the brand cannot buy instantly: it needs the
+  explicit agreement of the artist or the label.
+
 Everything stays an example: prices are examples, licences are drafts, and the starting settings are made up.
 
-| Mode | id | What happens to a request |
-|---|---|---|
-| Automat | `auto` | A draft licence is issued at once |
-| Cu aprobare | `approval` | The request waits in the console until someone approves or refuses it |
-| Refuzat | `refused` | Refused at once, with the rule named |
+## 1. The artist's settings per song
 
-Brands: `approved` (validated: goes through automatically even in an industry set to "cu aprobare"; never
-overrides "refuzat"), `blocked` (always refused). A brand is matched by name, ignoring case, accents and spaces.
-Scope is one song or all songs.
+**Industries.** One mode per song and industry:
 
-## Endpoints
+| Mode | id | Label | What happens to a request |
+|---|---|---|---|
+| Automatic | `auto` | Automat | A draft licence is issued at once |
+| Agreement needed | `approval` | Doar cu acord | The request waits in the console until someone approves or refuses it |
+| Never | `refused` | Niciodată | Refused at once, with the rule named |
+
+Starting values come from the catalogue (`rules.approval_categories`, `rules.refused_categories`; everything else
+is automatic). The example catalogue: betting, tobacco and alcohol need agreement; politics is never.
+
+**Brands.** `approved` (validated: goes through automatically even where the industry needs agreement; never
+overrides "niciodată") or `blocked` (always refused). Matched by name, ignoring case, accents and spaces. Scope:
+one song or all songs.
+
+**Price.** The artist may set a song's own price: `price_base`, whole EUR, the price for the reference customer
+(a local brand, one video, organic, Romania, three months). The rest of the grid scales it (customer kind, paid,
+territory, videos, platforms, months). With no artist price the grid's tier factor decides, as before.
+
+## 2. Endpoints (commerce)
 
 ```
 GET  /api/rules
   -> {"example": true,
       "categories": [{"id": "coffee", "label": "Cafea"}, ...],
-      "modes": [{"id": "auto", "label": "Automat"}, {"id": "approval", "label": "Cu aprobare"},
-                {"id": "refused", "label": "Refuzat"}],
-      "songs": [{"song_id", "title", "artist", "rights", "categories": {"coffee": "auto", "alcohol": "approval", ...}}],
+      "modes": [{"id": "auto", "label": "Automat"}, {"id": "approval", "label": "Doar cu acord"},
+                {"id": "refused", "label": "Niciodată"}],
+      "songs": [{"song_id", "title", "artist", "rights",
+                 "categories": {"coffee": "auto", "betting": "approval", "politics": "refused", ...},
+                 "price": {"base": 168, "currency": "EUR", "source": "grid" | "artist"}}],
       "brands": [{"brand": "Cafea Exemplu", "status": "approved", "scope": "all", "updated_at": "..."}]}
 
-PUT  /api/rules/{song_id}     body {"categories": {"alcohol": "approval", "betting": "refused"}}
-  -> that song's entry as in GET /api/rules. Only the industries in the body change.
+PUT  /api/rules/{song_id}     body {"categories": {"alcohol": "auto"}, "price_base": 300}
+  -> that song's entry as in GET /api/rules. Only what is in the body changes. "price_base": null goes back
+     to the grid.
 
 PUT  /api/rules               body {"categories": {...}, "artist": "INNA"}      ("artist" optional)
   -> {"changed": 12}. Applies to every song, or to every song whose artist contains that text.
@@ -46,23 +65,42 @@ POST /api/sales/{sale_id}/decision   body {"decision": "approve" | "refuse", "re
      approved (or blocked) for that song. 409 when the sale is not waiting.
 ```
 
-## How a request is decided (`POST /api/sales`)
+A new customer kind, `local_brand` ("Brand local"), is first in `GET /api/options`.
+
+## 3. How a request is decided (`POST /api/sales`)
 
 1. The song's rights are `excluded`: refused. `to_check`: waits (`pending_reason` says the rights are being checked).
 2. The brand is blocked for this song or for all: refused, "Refuzat: brandul nu este acceptat de artist".
-3. The industry is `refused` for this song: refused, "Refuzat: artistul nu acceptă pariuri".
-4. The industry is `approval` and the brand is not approved: waits, `pending_reason` "Așteaptă aprobarea
-   artistului pentru categoria Alcool".
+3. The industry is `refused` for this song: refused, "Refuzat: artistul nu acceptă mesaje politice".
+4. The industry is `approval` and the brand is not validated: waits, `pending_reason` "Așteaptă acordul
+   artistului pentru categoria Pariuri și jocuri de noroc".
 5. Otherwise: a draft licence is issued.
 
-A Sale gains: `pending_reason` (text or null) and `decision` `{"by": "rules" | "label", "rule": "auto" |
+A Sale gains `pending_reason` (text or null) and `decision` `{"by": "rules" | "label", "rule": "auto" |
 "approval" | "refused" | "brand_approved" | "brand_blocked" | "rights", "at": "..."}`. `GET /api/summary` gains
-`pending` (how many requests wait). `GET /api/sales?status=pending_approval` filters the list.
+`pending`. `GET /api/sales?status=pending_approval` filters the list.
 
-## What the screens need (Fineas)
+## 4. The category is detected from the clip (media)
 
-- **Console:** the rules section becomes editable: one row per song, one control per industry with the three
-  modes, and a way to set an industry for all songs at once. A list of validated and blocked brands. A queue of
-  waiting requests with "Aprobă" and "Refuză", and a tick "validează brandul pentru viitor".
-- **Phone:** when a request waits, the outcome screen says so with the reason, polls `GET /api/sales/{id}` every
-  two seconds, and switches to the draft licence or the refusal when the decision arrives.
+`POST /api/match-and-render` and `POST /api/match` no longer need `category`. Their responses gain:
+
+```
+"detected_category": {"id": "coffee" | null, "label": "Cafea" | null, "source": "model" | "words" | null,
+                      "confidence": 0.0 to 1.0 | null, "why": "ceașcă de espresso pe tejghea" | null}
+"category_used": "coffee" | null      # the request's category when one was sent, else the detected one
+```
+
+`source` is `model` when the model saw the frames or the brief, `words` when only the brief's words decided
+(no model, or the frames showed a face and were not sent), and null when nothing could be told: then the customer
+chooses. The customer can always correct the category; `POST /api/quote` and `POST /api/sales` take the category
+the screen sends.
+
+## 5. What the screens need (Fineas)
+
+- **Phone, start:** the category question can go; the customer kind gets "Brand local" first.
+- **Phone, results:** "Categorie detectată: Cafea" with a way to change it; when `id` is null, ask for it there.
+- **Phone, after "Cere licența":** when the request waits, say so with `pending_reason`, poll
+  `GET /api/sales/{id}` every two seconds, and switch to the draft licence or the refusal when the decision comes.
+- **Console:** per song, one control per industry with the three modes, and a price field ("Preț stabilit de
+  artist", example); a way to set an industry for all songs; the list of validated and blocked brands; the queue
+  of waiting requests with "Aprobă" and "Refuză" and a tick "validează brandul pentru viitor".
