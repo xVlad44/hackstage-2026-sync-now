@@ -2,6 +2,7 @@
 songbrain, cutter and sync exist yet. Media is generated here with ffmpeg; nothing is downloaded."""
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -422,10 +423,33 @@ def test_responses_carry_the_detected_category(client, seats):
         wait_job(client, c["job_id"])
 
 
+def test_category_conflict_reaches_both_responses_and_the_log(client, seats, data):
+    conflict = {"sent": "coffee", "detected": "soft_drinks"}
+    seats.match_extra = {"category_used": "soft_drinks", "category_conflict": conflict}
+    r = client.post("/api/match", json={"brief": "x", "customer_kind": "agency", "category": "coffee"}).json()
+    assert r["category_conflict"] == conflict and r["category_used"] == "soft_drinks"
+    body = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": "agency",
+                                                      "category": "coffee"}).json()
+    assert body["category_conflict"] == conflict
+    last = json.loads((data / "logs" / "match.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert last["category_conflict"] == conflict
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+def test_category_list_order(client, seats):
+    client.post("/api/match", json={"brief": "x", "customer_kind": "agency"})
+    ids = [c["id"] for c in seats.categories_seen[-1]]
+    assert ids.index("soft_drinks") == ids.index("energy_drinks") + 1
+    assert ids.index("snacks") == ids.index("food") + 1
+    assert ids[-5:] == ["other", "alcohol", "tobacco", "betting", "politics"]
+    assert {"retail", "home", "health", "events"} <= set(ids[ids.index("kids") + 1:])
+
+
 def test_fields_exist_even_when_the_matcher_gives_none(client, seats):
     r = client.post("/api/match", json={"brief": "x", "customer_kind": "agency"}).json()
     assert r["detected_category"] == {"id": None, "label": None, "source": None, "confidence": None, "why": None}
-    assert r["category_used"] is None
+    assert r["category_used"] is None and r["category_conflict"] is None
     r = client.post("/api/match", json={"brief": "x", "customer_kind": "agency", "category": "tech"}).json()
     assert r["category_used"] == "tech"  # the request's category
 

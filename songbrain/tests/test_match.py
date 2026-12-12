@@ -589,7 +589,9 @@ def test_song_order_changes_between_calls(made_up, monkeypatch):
 # ------------------------------------------------------------------------------------- the ad's category
 
 CATEGORIES = [{"id": "coffee", "label": "Cafea"}, {"id": "tech", "label": "Tehnologie"},
-              {"id": "alcohol", "label": "Alcool"}, {"id": "betting", "label": "Pariuri și jocuri de noroc"}]
+              {"id": "alcohol", "label": "Alcool"}, {"id": "betting", "label": "Pariuri și jocuri de noroc"},
+              {"id": "kids", "label": "Produse pentru copii"}, {"id": "retail", "label": "Magazine și supermarketuri"},
+              {"id": "soft_drinks", "label": "Băuturi răcoritoare"}, {"id": "home", "label": "Casă și decorațiuni"}]
 NONE_DETECTED = {"id": None, "label": None, "source": None, "confidence": None, "why": None}
 
 
@@ -601,13 +603,16 @@ NONE_DETECTED = {"id": None, "label": None, "source": None, "confidence": None, 
     ("credit cu dobândă mică la bancă", "finance"), ("jucării pentru copii", "kids"),
     ("o băutură energizantă", "energy_drinks"), ("bere, vin și whisky", "alcohol"), ("țigări și vape", "tobacco"),
     ("pariuri la casino", "betting"), ("votați partidul", "politics"),
+    ("o doză de suc", "soft_drinks"), ("cola rece și limonadă", "soft_drinks"), ("apă minerală", "soft_drinks"),
+    ("ciocolată și biscuiți", "snacks"), ("reduceri la supermarket", "retail"), ("canapea și decorațiuni", "home"),
+    ("vitamine de la farmacie", "health"), ("bilete la concert", "events"),
 ])
 def test_word_list_finds_each_category(brief, cid):
     assert m.detect_by_words(brief)["id"] == cid
 
 
 def test_word_list_finds_nothing_in_plain_text():
-    for brief in ("produsele sale, de autor", "un clip frumos", "", None):
+    for brief in ("produsele sale, de autor", "un clip frumos", "", None, "o colaborare", "eventual acasă"):
         assert m.detect_by_words(brief) is None
 
 
@@ -775,3 +780,73 @@ def test_flagged_model_pick_is_dropped_for_kids(made_up, monkeypatch):
     ids = [c["song_id"] for c in res["candidates"]]
     assert "zeu" not in ids and ids[0] == "ras" and len(ids) == 3
     assert [x["song_id"] for x in res["explain"]["songs"]] == ["ras"]
+
+
+# ------------------------------------------------------------------- new categories and the clip beating the form
+
+def test_new_category_profiles_steer_the_ranking(made_up, no_model):
+    def first(cat):
+        return m.match(brief="macheta", category=cat, categories=CATEGORIES)["candidates"]
+    assert first("soft_drinks")[0]["song_id"] in {"tare", "zeu", "ras"}  # upbeat and bright
+    assert all(m.NO_SIGNAL_REASON not in c["reasons"] for c in first("soft_drinks"))
+    assert all(m.NO_SIGNAL_REASON not in c["reasons"] for c in first("home"))
+    assert all(m.NO_SIGNAL_REASON in c["reasons"] for c in first("retail"))  # neutral: the stated default
+    assert all(m.NO_SIGNAL_REASON in c["reasons"] for c in first("other"))
+
+
+def _clip_pick(monkeypatch, category, *picks):
+    fake = _cli_backend(monkeypatch, FakeCli(_with_category(category, *picks)))
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
+    return fake
+
+
+def test_the_clip_beats_the_form(made_up, monkeypatch):
+    fake = _clip_pick(monkeypatch, {"id": "soft_drinks", "confidence": 0.8, "why": "o doză de suc"},
+                      ("zeu", 0.85, "Ritmul de 146 BPM dă avânt unei doze de suc."))
+    res = m.match(clip_path=CLIP, category="coffee", categories=CATEGORIES)
+    assert res["category_used"] == "soft_drinks"
+    assert res["category_conflict"] == {"sent": "coffee", "detected": "soft_drinks"}
+    assert res["detected_category"]["id"] == "soft_drinks" and res["detected_category"]["source"] == "model"
+    assert "Brand category: Cafea (coffee)." in _sent_text(fake.calls[0])  # the form's choice is still told
+    system = fake.calls[0]["system"]
+    assert "trust the frames" in system and "a fizzy drink wants lift" in system
+    assert "never for all three picks" in system
+
+
+def test_a_weak_reading_does_not_beat_the_form(made_up, monkeypatch):
+    _clip_pick(monkeypatch, {"id": "soft_drinks", "confidence": 0.4, "why": "poate suc"}, ("ras", 0.7, "Bun."))
+    res = m.match(clip_path=CLIP, category="coffee", categories=CATEGORIES)
+    assert res["category_used"] == "coffee" and res["category_conflict"] is None
+    assert res["detected_category"]["id"] == "soft_drinks"  # still reported
+
+
+def test_without_frames_the_sent_category_wins(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(_with_category({"id": "soft_drinks", "confidence": 0.95, "why": "suc"},
+                                                     ("ras", 0.7, "Bun."))))
+    res = m.match(brief="o doză de suc rece", category="coffee", categories=CATEGORIES)  # a brief only
+    assert res["category_used"] == "coffee" and res["category_conflict"] is None
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: True)  # a face: no frames go out
+    res = m.match(brief="o doză de suc", clip_path=CLIP, category="coffee", categories=CATEGORIES)
+    assert res["category_used"] == "coffee" and res["category_conflict"] is None
+
+
+def test_no_conflict_when_nothing_was_sent_or_it_agrees(made_up, monkeypatch):
+    _clip_pick(monkeypatch, {"id": "soft_drinks", "confidence": 0.9, "why": "o doză"}, ("ras", 0.7, "Bun."))
+    res = m.match(clip_path=CLIP, categories=CATEGORIES)
+    assert res["category_used"] == "soft_drinks" and res["category_conflict"] is None
+    res = m.match(clip_path=CLIP, category="soft_drinks", categories=CATEGORIES)
+    assert res["category_used"] == "soft_drinks" and res["category_conflict"] is None
+
+
+def test_a_detected_category_that_wins_also_sets_the_rules(made_up, monkeypatch):
+    _notes(made_up, "zeu", {"flags": ["violence"]})
+    _clip_pick(monkeypatch, {"id": "kids", "confidence": 0.9, "why": "o jucărie"},
+               ("zeu", 0.9, "Rapidă."), ("ras", 0.7, "Veselă."))
+    res = m.match(clip_path=CLIP, category="coffee", categories=CATEGORIES)
+    ids = [c["song_id"] for c in res["candidates"]]
+    assert res["category_used"] == "kids" and "zeu" not in ids and len(ids) == 3  # fillers follow kids too
+
+
+def test_category_conflict_is_null_without_a_model(made_up, no_model):
+    res = m.match(brief="o doză de suc", category="coffee", categories=CATEGORIES)
+    assert res["category_conflict"] is None and res["category_used"] == "coffee"

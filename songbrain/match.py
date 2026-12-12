@@ -100,11 +100,22 @@ _LEXICON_GROUPS: list[tuple[tuple[str, ...], dict]] = [
      {"tempo": 96, "energy": 0.5, "moods": ["calm", "bright"]}),
     (("pariu", "pariuri", "betting", "casino", "cazino"), {"tempo": 124, "energy": 0.8, "moods": ["energetic"]}),
     (("valentin", "dragobete"), {"tempo": 84, "energy": 0.4, "moods": ["warm", "soft", "romantic"]}),
+    # Profiles of the categories added for whatever is on the table (their labels are read like a brief).
+    (("racoritor", "soft drinks", "suc", "sucuri", "cola", "limonad", "carbogazo", "soda"),
+     {"tempo": 118, "energy": 0.75, "moods": ["bright", "happy", "energetic"]}),
+    (("dulciur", "snacks", "ciocolat", "chocolate", "biscuit", "chips", "bomboan", "candy", "inghetat"),
+     {"tempo": 116, "energy": 0.72, "moods": ["bright", "happy"]}),
+    (("eveniment", "event", "events"), {"tempo": 124, "energy": 0.85, "moods": ["energetic", "bright"]}),
+    (("decor", "mobilier", "casa", "home", "interior", "canapea"), {"tempo": 98, "energy": 0.5, "moods": ["easy", "warm"]}),
+    (("sanatat", "farmaci", "pharmacy", "health", "vitamin", "wellness", "medic"),
+     {"tempo": 90, "energy": 0.45, "moods": ["calm", "warm"]}),
 ]
 LEXICON: dict[str, dict] = {stem: hint for stems, hint in _LEXICON_GROUPS for stem in stems}
 # Entries matched only as the whole word (they start too many unrelated words: "autor", "modalitate", "carte").
 EXACT_ONLY = {"auto", "car", "cars", "moda", "game", "games", "deals", "pret", "ceas", "gust", "food", "bere",
-              "promo"}
+              "promo", "cola", "soda", "casa", "home", "event"}
+# Categories that say nothing about the music: they give the feature ranking no cue.
+NEUTRAL_CATEGORIES = {"retail", "other"}
 # Entries of two words, matched on the plain brief before single words.
 PHRASES = [stem for stem in LEXICON if " " in stem]
 
@@ -114,7 +125,9 @@ PHRASES = [stem for stem in LEXICON if " " in stem]
 CATEGORY_WORDS: dict[str, tuple[str, ...]] = {
     "coffee": ("cafea", "cafele", "cafenea", "cafenel", "espresso", "cappuccino", "latte", "coffee", "barista"),
     "food": ("mancare", "restaurant", "pizza", "burger", "shaorma", "food", "meniu", "bucatari", "patiser", "desert",
-             "snack", "gustar", "delicios", "fast food"),
+             "gustar", "delicios", "fast food"),
+    "snacks": ("dulciur", "snack", "ciocolat", "chocolate", "biscuit", "napolitan", "chips", "bomboan", "candy",
+               "cookie", "baton", "croissant", "inghetat", "ice cream", "praline"),
     "fashion": ("moda", "fashion", "haine", "rochi", "pantofi", "incaltamint", "imbracamint", "tricou", "sneakers",
                 "geant", "outfit"),
     "beauty": ("cosmetic", "machiaj", "makeup", "beauty", "frumuset", "parfum", "ruj", "crema", "skincare", "salon",
@@ -130,7 +143,18 @@ CATEGORY_WORDS: dict[str, tuple[str, ...]] = {
     "finance": ("banca", "banci", "bank", "credit", "finant", "asigurar", "insurance", "investi", "card", "cont",
                 "imprumut", "economii", "leasing"),
     "kids": ("copii", "copil", "kids", "child", "jucari", "bebe", "baby", "scutece", "gradinit"),
+    "retail": ("magazin", "supermarket", "hipermarket", "market", "mall", "shop", "shopping", "cumparatur",
+               "retail", "black friday", "cos de cumparaturi"),
+    "home": ("casa", "decor", "mobila", "mobilier", "canapea", "dormitor", "living", "gradina", "covor", "lampa",
+             "iluminat", "detergent", "curatenie", "home", "furniture", "interior", "renovare", "bricolaj"),
+    "health": ("farmaci", "pharmacy", "sanatat", "health", "vitamin", "supliment", "medicament", "pastil", "medic",
+               "clinic", "doctor", "dentist", "stomatolog", "spital", "imunitat", "wellness"),
+    "events": ("eveniment", "event", "events", "festival", "concert", "petrecere", "party", "nunta", "botez",
+               "aniversar", "bilet", "ticket", "spectacol", "show", "conferint", "targ"),
     "energy_drinks": ("energizant", "energy drink", "red bull", "taurina"),
+    "soft_drinks": ("cola", "suc", "sucuri", "limonad", "apa minerala", "apa plata", "racoritor", "soda", "carbogazo",
+                    "ice tea", "ceai rece", "juice", "soft drink", "doza"),
+    "other": (),
     "alcohol": ("bere", "beer", "de vin", "vin rosu", "vin alb", "vin rose", "vin spumant", "vinul", "vinuri",
                 "vinoteca", "crama", "wine", "whisky", "whiskey", "vodka", "gin", "alcool",
                 "alcohol", "cocktail", "spirtoase", "tuica", "palinca"),
@@ -141,7 +165,9 @@ CATEGORY_WORDS: dict[str, tuple[str, ...]] = {
     "politics": ("politic", "partid", "alegeri", "vot", "votul", "votati", "candidat", "election", "primar",
                  "parlament"),
 }
-CATEGORY_EXACT = {"moda", "auto", "car", "cars", "sala", "yoga", "card", "cont", "slot", "food", "meniu", "bebe",
+CATEGORY_EXACT = {"cola", "soda", "doza", "shop", "market", "mall", "casa", "home", "living", "mobila", "lampa",
+                  "event", "show", "targ", "party", "baton", "medic",
+                  "moda", "auto", "car", "cars", "sala", "yoga", "card", "cont", "slot", "food", "meniu", "bebe",
                   "zbor", "primar", "app", "gym", "ruj", "bet", "gin", "vot", "bere", "tech"}
 
 # How well a song mood answers a wanted mood (wanted -> {song mood: weight}).
@@ -717,6 +743,31 @@ def _model_detection(found: dict, labels: dict[str, str]) -> dict:
             "confidence": found.get("confidence"), "why": found.get("why")}
 
 
+# The model may read another product in the frames than the category sent: it wins at this confidence or more.
+CONFLICT_CONFIDENCE = 0.6
+
+
+def category_cue_text(cat_id: str | None, cat_text: str | None, labels: dict[str, str]) -> str | None:
+    """The text the feature ranking reads for a category (its label and id words), None for a neutral one."""
+    if cat_id in NEUTRAL_CATEGORIES:
+        return None
+    if cat_text:
+        return cat_text
+    if cat_id:
+        return f"{labels.get(cat_id) or ''} {cat_id.replace('_', ' ')}".strip()
+    return None
+
+
+def wanted_for(brief: str | None, info: dict | None, cue_text: str | None) -> dict:
+    """What is wanted: the brief's cues, else the category's (cue_text), combined with the clip's."""
+    from_brief = wanted_from_brief(brief)
+    if not from_brief["hits"] and cue_text:
+        from_category = wanted_from_brief(cue_text)
+        if from_category["hits"]:
+            from_brief = {**from_category, "source": "category"}
+    return combine(from_brief, wanted_from_clip(info) if info else None)
+
+
 def _pick_backend() -> tuple[Any, str | None]:
     """(songbrain.explain, backend) when the model should choose, else (None, None). Never raises."""
     try:
@@ -732,7 +783,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
           clip_length: float | None = None, category: str | None = None, model_pick: bool = True,
           recent: list[str] | None = None, categories: list[dict] | None = None) -> dict:
     """The Match result (CONTRACTS.md shape 4): up to three clear songs, best first, each with a CutSpec, plus
-    "detected_category" and "category_used".
+    "detected_category", "category_used" and "category_conflict".
 
     `category` is the customer's chosen category (an id such as "tech", or its label); `categories` the full list
     as [{"id", "label"}]. With `model_pick` and a backend configured the model chooses (see the module doc), also
@@ -740,8 +791,11 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     "status" ("done" when the model chose, "failed" when it fell back to features). Without a model there is no
     "explain" key, and the category comes from words in the brief (CATEGORY_WORDS).
     "detected_category" is {"id", "label", "source": "model" | "words" | None, "confidence", "why"}; "category_used"
-    is the requested category's id, else the detected one, else None. The feature ranking reads the requested
-    category, else one detected by words, like a brief when the brief itself has no cue.
+    is the requested category's id, else the detected one, else None; except when frames were sent and the
+    model reads another category with confidence CONFLICT_CONFIDENCE or more: then the songs are picked for the
+    detected one, it is "category_used", and "category_conflict" is {"sent", "detected"} (None in every other
+    case). The feature ranking reads the category used (retail and other give no cue), else one detected by
+    words, like a brief when the brief itself has no cue.
     `recent` lists the song ids shown to the last customers, most recent first: the model is told to avoid them
     unless one is clearly the best fit, and the feature ranking orders them a little lower.
     """
@@ -751,9 +805,10 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     req_id, req_text = resolve_category((category or "").strip() or None, categories)
     by_words = _words_detection(brief, labels)
 
-    def finish(result: dict, detected: dict) -> dict:
+    def finish(result: dict, detected: dict, used: str | None = None, conflict: dict | None = None) -> dict:
         result["detected_category"] = detected
-        result["category_used"] = req_id or detected.get("id")
+        result["category_used"] = used or req_id or detected.get("id")
+        result["category_conflict"] = conflict
         return result
 
     clip_abs = None
@@ -764,19 +819,12 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
             raise FileNotFoundError(f"clip not found: {clip_path}")
         info = clip_info(clip_abs)
 
-    rank_text = req_text
-    if not rank_text and by_words["id"]:
-        rank_text = f"{by_words['label'] or ''} {by_words['id'].replace('_', ' ')}".strip()
-    from_brief = wanted_from_brief(brief)
-    if not from_brief["hits"] and rank_text:
-        from_category = wanted_from_brief(rank_text)
-        if from_category["hits"]:
-            from_brief = {**from_category, "source": "category"}
-    want = combine(from_brief, wanted_from_clip(info) if info else None)
+    rule_category = req_id or by_words["id"]
+    want = wanted_for(brief, info, category_cue_text(rule_category, req_text, labels))
     songs = load_clear_songs()
     if not songs:
         return finish({"candidates": []}, by_words)
-    ranked, signal = rank(songs, want, recent, req_id or by_words["id"])
+    ranked, signal = rank(songs, want, recent, rule_category)
 
     if clip_length:
         target = float(clip_length)
@@ -808,8 +856,16 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     found = outcome.get("category")
     detected = (_model_detection(found, labels) if isinstance(found, dict) and (outcome.get("saw_frames") or brief)
                 else by_words)
+    # The clip beats the form: the category sent may have been chosen before filming. When the frames clearly
+    # show another product, the model picked for that one (its prompt says so) and the fillers follow it too.
+    used, conflict = req_id or detected.get("id"), None
+    if (req_id and outcome.get("saw_frames") and detected.get("source") == "model" and detected.get("id")
+            and detected["id"] != req_id and (detected.get("confidence") or 0.0) >= CONFLICT_CONFIDENCE):
+        used, conflict = detected["id"], {"sent": req_id, "detected": detected["id"]}
+        want = wanted_for(brief, info, category_cue_text(used, None, labels))
+        ranked, signal = rank(songs, want, recent, used)
     picks = outcome["picks"][:MAX_CANDIDATES]
-    if (req_id or detected.get("id")) in FLAG_EXCLUDED_CATEGORIES:  # the prompt says so too; this makes it certain
+    if used in FLAG_EXCLUDED_CATEGORIES:  # the prompt says so too; this makes it certain
         picks = [p for p in picks if not song_flags(by_id[p["song_id"]])]
     candidates = []
     for p in picks:
@@ -825,7 +881,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     explain_rec.update(status="done", source="model",
                        songs=[{"song_id": p["song_id"], "fit": round(float(p["fit"]), 2), "reason": p["reason"]}
                               for p in picks])
-    return finish({"candidates": candidates, "explain": explain_rec}, detected)
+    return finish({"candidates": candidates, "explain": explain_rec}, detected, used, conflict)
 
 
 def candidates_from_picks(picks: list[dict], brief: str | None = None, clip_path: str | None = None,
@@ -849,15 +905,7 @@ def candidates_from_picks(picks: list[dict], brief: str | None = None, clip_path
             raise FileNotFoundError(f"clip not found: {clip_path}")
         info = clip_info(clip_abs)
     # The same wanted tempo, energy and moods as match() computes for this request.
-    rank_text = req_text
-    if not rank_text and by_words["id"]:
-        rank_text = f"{by_words['label'] or ''} {by_words['id'].replace('_', ' ')}".strip()
-    from_brief = wanted_from_brief(brief)
-    if not from_brief["hits"] and rank_text:
-        from_category = wanted_from_brief(rank_text)
-        if from_category["hits"]:
-            from_brief = {**from_category, "source": "category"}
-    want = combine(from_brief, wanted_from_clip(info) if info else None)
+    want = wanted_for(brief, info, category_cue_text(req_id or by_words["id"], req_text, labels))
     songs = load_clear_songs()
     ranked, signal = rank(songs, want, None, req_id or by_words["id"])
     if clip_length:

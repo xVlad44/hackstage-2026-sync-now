@@ -200,6 +200,7 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
     category = known_category(category, categories)
     replayed = pinned_match(brief, clip_path, clip_length, category, categories)
     if replayed is not None:
+        replayed.setdefault("category_conflict", None)
         log_match(brief, clip_path, customer_kind, category, [], replayed, time.time() - started,
                   pin_key=replayed["explain"].get("pin_key"))
         return replayed
@@ -219,6 +220,7 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
     if not isinstance(result.get("detected_category"), dict):
         result["detected_category"] = dict(NO_DETECTION)
     result.setdefault("category_used", category or result["detected_category"].get("id"))
+    result.setdefault("category_conflict", None)  # {"sent", "detected"} when the clip showed another product
     result["pinned"] = False
     log_match(brief, clip_path, customer_kind, category, recent, result, time.time() - started)
     return result
@@ -235,6 +237,7 @@ def log_match(brief: str | None, clip_path: str | None, customer_kind: str, cate
             "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "elapsed_s": round(elapsed, 2),
             "brief": brief, "clip_path": clip_path, "customer_kind": customer_kind, "category_sent": category,
             "category_used": result.get("category_used"), "detected_category": result.get("detected_category"),
+            "category_conflict": result.get("category_conflict"),
             "picked_by": explain.get("source") or "features", "backend": explain.get("backend"),
             "saw_frames": explain.get("saw_frames"), "clip_summary": explain.get("clip_summary"),
             "note": explain.get("note"), "recent": recent, "pin_key": pin_key,

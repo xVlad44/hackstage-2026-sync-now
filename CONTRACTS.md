@@ -103,6 +103,12 @@ sent, else the detected one, else null). `source` is `model` when the model told
 in the same call that picks the songs, `words` when only the brief's words decided, null when nothing could be
 told: then the customer chooses. The customer can always correct it.
 
+**The clip beats the form.** When frames were sent and the model's category differs from the one the request
+sent, with confidence 0.6 or more, the songs are picked for the detected category, `category_used` is the
+detected one, and the result carries `"category_conflict": {"sent": "coffee", "detected": "soft_drinks"}` (null in
+every other case). With a brief only, the sent category wins. There are 23 categories since 12 Dec 14:00
+(`GET /api/options`): soft drinks, snacks, retail, home, health, events and "other" were added.
+
 **Pins.** A rehearsed scenario can be pinned (`tools/demo_pin.py`, `docs/demo-pins.md`): the same brief, the
 same clip bytes and the same category sent then replay the saved songs, scores and reasons without a model call,
 with CutSpecs cut fresh. The result carries `"pinned": true` (false otherwise) and its explain record has source

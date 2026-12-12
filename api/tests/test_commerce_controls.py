@@ -92,7 +92,8 @@ def test_starting_modes_from_catalogue(client):
     assert body["modes"] == [{"id": "auto", "label": "Automat"}, {"id": "approval", "label": "Doar cu acord"},
                              {"id": "refused", "label": "Niciodată"}]
     cats = {c["id"]: c["label"] for c in body["categories"]}
-    assert cats["alcohol"] == "Alcool" and cats["coffee"] == "Cafea" and len(cats) == 16
+    assert cats["alcohol"] == "Alcool" and cats["coffee"] == "Cafea" and len(cats) == 23
+    assert cats["soft_drinks"] == "Băuturi răcoritoare" and cats["other"] == "Alt domeniu"
     assert body["brands"] == []
     songs = {s["song_id"]: s for s in body["songs"]}
     assert set(songs) == {s["song_id"] for s in CATALOGUE["songs"]}
@@ -102,6 +103,8 @@ def test_starting_modes_from_catalogue(client):
     assert {c for c, m in hit["categories"].items() if m == "approval"} == {"betting", "tobacco", "alcohol"}
     assert {c for c, m in hit["categories"].items() if m == "refused"} == {"politics"}
     assert hit["categories"]["finance"] == "auto" and hit["categories"]["coffee"] == "auto"
+    new = ("soft_drinks", "snacks", "retail", "home", "health", "events", "other")
+    assert all(hit["categories"][c] == "auto" for c in new)  # added categories start automatic
     both = songs["t-cat-clear"]["categories"]
     assert both["betting"] == "refused" and both["alcohol"] == "approval" and both["tobacco"] == "auto"
     assert set(songs["t-out"]["categories"].values()) == {"auto"}

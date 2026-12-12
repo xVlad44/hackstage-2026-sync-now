@@ -161,7 +161,7 @@ def test_cli_effort_from_env(fake_cli, monkeypatch):
 
 def test_cli_timeout_kills_the_child(fake_cli, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
-    monkeypatch.setenv("SYNC_NOW_CLI_TIMEOUT", "1")
+    monkeypatch.setenv("SYNC_NOW_CLI_TIMEOUT", "2")  # 1 s can pass before a loaded machine starts the child
     t0 = time.monotonic()
     res = ex.explain(brief="cafea", candidates=CANDIDATES)
     assert time.monotonic() - t0 < 5.0
