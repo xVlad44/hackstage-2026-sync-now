@@ -484,13 +484,22 @@ def _nested_if(cases: list[tuple[str, str]], default: str) -> str:
     return expr
 
 
+# VideoToolbox is the Mac's decoder and encoder. On any other machine ffmpeg stops at "-hwaccel videotoolbox"
+# ("Device creation failed"), so there the clip is decoded in software and encoded with libx264.
+_VT = sys.platform == "darwin"
+
+
 def _hdr_modes(hdr: bool) -> list[str]:
-    """The HDR paths to try in order: on the GPU first, then in software; SDR needs none."""
-    return ["vt", "sw"] if hdr else ["none"]
+    """The HDR paths to try in order: on the GPU first (a Mac only), then in software; SDR needs none."""
+    if not hdr:
+        return ["none"]
+    return ["vt", "sw"] if _VT else ["sw"]
 
 
 def _hw_input_args(hdr_mode: str) -> list[str]:
-    """Decoder options for one input; "vt" keeps the frames on the GPU for scale_vt."""
+    """Decoder options for one input; "vt" keeps the frames on the GPU for scale_vt. None off a Mac."""
+    if not _VT:
+        return []
     if hdr_mode == "vt":
         return ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
     return ["-hwaccel", "videotoolbox"]
@@ -686,11 +695,11 @@ def _encoders(intermediate: bool = False) -> list[list[str]]:
         vt = ["-c:v", "h264_videotoolbox", "-b:v", "14M", "-maxrate", "20M", "-bufsize", "28M",
               "-profile:v", "high", "-allow_sw", "1"]
         x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-profile:v", "high"]
-        return [vt, x264]
+        return [vt, x264] if _VT else [x264]
     vt = ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-maxrate", "9M", "-bufsize", "12M",
           "-profile:v", "high", "-allow_sw", "1"]
     x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-profile:v", "high"]
-    return [vt, x264]
+    return [vt, x264] if _VT else [x264]
 
 
 # ---------------------------------------------------------------------------------------------- end card
