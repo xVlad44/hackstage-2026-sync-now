@@ -70,6 +70,8 @@ class Seats:
         self.explain_hook = None
         self.match_explain: dict | None = None  # what the stand-in matcher returns as its model pick, if any
         self.next_ids: list[list[str]] = []  # song ids the stand-in matcher returns, one list per call
+        self.categories_seen: list = []  # the `categories` list of each match call
+        self.match_extra: dict = {}  # extra fields the stand-in matcher returns (detected_category, ...)
 
         def select_backend():
             return self.explain_backend, None if self.explain_backend else "niciun model nu este pornit"
@@ -84,7 +86,9 @@ class Seats:
                     "songs": [{"song_id": c["song_id"], "fit": 0.8, "reason": f"Motiv pentru {c['song_id']}."}
                               for c in candidates or []]}
 
-        def match(brief=None, clip_path=None, customer_kind="agency", clip_length=None, category=None, recent=None):
+        def match(brief=None, clip_path=None, customer_kind="agency", clip_length=None, category=None, recent=None,
+                  categories=None):
+            self.categories_seen.append(categories)
             call = {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind, "clip_length": clip_length}
             if category is not None:
                 call["category"] = category
@@ -98,6 +102,7 @@ class Seats:
             ]}
             if self.match_explain is not None:
                 result["explain"] = dict(self.match_explain)
+            result.update(self.match_extra)
             return result
 
         def render_cut(cut):
@@ -251,7 +256,6 @@ def test_match_with_clip(client, seats, tiny_video):
 
 def test_match_needs_brief_or_clip(client, seats):
     assert client.post("/api/match", json={"customer_kind": "agency"}).status_code == 422
-    assert client.post("/api/match", json={"brief": "x", "customer_kind": "pirate"}).status_code == 422
     assert client.post("/api/match", json={"clip_id": "c_missing", "customer_kind": "agency"}).status_code == 404
     assert client.post("/api/match", json={"clip_path": "../etc/passwd", "customer_kind": "agency"}).status_code == 400
 
@@ -389,15 +393,51 @@ def test_explain_missing_module_is_off(client, seats, monkeypatch):
         wait_job(client, c["job_id"])
 
 
-def test_category_id_reaches_the_matcher_as_its_label(client, seats):
+def test_category_id_and_the_list_reach_the_matcher(client, seats):
     r = client.post("/api/match", json={"brief": "black friday", "customer_kind": "agency", "category": "tech"})
     assert r.status_code == 200, r.text
-    assert seats.calls["match"][-1]["category"] == "Tehnologie"
+    assert seats.calls["match"][-1]["category"] == "tech"
+    listed = seats.categories_seen[-1]
+    assert {"id": "coffee", "label": "Cafea"} in listed and {"id": "tech", "label": "Tehnologie"} in listed
+    assert all(set(c) == {"id", "label"} for c in listed)
     body = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": "agency",
                                                       "category": "coffee"}).json()
-    assert seats.calls["match"][-1]["category"] == "Cafea"
+    assert seats.calls["match"][-1]["category"] == "coffee"
     client.post("/api/match", json={"brief": "x", "customer_kind": "agency", "category": "no-such-id"})
     assert "category" not in seats.calls["match"][-1]  # unknown ids are not passed on
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+DETECTED = {"id": "coffee", "label": "Cafea", "source": "model", "confidence": 0.8, "why": "o ceașcă de espresso"}
+
+
+def test_responses_carry_the_detected_category(client, seats):
+    seats.match_extra = {"detected_category": DETECTED, "category_used": "coffee"}
+    r = client.post("/api/match", json={"brief": "espresso", "customer_kind": "agency"}).json()
+    assert r["detected_category"] == DETECTED and r["category_used"] == "coffee"
+    body = client.post("/api/match-and-render", json={"brief": "espresso", "customer_kind": "agency"}).json()
+    assert body["detected_category"] == DETECTED and body["category_used"] == "coffee"
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+def test_fields_exist_even_when_the_matcher_gives_none(client, seats):
+    r = client.post("/api/match", json={"brief": "x", "customer_kind": "agency"}).json()
+    assert r["detected_category"] == {"id": None, "label": None, "source": None, "confidence": None, "why": None}
+    assert r["category_used"] is None
+    r = client.post("/api/match", json={"brief": "x", "customer_kind": "agency", "category": "tech"}).json()
+    assert r["category_used"] == "tech"  # the request's category
+
+
+@pytest.mark.parametrize("kind, passed", [("local_brand", "local_brand"), ("pirate", "pirate"),
+                                          ("Brand Local!", "brandlocal"), ("", "agency")])
+def test_any_customer_kind_is_accepted(client, seats, kind, passed):
+    r = client.post("/api/match", json={"brief": "x", "customer_kind": kind})
+    assert r.status_code == 200, r.text
+    assert seats.calls["match"][-1]["customer_kind"] == passed
+    body = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": kind}).json()
+    assert seats.calls["match"][-1]["customer_kind"] == passed
     for c in body["candidates"]:
         wait_job(client, c["job_id"])
 

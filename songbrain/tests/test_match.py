@@ -398,7 +398,7 @@ def test_pick_request_offers_all_clear_songs_without_rules(made_up, monkeypatch)
     m.match(brief="black friday macbooks", customer_kind="festival_sponsor", category="Tehnologie")
     call = fake.calls[0]
     text = _sent_text(call)
-    assert "Brand category: Tehnologie." in text and "Customer kind: festival_sponsor." in text
+    assert "Brand category: Tehnologie." in text and "Customer kind: Sponsor de festival (festival_sponsor)." in text
     assert "black friday macbooks" in text
     songs = _sent_songs(call)
     assert sorted(s["song_id"] for s in songs) == sorted(s[0] for s in MADE_UP)  # every clear song, no "to_check"
@@ -561,3 +561,128 @@ def test_song_order_changes_between_calls(made_up, monkeypatch):
         m.match(brief="pizza")
         orders.add(tuple(s["song_id"] for s in _sent_songs(fake.calls[-1])))
     assert len(orders) > 1
+
+
+# ------------------------------------------------------------------------------------- the ad's category
+
+CATEGORIES = [{"id": "coffee", "label": "Cafea"}, {"id": "tech", "label": "Tehnologie"},
+              {"id": "alcohol", "label": "Alcool"}, {"id": "betting", "label": "Pariuri și jocuri de noroc"}]
+NONE_DETECTED = {"id": None, "label": None, "source": None, "confidence": None, "why": None}
+
+
+@pytest.mark.parametrize("brief, cid", [
+    ("ofertă la espresso în cafeneaua noastră", "coffee"), ("Coffee to go", "coffee"),
+    ("meniu nou cu pizza", "food"), ("colecția de rochii de vară", "fashion"), ("ruj și machiaj", "beauty"),
+    ("abonament la sală de fitness", "fitness"), ("o mașină electrică", "automotive"),
+    ("laptopuri de gaming", "tech"), ("abonament cu telefon 5G", "telecom"), ("vacanță la hotel", "travel"),
+    ("credit cu dobândă mică la bancă", "finance"), ("jucării pentru copii", "kids"),
+    ("o băutură energizantă", "energy_drinks"), ("bere, vin și whisky", "alcohol"), ("țigări și vape", "tobacco"),
+    ("pariuri la casino", "betting"), ("votați partidul", "politics"),
+])
+def test_word_list_finds_each_category(brief, cid):
+    assert m.detect_by_words(brief)["id"] == cid
+
+
+def test_word_list_finds_nothing_in_plain_text():
+    for brief in ("produsele sale, de autor", "un clip frumos", "", None):
+        assert m.detect_by_words(brief) is None
+
+
+def test_categories_by_words_without_a_model(made_up, no_model):
+    res = m.match(brief="ofertă la espresso în cafeneaua noastră", categories=CATEGORIES)
+    assert res["detected_category"] == {"id": "coffee", "label": "Cafea", "source": "words", "confidence": 0.65,
+                                        "why": "în brief: „espresso”, „cafeneaua”"}
+    assert res["category_used"] == "coffee"
+    res = m.match(brief="ceva frumos", categories=CATEGORIES)
+    assert res["detected_category"] == NONE_DETECTED and res["category_used"] is None
+
+
+def test_the_requested_category_wins_for_category_used(made_up, no_model):
+    res = m.match(brief="ofertă la espresso", category="tech", categories=CATEGORIES)
+    assert res["detected_category"]["id"] == "coffee"  # still reported
+    assert res["category_used"] == "tech"
+    assert m.match(brief="x", category="Tehnologie", categories=CATEGORIES)["category_used"] == "tech"  # a label
+
+
+def test_a_category_found_by_words_steers_the_ranking_like_a_requested_one(made_up, no_model):
+    by_words = m.match(brief="o promo cu un pahar de vin")  # "vin" -> alcohol; "promo" alone is a cue already
+    assert by_words["detected_category"]["id"] == "alcohol"
+    quiet = m.match(brief="un pahar de whisky")  # no lexicon cue: the alcohol category steers the ranking
+    requested = m.match(brief="un pahar", category="alcohol")
+    assert [c["song_id"] for c in quiet["candidates"]] == [c["song_id"] for c in requested["candidates"]]
+    assert all(m.NO_SIGNAL_REASON not in c["reasons"] for c in quiet["candidates"])
+
+
+def _with_category(category, *picks):
+    answer = _answer(*picks)
+    answer["category"] = category
+    return answer
+
+
+def test_the_model_reports_the_category(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_with_category(
+        {"id": "coffee", "confidence": 0.82, "why": "espresso şi cafenea în brief"}, ("ras", 0.8, "Bun."))))
+    res = m.match(brief="ofertă la espresso în cafeneaua noastră", categories=CATEGORIES)
+    assert res["detected_category"] == {"id": "coffee", "label": "Cafea", "source": "model", "confidence": 0.82,
+                                        "why": "espresso și cafenea în brief"}
+    assert res["category_used"] == "coffee"
+    text = _sent_text(fake.calls[0])
+    assert "Ad categories (id: label): coffee: Cafea; tech: Tehnologie;" in text
+    assert "Brand category" not in text  # the customer chose none
+    assert "never from people" in fake.calls[0]["system"]
+
+
+def test_the_customer_category_is_told_and_wins(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_with_category(
+        {"id": "coffee", "confidence": 0.7, "why": "o ceașcă"}, ("ras", 0.8, "Bun."))))
+    res = m.match(brief="espresso", category="tech", categories=CATEGORIES)
+    assert "Brand category: Tehnologie (tech)." in _sent_text(fake.calls[0])
+    assert res["detected_category"]["id"] == "coffee" and res["category_used"] == "tech"
+
+
+def test_an_unknown_category_id_becomes_null(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(_with_category(
+        {"id": "weapons", "confidence": 0.9, "why": "x"}, ("ras", 0.8, "Bun."))))
+    res = m.match(brief="espresso", categories=CATEGORIES)
+    assert res["detected_category"]["id"] is None and res["detected_category"]["source"] == "model"
+    assert res["category_used"] is None
+
+
+def test_no_category_in_the_answer_falls_back_to_words(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Bun."))))
+    res = m.match(brief="pariuri la casino", categories=CATEGORIES)
+    assert res["detected_category"]["source"] == "words" and res["detected_category"]["id"] == "betting"
+
+
+def test_failed_pick_falls_back_to_words(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(error=llm_cli.CliError("exit 1")))
+    res = m.match(brief="bere rece", categories=CATEGORIES)
+    assert res["detected_category"]["source"] == "words" and res["category_used"] == "alcohol"
+
+
+def test_no_frames_and_no_brief_ignores_the_model_category(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(_with_category(
+        {"id": "tech", "confidence": 0.9, "why": "ghicit"}, ("ras", 0.8, "Bun."))))
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: True)  # no frames go out
+    res = m.match(clip_path=CLIP, categories=CATEGORIES)
+    assert res["detected_category"] == NONE_DETECTED and res["category_used"] is None
+
+
+def test_parse_category_is_strict():
+    ids = {"coffee", "tech"}
+    assert llm.parse_category({"id": "tech", "confidence": 1.7, "why": "  un  laptop "}, ids) == \
+        {"id": "tech", "confidence": 1.0, "why": "un laptop"}
+    assert llm.parse_category({"id": "TECH", "confidence": "x", "why": ""}, ids) == \
+        {"id": None, "confidence": None, "why": None}
+    assert llm.parse_category({"id": None}, ids)["id"] is None
+    assert llm.parse_category("tech", ids) is None and llm.parse_category(None, ids) is None
+
+
+@pytest.mark.parametrize("kind, line", [
+    ("local_brand", "Customer kind: Brand local (local_brand)."), ("agency", "Customer kind: Agenție (agency)."),
+    ("pirate", "Customer kind: Client (other)."), ("", "Customer kind: Client (other)."),
+])
+def test_customer_kind_label_sent_to_the_model(made_up, monkeypatch, kind, line):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Bun."))))
+    m.match(brief="pizza", customer_kind=kind)
+    assert line in _sent_text(fake.calls[0])

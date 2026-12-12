@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -89,9 +90,28 @@ def make_client(timeout: float):
     return anthropic.Anthropic(timeout=max(0.5, timeout), max_retries=0)
 
 
+# Romanian labels for the customer kinds (the commerce half owns the ids; songbrain does not import it).
+KIND_LABELS = {
+    "local_brand": "Brand local",
+    "festival_sponsor": "Sponsor de festival",
+    "creator_brand_deal": "Creator cu un brand",
+    "agency": "Agenție",
+}
+
+
+def kind_line(customer_kind: str | None) -> str:
+    """"Customer kind: Brand local (local_brand)."; an unknown kind becomes a generic client, never raw text."""
+    kind = re.sub(r"[^a-z0-9_]", "", str(customer_kind or "").strip().lower())[:40]
+    if kind in KIND_LABELS:
+        return f"Customer kind: {KIND_LABELS[kind]} ({kind})."
+    return "Customer kind: Client (other)."
+
+
 def build_user_content(brief: str | None, customer_kind: str, clip: dict | None, songs: list[dict],
                        frames: list[bytes], category: str | None = None,
-                       recent: list[str] | None = None) -> list[dict]:
+                       recent: list[str] | None = None, categories: list[dict] | None = None) -> list[dict]:
+    """The user message. `category` is the customer's own choice as text ("Tehnologie (tech)"); `categories`
+    the list the model reports its own reading of the ad from ([{"id", "label"}])."""
     content: list[dict] = []
     for jpeg in frames[:4]:
         content.append({
@@ -99,9 +119,12 @@ def build_user_content(brief: str | None, customer_kind: str, clip: dict | None,
             "source": {"type": "base64", "media_type": "image/jpeg",
                        "data": base64.standard_b64encode(jpeg).decode("ascii")},
         })
-    lines = [f"Customer kind: {customer_kind}."]
+    lines = [kind_line(customer_kind)]
     if category:
         lines.append(f"Brand category: {category.strip()[:80]}.")
+    if categories:
+        listed = "; ".join(f"{c['id']}: {c['label']}" for c in categories if c.get("id"))
+        lines.append(f"Ad categories (id: label): {listed}.")
     lines.append(f"Brief: {brief.strip() if brief else '(none, match the clip)'}")
     if recent:
         lines.append("Shown to the last customers (most recent first): " + ", ".join(recent) + ".")
@@ -281,6 +304,10 @@ PICK_SYSTEM_PROMPT = (
     "clip_summary: when frames are attached, one short sentence on what the clip shows: the object, the "
     "setting, the light, the camera movement. When no frames are attached, an empty string. Never describe, "
     "guess at or mention people.\n"
+    "category: what the ad is for, judged from the frames and the brief, never from people: id is one of the "
+    "listed category ids, or an empty string when nothing shows it (a test pattern, a plain object); confidence "
+    "from 0 to 1; why is a short Romanian phrase of at most 8 words naming what shows it. When a brand category "
+    "is given, pick the songs for that category, but still report here what you see yourself.\n"
     "For each pick: the song_id exactly as given, a fit from 0 to 1 (how well it suits this brief, category and "
     "clip) and one concrete sentence of at most 16 words that names what in the brief, the category or the clip "
     "the song answers and how (its tempo, energy or a mood). When a song is only a partial fit, say so plainly "
@@ -292,23 +319,46 @@ PICK_SYSTEM_PROMPT = (
 
 PICK_JSON_RULE = (
     "\nReply with one JSON object only: no prose, no code fences. Its shape: "
-    '{"clip_summary": "", "picks": [{"song_id": "...", "fit": 0.0, "reason": "..."}]}'
+    '{"clip_summary": "", "category": {"id": "", "confidence": 0.0, "why": ""}, '
+    '"picks": [{"song_id": "...", "fit": 0.0, "reason": "..."}]}'
 )
 
 PICK_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "clip_summary": {"type": "string"},
+        "category": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}, "confidence": {"type": "number"}, "why": {"type": "string"}},
+            "required": ["id", "confidence", "why"],
+            "additionalProperties": False,
+        },
         "picks": RESPONSE_SCHEMA["properties"]["songs"],
     },
-    "required": ["clip_summary", "picks"],
+    "required": ["clip_summary", "category", "picks"],
     "additionalProperties": False,
 }
 
 
-def parse_pick(text: str, song_ids: set[str], limit: int = 3) -> dict:
-    """{"clip_summary": str | None, "picks": [{"song_id", "fit", "reason"}]} in the model's order, unknown and
-    repeated ids and empty reasons dropped, at most `limit`; raises ModelError when no pick is usable."""
+def parse_category(data: Any, category_ids: set[str]) -> dict | None:
+    """The model's reading of the ad: {"id": a listed id or None, "confidence": 0..1 or None, "why": str or None};
+    None when the answer has no category object at all. An unknown id becomes None (strict)."""
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("id")
+    cid = raw.strip() if isinstance(raw, str) and raw.strip() in category_ids else None
+    try:
+        confidence = min(1.0, max(0.0, float(data.get("confidence"))))
+    except (TypeError, ValueError):
+        confidence = None
+    why = " ".join(str(data.get("why") or "").split()).translate(_CEDILLA)[:120] or None
+    return {"id": cid, "confidence": confidence, "why": why}
+
+
+def parse_pick(text: str, song_ids: set[str], limit: int = 3, category_ids: set[str] | None = None) -> dict:
+    """{"clip_summary": str | None, "category": see parse_category, "picks": [{"song_id", "fit", "reason"}]} in
+    the model's order, unknown and repeated ids and empty reasons dropped, at most `limit`; raises ModelError when
+    no pick is usable."""
     data = json_object_in(text)
     picks = data.get("picks")
     if not isinstance(picks, list):
@@ -318,4 +368,5 @@ def parse_pick(text: str, song_ids: set[str], limit: int = 3) -> dict:
     if not out:
         raise ModelError("no pick carries a reason")
     summary = " ".join(str(data.get("clip_summary") or "").split()).translate(_CEDILLA)[:240]
-    return {"clip_summary": summary or None, "picks": out[:limit]}
+    return {"clip_summary": summary or None, "picks": out[:limit],
+            "category": parse_category(data.get("category"), category_ids or set())}

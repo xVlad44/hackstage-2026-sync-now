@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -58,7 +58,7 @@ CONTENT_TYPES = {
     ".json": "application/json",
 }
 CLIP_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
-CustomerKind = Literal["festival_sponsor", "creator_brand_deal", "agency"]
+KIND_RE = re.compile(r"[^a-z0-9_]")
 
 
 # ---------------------------------------------------------------- helpers
@@ -143,27 +143,43 @@ def pick_preloaded(name: str | None) -> str:
     return to_rel(clips[0])
 
 
-def category_label(category: str | None) -> str | None:
-    """The Romanian label of a brand category id from the start screen ("tech" -> "Tehnologie"); None if unknown.
+def all_categories() -> list[dict]:
+    """[{"id", "label"}] from api.commerce.labels.CATEGORIES (id -> (label, noun)); [] when it does not import.
 
-    songbrain never imports api.commerce, so the label is looked up here and handed to the matcher."""
-    if not category:
-        return None
+    songbrain never imports api.commerce, so the list is read here and handed to the matcher."""
     try:
         from api.commerce.labels import CATEGORIES
-    except Exception:  # noqa: BLE001 - the commerce half may be missing; the match works without a category
-        return None
-    entry = CATEGORIES.get(category.strip())
-    return entry[0] if entry else None
+    except Exception:  # noqa: BLE001 - the commerce half may be missing; the match works without categories
+        return []
+    return [{"id": cid, "label": entry[0]} for cid, entry in CATEGORIES.items()]
+
+
+def known_category(category: str | None, categories: list[dict]) -> str | None:
+    """The request's category id when it is one of `categories`; unknown ids are dropped."""
+    cid = (category or "").strip()
+    return cid if cid and any(c["id"] == cid for c in categories) else None
+
+
+def customer_kind_id(kind: str | None) -> str:
+    """Any kind is accepted (local_brand and kinds added later): lower-case letters, digits and _; else agency."""
+    return KIND_RE.sub("", str(kind or "").strip().lower())[:40] or "agency"
+
+
+NO_DETECTION = {"id": None, "label": None, "source": None, "confidence": None, "why": None}
 
 
 def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip_length: float | None,
               category: str | None = None) -> dict:
-    """Call the matcher with the songs shown by the last calls (`recent`), then remember this call's songs."""
+    """Call the matcher with the category list and the songs shown by the last calls (`recent`), then remember
+    this call's songs. The result always holds "detected_category" and "category_used"."""
+    categories = all_categories()
+    category = known_category(category, categories)
     kwargs: dict[str, Any] = {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind,
                               "clip_length": clip_length}
     if category:
         kwargs["category"] = category  # only when set, so a matcher without the parameter keeps working
+    if categories:
+        kwargs["categories"] = categories
     recent = recent_songs.ids()
     if recent:
         kwargs["recent"] = recent
@@ -171,6 +187,9 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
     if not isinstance(result, dict) or not isinstance(result.get("candidates"), list):
         raise SeatUnavailable("songbrain.match.match", "returned no 'candidates' list")
     recent_songs.add([c.get("song_id") for c in result["candidates"] if isinstance(c, dict)])
+    if not isinstance(result.get("detected_category"), dict):
+        result["detected_category"] = dict(NO_DETECTION)
+    result.setdefault("category_used", category or result["detected_category"].get("id"))
     return result
 
 
@@ -240,7 +259,7 @@ class MatchBody(BaseModel):
     brief: str | None = None
     clip_id: str | None = None
     clip_path: str | None = None
-    customer_kind: CustomerKind = "agency"
+    customer_kind: str = "agency"  # any kind: local_brand, festival_sponsor, creator_brand_deal, agency, ...
     category: str | None = None  # a category id from the start screen, e.g. "tech" (api/commerce/labels.py)
 
 
@@ -269,7 +288,7 @@ def match(body: MatchBody) -> dict:
         raise HTTPException(422, "send a brief, a clip_id or a clip_path")
     clip_length = probe_duration(to_abs(clip)) if clip else None
     t0 = time.perf_counter()
-    result = run_match(brief, clip, body.customer_kind, clip_length, category_label(body.category))
+    result = run_match(brief, clip, customer_kind_id(body.customer_kind), clip_length, body.category)
     result.setdefault("elapsed_s", round(time.perf_counter() - t0, 3))
     return result
 
@@ -305,8 +324,8 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
     clip_length = probe_duration(to_abs(clip))
     t0 = time.perf_counter()
     # With a model configured the matcher asks it once, here, before any render starts (SYNC_NOW_PICK).
-    result = run_match(brief, None if used_preloaded else clip, body.customer_kind, clip_length,
-                       category_label(body.category))
+    kind = customer_kind_id(body.customer_kind)
+    result = run_match(brief, None if used_preloaded else clip, kind, clip_length, body.category)
     picked = result.pop("explain", None)
     match_s = round(time.perf_counter() - t0, 3)
     for cand in result["candidates"]:
@@ -322,7 +341,7 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
         result["explain_id"] = explains.put_finished(picked)
     elif result["candidates"]:
         for_model = [{k: v for k, v in c.items() if k != "job_id"} for c in result["candidates"]]
-        result["explain_id"] = explains.start(brief, clip, body.customer_kind, for_model)
+        result["explain_id"] = explains.start(brief, clip, kind, for_model)
     result["clip_path"] = clip
     result["clip_url"] = media_url(clip)
     result["preloaded"] = used_preloaded

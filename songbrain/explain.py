@@ -280,11 +280,11 @@ def _pick_frames(clip_path: str | None, info: dict | None, deadline: float) -> t
 
 def _pick_once(backend: str, brief: str | None, customer_kind: str, category: str | None,
                clip_path: str | None, info: dict | None, offers: list[dict], deadline: float,
-               recent: list[str]) -> dict:
+               recent: list[str], categories: list[dict] | None) -> dict:
     frames, frame_note = _pick_frames(clip_path, info, deadline)
     measured = info if info and info.get("measured") else None
     content = llm.build_user_content(brief, customer_kind, measured, offers, frames, category=category,
-                                     recent=recent)
+                                     recent=recent, categories=categories)
     remaining = deadline - time.monotonic()
     if remaining < 0.5:
         raise PickTimeout("no time left for the model")
@@ -294,20 +294,24 @@ def _pick_once(backend: str, brief: str | None, customer_kind: str, category: st
     else:
         model = llm.model_id()
         text = llm.ask(llm.PICK_SYSTEM_PROMPT, llm.PICK_SCHEMA, content, timeout=remaining)
-    parsed = llm.parse_pick(text, {o["song_id"] for o in offers})
+    parsed = llm.parse_pick(text, {o["song_id"] for o in offers},
+                            category_ids={c["id"] for c in categories or [] if c.get("id")})
     return {"model": model, "saw_frames": bool(frames), "clip_summary": parsed["clip_summary"] if frames else None,
-            "picks": parsed["picks"], "note": frame_note}
+            "picks": parsed["picks"], "note": frame_note, "category": parsed["category"]}
 
 
 def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = None, customer_kind: str = "agency",
          category: str | None = None, clip_path: str | None = None, info: dict | None = None,
-         timeout: float | None = None, recent: list[str] | None = None) -> dict:
+         timeout: float | None = None, recent: list[str] | None = None,
+         categories: list[dict] | None = None) -> dict:
     """Ask the model once to choose up to three of `offered` ((catalogue entry, analysis) pairs), best first.
 
     Hard wall-clock cap: `timeout` or SYNC_NOW_PICK_TIMEOUT (default 8 s), frames and face check included. Returns
     {"ok", "picks", "backend", "model", "saw_frames", "clip_summary", "note", "failure", "elapsed_s"}; never raises.
     "failure" is None, "timeout" or "error"; on failure "picks" is empty and "note" says why.
-    `recent`: song ids shown to the last customers, most recent first; the model is told to avoid repeating them.
+    `categories` ([{"id", "label"}]): the model also reports which one the ad is for ("category", see
+    llm.parse_category; None when it gave none). `recent`: song ids shown to the last customers, most recent
+    first; the model is told to avoid repeating them.
     The songs go to the model in a fresh random order on every call (a model tends to favour positions).
     """
     t0 = time.monotonic()
@@ -322,7 +326,7 @@ def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = 
     def work() -> None:
         try:
             box["value"] = _pick_once(backend, brief, customer_kind, category, clip_path, info, offers, deadline,
-                                      recent_ids)
+                                      recent_ids, categories)
         except BaseException as exc:  # noqa: BLE001 - reported to the caller as a fallback
             box["error"] = exc
 
@@ -330,7 +334,7 @@ def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = 
     worker.start()
     worker.join(max(0.0, deadline - time.monotonic()))
     out: dict[str, Any] = {"ok": False, "picks": [], "backend": backend, "model": None, "saw_frames": False,
-                           "clip_summary": None, "note": None, "failure": None}
+                           "clip_summary": None, "note": None, "failure": None, "category": None}
     if worker.is_alive() or ("value" not in box and "error" not in box):
         exc: BaseException = PickTimeout(f"no pick within {cap:.1f} s")
     else:

@@ -96,6 +96,13 @@ Result: three candidates, best first.
 ]}
 ```
 
+**The category is detected.** The request no longer needs `category`. The result carries
+`"detected_category": {"id": "coffee" | null, "label": "Cafea" | null, "source": "model" | "words" | null,
+"confidence": 0.0 to 1.0 | null, "why": "..." | null}` and `"category_used"` (the request's category when one was
+sent, else the detected one, else null). `source` is `model` when the model told it from the frames or the brief
+in the same call that picks the songs, `words` when only the brief's words decided, null when nothing could be
+told: then the customer chooses. The customer can always correct it.
+
 **Who picks.** When a model is configured (`SYNC_NOW_LLM`), the model picks up to three songs from every song on
 offer, from the brief, the brand category chosen on the start screen (`category` in the request body), what it sees
 in the clip, and each song's title, tempo, energy and moods. The artists' rules are not used for picking: a refusal
@@ -139,9 +146,14 @@ does not reorder the songs. Which way the model is reached is set by `SYNC_NOW_L
 }
 ```
 
-`customer_kind` is `festival_sponsor`, `creator_brand_deal` or `agency`. `status` is `draft_issued`, `refused` or
-`pending_approval`. A refusal carries the artist's rule in `refusal_reason`. `price.example` is always `true`: every
-price on screen is an example, and every licence page says "draft".
+`customer_kind` is `local_brand`, `festival_sponsor`, `creator_brand_deal` or `agency`. `status` is `draft_issued`,
+`refused` or `pending_approval`. A refusal carries the artist's rule in `refusal_reason`. `price.example` is always
+`true`: every price on screen is an example, and every licence page says "draft".
+
+Since 12 Dec 13:25 a Sale also carries `pending_reason` (text while it waits for the artist's agreement, else null)
+and `decision` `{"by": "rules" | "label", "rule": "auto" | "approval" | "refused" | "brand_approved" |
+"brand_blocked" | "rights", "at": "..."}`. A waiting Sale has no `licence_id` until it is approved. How a request is
+decided, the artist's settings and their endpoints: `docs/artist-controls-api.md`.
 
 ## 6. Catalogue (C owns, A reads): `catalogue.json`
 
@@ -154,6 +166,11 @@ price on screen is an example, and every licence page says "draft".
 
 `rights` is `clear`, `to_check` or `excluded`. Only `clear` songs are offered.
 
+`rules.approval_categories` (agreement needed) and `rules.refused_categories` (never) are the starting values of
+the artist's settings; every other category starts automatic. What the console changes is stored in `sales.db`
+on top of them, and so is the artist's own price (`price_base`). `GET /api/catalogue` and `GET /api/rules` give
+the result per song: `categories` (category id to `auto`, `approval` or `refused`) and `price`.
+
 ## 7. HTTP (C serves; the phone and the console call)
 
 | Call | Does |
@@ -165,7 +182,11 @@ price on screen is an example, and every licence page says "draft".
 | `POST /api/match-and-render` | Match, start a render per candidate, start the explain; returns candidates with `job_id`, and `explain_id` |
 | `GET /api/explain/{explain_id}` | `{"status": "running" \| "done" \| "off" \| "failed", …}` with shape 4b when done |
 | `POST /api/sales` | Creates a Sale (or a refusal) |
-| `GET /api/sales` | The console's list, newest first |
+| `GET /api/sales` | The console's list, newest first; `?status=pending_approval` filters it |
+| `GET /api/sales/{sale_id}` | One Sale; the phone polls it while the request waits |
+| `POST /api/sales/{sale_id}/decision` | The label approves or refuses a waiting request |
+| `GET /api/rules`, `PUT /api/rules/{song_id}`, `PUT /api/rules` | The artist's settings per song: industries and price |
+| `PUT /api/brands` | Validate or block a brand |
 | `GET /licence/{licence_id}` | The public verification page for a draft licence |
 
 ## 8. Python entry points (the API calls the seats in-process)
@@ -176,7 +197,7 @@ shapes above as plain dicts.
 | Function | Seat | Does |
 |---|---|---|
 | `songbrain.analyze.analyze(audio_path, song_id, title="", artist="", lyrics=None) -> dict` | A | A SongAnalysis; also `python -m songbrain.analyze <audio> --song-id <id>` writes `songs/<id>/analysis.json` |
-| `songbrain.match.match(brief=None, clip_path=None, customer_kind="agency", clip_length=None, category=None, model_pick=True) -> dict` | A | The Match result: three candidates, each with a CutSpec from `cutter.cut.choose_cut`; `category` is the Romanian label; with a model, the result also carries an `explain` record |
+| `songbrain.match.match(brief=None, clip_path=None, customer_kind="agency", clip_length=None, category=None, model_pick=True, recent=None, categories=None) -> dict` | A | The Match result: three candidates, each with a CutSpec from `cutter.cut.choose_cut`; `category` is a category id, `categories` the list `[{"id", "label"}]` to detect from, `recent` the song ids shown to the last customers; with a model, the result also carries an `explain` record |
 | `cutter.cut.choose_cut(analysis, target_length=15.0, prefer="chorus") -> dict` | B | A CutSpec without `audio_path` |
 | `cutter.cut.render_cut(cut) -> dict` | B | Writes the wav under `cuts/` and returns the CutSpec with `audio_path` |
 | `sync.clipinfo.describe(clip_path) -> dict` | B | `{"duration", "width", "height", "fps", "shots": [{"start", "end"}], "motion": 0..1, "brightness": 0..1, "warmth": 0..1}`, measured locally, no model |

@@ -108,6 +108,42 @@ EXACT_ONLY = {"auto", "car", "cars", "moda", "game", "games", "deals", "pret", "
 # Entries of two words, matched on the plain brief before single words.
 PHRASES = [stem for stem in LEXICON if " " in stem]
 
+
+# Which ad category a brief names (ids as in the catalogue's rules; accents stripped; stems of four letters or more
+# also match longer words unless listed in CATEGORY_EXACT). Used when no model reports the category.
+CATEGORY_WORDS: dict[str, tuple[str, ...]] = {
+    "coffee": ("cafea", "cafele", "cafenea", "cafenel", "espresso", "cappuccino", "latte", "coffee", "barista"),
+    "food": ("mancare", "restaurant", "pizza", "burger", "shaorma", "food", "meniu", "bucatari", "patiser", "desert",
+             "snack", "gustar", "delicios", "fast food"),
+    "fashion": ("moda", "fashion", "haine", "rochi", "pantofi", "incaltamint", "imbracamint", "tricou", "sneakers",
+                "geant", "outfit"),
+    "beauty": ("cosmetic", "machiaj", "makeup", "beauty", "frumuset", "parfum", "ruj", "crema", "skincare", "salon",
+               "manichiur", "coafur"),
+    "fitness": ("sport", "fitness", "gym", "sala", "antrenament", "workout", "alerg", "running", "yoga", "protein"),
+    "automotive": ("masin", "auto", "automobil", "autoturism", "car", "cars", "dealer", "anvelop", "sofat"),
+    "tech": ("tech", "tehnolog", "laptop", "macbook", "computer", "calculator", "gadget", "electronic", "gaming",
+             "consol", "tablet", "smartwatch", "software", "aplicati", "app"),
+    "telecom": ("telefon", "telefoa", "smartphone", "iphone", "android", "internet", "abonament", "retea", "retel",
+                "roaming", "operator", "fibra"),
+    "travel": ("vacant", "holiday", "vacation", "calator", "travel", "turism", "turist", "hotel", "zbor", "plaj",
+               "beach", "excursi", "city break"),
+    "finance": ("banca", "banci", "bank", "credit", "finant", "asigurar", "insurance", "investi", "card", "cont",
+                "imprumut", "economii", "leasing"),
+    "kids": ("copii", "copil", "kids", "child", "jucari", "bebe", "baby", "scutece", "gradinit"),
+    "energy_drinks": ("energizant", "energy drink", "red bull", "taurina"),
+    "alcohol": ("bere", "beer", "de vin", "vin rosu", "vin alb", "vin rose", "vin spumant", "vinul", "vinuri",
+                "vinoteca", "crama", "wine", "whisky", "whiskey", "vodka", "gin", "alcool",
+                "alcohol", "cocktail", "spirtoase", "tuica", "palinca"),
+    "tobacco": ("tutun", "tigar", "vape", "vaping", "iqos", "nicotin", "tobacco", "cigarette", "narghilea",
+                "hookah"),
+    "betting": ("pariu", "pariuri", "casino", "cazino", "bet", "betting", "pacanele", "slot", "poker", "ruleta",
+                "loterie", "jackpot"),
+    "politics": ("politic", "partid", "alegeri", "vot", "votul", "votati", "candidat", "election", "primar",
+                 "parlament"),
+}
+CATEGORY_EXACT = {"moda", "auto", "car", "cars", "sala", "yoga", "card", "cont", "slot", "food", "meniu", "bebe",
+                  "zbor", "primar", "app", "gym", "ruj", "bet", "gin", "vot", "bere", "tech"}
+
 # How well a song mood answers a wanted mood (wanted -> {song mood: weight}).
 AFFINITY: dict[str, dict[str, float]] = {
     "warm": {"warm": 1.0, "easy": 0.6, "romantic": 0.6, "soft": 0.5, "calm": 0.4},
@@ -565,6 +601,73 @@ def _feature_candidate(s: dict, want: dict, info: dict | None, target: float, si
             "cut": cut_for(a, target)}
 
 
+def _brief_words(text: str | None) -> tuple[list[str], list[str]]:
+    words = re.findall(r"[^\W\d_]+", (text or "").lower())
+    return words, [_plain(w) for w in words]
+
+
+def detect_by_words(brief: str | None) -> dict | None:
+    """{"id", "words": [as typed]} for the category whose words the brief uses most (first listed on a tie);
+    None when the brief names none."""
+    words, plain = _brief_words(brief)
+    joined = " " + " ".join(plain) + " "
+    found: dict[str, list[str]] = {}
+    for cid, stems in CATEGORY_WORDS.items():
+        for i, token in enumerate(plain):
+            for stem in stems:
+                if " " in stem:
+                    continue
+                exact = stem in CATEGORY_EXACT or len(stem) < 4
+                if token == stem or (not exact and token.startswith(stem)):
+                    found.setdefault(cid, []).append(words[i])
+                    break
+        for stem in stems:
+            if " " in stem and f" {stem} " in joined:
+                found.setdefault(cid, []).append(stem)
+    if not found:
+        return None
+    best = max(found, key=lambda cid: len(found[cid]))  # max() keeps the first listed on a tie
+    return {"id": best, "words": list(dict.fromkeys(found[best]))}
+
+
+NO_CATEGORY = {"id": None, "label": None, "source": None, "confidence": None, "why": None}
+
+
+def _labels(categories: list[dict] | None) -> dict[str, str]:
+    return {str(c["id"]): str(c.get("label") or c["id"]) for c in categories or [] if isinstance(c, dict) and c.get("id")}
+
+
+def resolve_category(category: str | None, categories: list[dict] | None) -> tuple[str | None, str | None]:
+    """(id, text for the model and the ranking) of the customer's chosen category: an id or a label of
+    `categories`, or one of the ids songbrain knows; other text is kept as text with no id."""
+    if not category:
+        return None, None
+    labels = _labels(categories)
+    if category in labels:
+        return category, f"{labels[category]} ({category})"
+    for cid, label in labels.items():
+        if _plain(label) == _plain(category):
+            return cid, f"{label} ({cid})"
+    if category in CATEGORY_WORDS:
+        return category, category
+    return None, category[:80]
+
+
+def _words_detection(brief: str | None, labels: dict[str, str]) -> dict:
+    hit = detect_by_words(brief)
+    if not hit:
+        return dict(NO_CATEGORY)
+    shown = ", ".join(f"„{w}”" for w in hit["words"][:3])
+    return {"id": hit["id"], "label": labels.get(hit["id"]), "source": "words",
+            "confidence": round(min(0.9, 0.5 + 0.15 * (len(hit["words"]) - 1)), 2), "why": f"în brief: {shown}"}
+
+
+def _model_detection(found: dict, labels: dict[str, str]) -> dict:
+    cid = found.get("id")
+    return {"id": cid, "label": labels.get(cid) if cid else None, "source": "model",
+            "confidence": found.get("confidence"), "why": found.get("why")}
+
+
 def _pick_backend() -> tuple[Any, str | None]:
     """(songbrain.explain, backend) when the model should choose, else (None, None). Never raises."""
     try:
@@ -578,19 +681,32 @@ def _pick_backend() -> tuple[Any, str | None]:
 
 def match(brief: str | None = None, clip_path: str | None = None, customer_kind: str = "agency",
           clip_length: float | None = None, category: str | None = None, model_pick: bool = True,
-          recent: list[str] | None = None) -> dict:
-    """The Match result (CONTRACTS.md shape 4): up to three clear songs, best first, each with a CutSpec.
+          recent: list[str] | None = None, categories: list[dict] | None = None) -> dict:
+    """The Match result (CONTRACTS.md shape 4): up to three clear songs, best first, each with a CutSpec, plus
+    "detected_category" and "category_used".
 
-    `category` is the brand category's label (for example "Tehnologie"); the model gets it, and the feature
-    ranking reads it like a brief when the brief itself has no cue. With `model_pick` and a backend configured the
-    model chooses (see the module doc) and the result also holds "explain": shape 4b plus "status" ("done" when
-    the model chose, "failed" when it fell back to features). Without a model there is no "explain" key.
+    `category` is the customer's chosen category (an id such as "tech", or its label); `categories` the full list
+    as [{"id", "label"}]. With `model_pick` and a backend configured the model chooses (see the module doc), also
+    reports the ad's category from the frames and the brief, and the result holds "explain": shape 4b plus
+    "status" ("done" when the model chose, "failed" when it fell back to features). Without a model there is no
+    "explain" key, and the category comes from words in the brief (CATEGORY_WORDS).
+    "detected_category" is {"id", "label", "source": "model" | "words" | None, "confidence", "why"}; "category_used"
+    is the requested category's id, else the detected one, else None. The feature ranking reads the requested
+    category, else one detected by words, like a brief when the brief itself has no cue.
     `recent` lists the song ids shown to the last customers, most recent first: the model is told to avoid them
     unless one is clearly the best fit, and the feature ranking orders them a little lower.
     """
     recent = [str(r) for r in recent or [] if r]
     brief = (brief or "").strip() or None
-    category = (category or "").strip() or None
+    labels = _labels(categories)
+    req_id, req_text = resolve_category((category or "").strip() or None, categories)
+    by_words = _words_detection(brief, labels)
+
+    def finish(result: dict, detected: dict) -> dict:
+        result["detected_category"] = detected
+        result["category_used"] = req_id or detected.get("id")
+        return result
+
     clip_abs = None
     info = None
     if clip_path:
@@ -599,15 +715,18 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
             raise FileNotFoundError(f"clip not found: {clip_path}")
         info = clip_info(clip_abs)
 
+    rank_text = req_text
+    if not rank_text and by_words["id"]:
+        rank_text = f"{by_words['label'] or ''} {by_words['id'].replace('_', ' ')}".strip()
     from_brief = wanted_from_brief(brief)
-    if not from_brief["hits"] and category:
-        from_category = wanted_from_brief(category)
+    if not from_brief["hits"] and rank_text:
+        from_category = wanted_from_brief(rank_text)
         if from_category["hits"]:
             from_brief = {**from_category, "source": "category"}
     want = combine(from_brief, wanted_from_clip(info) if info else None)
     songs = load_clear_songs()
     if not songs:
-        return {"candidates": []}
+        return finish({"candidates": []}, by_words)
     ranked, signal = rank(songs, want, recent)
 
     if clip_length:
@@ -619,11 +738,12 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
 
     explainer, backend = _pick_backend() if model_pick else (None, None)
     if not backend:
-        return {"candidates": [_feature_candidate(s, want, info, target, signal, NO_MODEL)
-                               for s in ranked[:MAX_CANDIDATES]]}
+        return finish({"candidates": [_feature_candidate(s, want, info, target, signal, NO_MODEL)
+                                      for s in ranked[:MAX_CANDIDATES]]}, by_words)
 
-    outcome = explainer.pick(backend, songs, brief=brief, customer_kind=customer_kind, category=category,
-                             clip_path=clip_path, info=info, recent=recent)
+    outcome = explainer.pick(backend, songs, brief=brief, customer_kind=customer_kind, category=req_text,
+                             clip_path=clip_path, info=info, recent=recent,
+                             categories=[{"id": cid, "label": label} for cid, label in labels.items()] or None)
     explain_rec = {"source": "features", "backend": backend, "model": outcome.get("model"),
                    "saw_frames": bool(outcome.get("saw_frames")), "clip_summary": outcome.get("clip_summary"),
                    "songs": [], "note": outcome.get("note"), "elapsed_s": outcome.get("elapsed_s")}
@@ -632,7 +752,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
         candidates = [_feature_candidate(s, want, info, target, signal, line) for s in ranked[:MAX_CANDIDATES]]
         explain_rec.update(status="failed", error=f"the model pick fell back to features ({outcome.get('failure')})",
                            songs=explainer.feature_songs(candidates), saw_frames=False, clip_summary=None)
-        return {"candidates": candidates, "explain": explain_rec}
+        return finish({"candidates": candidates, "explain": explain_rec}, by_words)
 
     by_id = {a["song_id"]: a for _, a in songs}
     candidates = []
@@ -649,17 +769,20 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     explain_rec.update(status="done", source="model",
                        songs=[{"song_id": p["song_id"], "fit": round(float(p["fit"]), 2), "reason": p["reason"]}
                               for p in outcome["picks"][:MAX_CANDIDATES]])
-    return {"candidates": candidates, "explain": explain_rec}
+    # The model's reading counts only when it had something to read: frames or a brief.
+    found = outcome.get("category")
+    detected = (_model_detection(found, labels) if isinstance(found, dict) and (outcome.get("saw_frames") or brief)
+                else by_words)
+    return finish({"candidates": candidates, "explain": explain_rec}, detected)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m songbrain.match", description=__doc__.splitlines()[0])
     parser.add_argument("--brief", help="the brief, Romanian or English")
     parser.add_argument("--clip", help="a clip path, relative to data/ or absolute")
-    parser.add_argument("--customer-kind", default="agency",
-                        choices=["agency", "festival_sponsor", "creator_brand_deal"])
+    parser.add_argument("--customer-kind", default="agency", help="agency, local_brand, festival_sponsor, ...")
     parser.add_argument("--clip-length", type=float, default=None)
-    parser.add_argument("--category", help="the brand category's label, for example Tehnologie")
+    parser.add_argument("--category", help="the customer's category id, for example tech")
     args = parser.parse_args(argv)
     if not args.brief and not args.clip:
         parser.error("give --brief or --clip")

@@ -126,7 +126,7 @@ def test_cli_success(fake_cli):
     images = [b for b in blocks if b["type"] == "image"]
     assert 1 <= len(images) <= 4 and all(b["source"]["media_type"] == "image/jpeg" for b in images)
     text = blocks[-1]["text"]
-    assert "promo de cafea" in text and "Customer kind: agency" in text and "Clip (measured locally)" in text
+    assert "promo de cafea" in text and "Customer kind: Agenție (agency)." in text and "Clip (measured locally)" in text
     songs = json.loads(text.split("Songs:\n", 1)[1])
     assert songs[0] == {"song_id": "demo-01", "title": songs[0]["title"], "tempo_bpm": songs[0]["tempo_bpm"],
                         "moods": songs[0]["moods"], "cut_section": "chorus", "cut_start_s": 29.32, "cut_end_s": 38.92}
