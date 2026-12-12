@@ -95,6 +95,12 @@
   flex-wrap: wrap;
   gap: 12px 24px;
 }
+/* the link to the artist's console: a row of its own above the title, at the right, as on the artist's page */
+.cn-top {
+  flex: 0 0 100%;
+  display: flex;
+  justify-content: flex-end;
+}
 .cn-live {
   display: flex;
   flex-wrap: wrap;

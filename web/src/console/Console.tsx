@@ -938,15 +938,13 @@ export default function Console() {
         <h1 className="cn-sr">Consola casei de discuri</h1>
       ) : (
         <header className="cn-head">
+          {/* The way to the other console is the same quiet link the artist's page has, top right. */}
+          <div className="cn-top">
+            <Link className="ac-out" to={mock ? "/console/artist?mock=1" : "/console/artist"}>
+              Consola artistului
+            </Link>
+          </div>
           <div className="cn-head__title">
-            <nav className="ac-tabs" aria-label="Consola">
-              <Link className="ac-tab" to={mock ? "/console/artist?mock=1" : "/console/artist"}>
-                Consola artistului
-              </Link>
-              <span className="ac-tab is-on" aria-current="page">
-                Casa de discuri
-              </span>
-            </nav>
             <h1>Consola casei de discuri</h1>
             <p className="cn-sub">
               {artist
