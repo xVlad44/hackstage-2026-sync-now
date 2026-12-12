@@ -1,0 +1,39 @@
+"""Insights for the label console: requests by industry, today's counters, the console seen as one artist.
+Read-only. `main.py` includes `router` (no prefix). Notes for the UI: docs/api-notes/insights.md."""
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Query
+
+from api.commerce import insights
+
+router = APIRouter(tags=["insights"])
+
+
+@router.get("/api/insights/demand")
+def demand(include_seed: bool = Query(False)) -> dict:
+    return insights.demand(include_seed=include_seed)
+
+
+@router.get("/api/insights/today")
+def today(include_seed: bool = Query(False), since: str | None = None) -> dict:
+    start = None
+    if since is not None and since.strip():
+        try:
+            start = insights.parse_since(since)
+        except insights.BadSince as err:
+            raise HTTPException(422, detail={"error": "bad_request", "message": str(err)}) from None
+    return insights.today(include_seed=include_seed, since=start)
+
+
+@router.get("/api/insights/artists")
+def artists(include_seed: bool = Query(True)) -> list[dict]:
+    return insights.artists(include_seed=include_seed)
+
+
+@router.get("/api/insights/artists/{artist:path}")
+def artist(artist: str, include_seed: bool = Query(True)) -> dict:
+    found = insights.artist_detail(artist, include_seed=include_seed)
+    if found is None:
+        raise HTTPException(404, detail={"error": "unknown_artist",
+                                         "message": f"Artistul {artist.strip()} nu are piese în catalog."})
+    return found

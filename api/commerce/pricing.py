@@ -17,7 +17,14 @@ VIDEO_STEP = 0.25      # each video after the first adds a quarter of the price
 PLATFORM_STEP = 0.10   # each platform after the first adds a tenth
 MONTH_POINTS = [(1, 0.8), (3, 1.0), (6, 1.25), (12, 1.6), (24, 2.2)]
 MONTHS_MIN, MONTHS_MAX = 1, 24
-VIDEOS_MIN, VIDEOS_MAX = 1, 5
+VIDEOS_MIN, VIDEOS_MAX = 1, 5   # VIDEOS_MAX: the most a brand can license on its own (self-service)
+VIDEOS_REQUEST_MAX = 50         # a request may ask for more than VIDEOS_MAX; it then goes to the label's team
+
+# Hand-off: a request above the self-service threshold gets no instant draft; it is prepared for the label's own
+# team. The threshold is an EXAMPLE for the demo, not a label's real policy. Nothing is sent to anyone.
+HANDOFF_TEAM_LABEL = "echipa de parteneriate a casei de discuri"
+HANDOFF_NOTE = "prag exemplu"
+HANDOFF_PAID_TERRITORIES = ("worldwide",)  # paid promotion in these territories is above the threshold
 
 # Promo: a release-window offer. Free for an organic post of a new release, heavily discounted otherwise.
 # The post must carry a credit line to the artist.
@@ -25,7 +32,7 @@ PROMO_DISCOUNT = {("new_release", False): 1.0, ("new_release", True): 0.75}
 PROMO_DISCOUNT_OTHER = 0.5
 
 DEFAULT_USE = {"platforms": ["tiktok", "instagram"], "paid": False, "territory": "RO", "videos": 1,
-               "months": 12, "mode": "standard"}
+               "months": 12, "mode": "standard", "artist_appears": False}
 
 
 class QuoteError(ValueError):
@@ -72,14 +79,36 @@ def normalise_use(use: dict | None) -> dict:
         months = int(u["months"])
     except (TypeError, ValueError):
         raise QuoteError("Numărul de clipuri și lunile trebuie să fie numere întregi.") from None
-    if not VIDEOS_MIN <= videos <= VIDEOS_MAX:
-        raise QuoteError(f"Numărul de clipuri este între {VIDEOS_MIN} și {VIDEOS_MAX}.")
+    if not VIDEOS_MIN <= videos <= VIDEOS_REQUEST_MAX:
+        raise QuoteError(f"Numărul de clipuri este între {VIDEOS_MIN} și {VIDEOS_MAX}; până la "
+                         f"{VIDEOS_REQUEST_MAX}, cererea se pregătește pentru {HANDOFF_TEAM_LABEL}.")
     if not MONTHS_MIN <= months <= MONTHS_MAX:
         raise QuoteError(f"Perioada este între {MONTHS_MIN} și {MONTHS_MAX} luni.")
     if u["mode"] not in labels.MODES:
         raise QuoteError(f"Mod necunoscut: {u['mode']}.")
     return {"platforms": platforms, "paid": bool(u["paid"]), "territory": u["territory"], "videos": videos,
-            "months": months, "mode": u["mode"]}
+            "months": months, "mode": u["mode"], "artist_appears": bool(u["artist_appears"])}
+
+
+def handoff_reasons(use: dict | None) -> list[str]:
+    """Why a request is above the self-service threshold (an example threshold), in Romanian; [] when it is not.
+    Example threshold: paid promotion worldwide; more videos than VIDEOS_MAX; the artist appears in the campaign.
+    Raises QuoteError on a use the grid cannot read."""
+    u = normalise_use(use)  # idempotent on a normalised use
+    reasons = []
+    if u["paid"] and u["territory"] in HANDOFF_PAID_TERRITORIES:
+        reasons.append("Promovare plătită la nivel global")
+    if u["videos"] > VIDEOS_MAX:
+        reasons.append(f"{u['videos']} clipuri, peste maximul de {VIDEOS_MAX} pentru o cerere directă")
+    if u.get("artist_appears"):
+        reasons.append("Artistul apare în campanie")
+    return reasons
+
+
+def handoff(use: dict | None) -> dict:
+    """The `handoff` object of a quote: {"required", "reasons", "note", "team"}."""
+    reasons = handoff_reasons(use)
+    return {"required": bool(reasons), "reasons": reasons, "note": HANDOFF_NOTE, "team": HANDOFF_TEAM_LABEL}
 
 
 def credit_text(song: dict) -> str:
@@ -184,6 +213,7 @@ def quote(customer_kind: str, song: dict, use: dict | None) -> dict:
         "credit_required": credit is not None,
         "credit_text": credit,
         "price_source": "artist" if artist else "grid",
+        "handoff": handoff(u),
         "note": ("Preț de exemplu, pornind de la prețul stabilit de artist." if artist
                  else "Preț de exemplu, calculat dintr-o grilă de demonstrație."),
     }

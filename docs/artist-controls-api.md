@@ -87,7 +87,8 @@ A Sale gains `pending_reason` (text or null) and `decision` `{"by": "rules" | "l
 ```
 "detected_category": {"id": "coffee" | null, "label": "Cafea" | null, "source": "model" | "words" | null,
                       "confidence": 0.0 to 1.0 | null, "why": "ceașcă de espresso pe tejghea" | null}
-"category_used": "coffee" | null      # the request's category when one was sent, else the detected one
+"category_used": "coffee"             # the request's category when one was sent, else the detected one,
+                                      # else "other" (never null since 12 Dec 15:00; see docs/api-notes/match-category.md)
 ```
 
 `source` is `model` when the model saw the frames or the brief, `words` when only the brief's words decided

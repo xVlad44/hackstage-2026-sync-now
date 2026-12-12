@@ -62,6 +62,16 @@ try:
 except Exception as exc:  # noqa: BLE001 - the commerce half is written in parallel; report it in /api/health
     app.state.commerce = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
+# Routers added on 12 Dec, each written by its own builder: a half that fails to import is reported, not fatal.
+app.state.extras = {}
+for _name in ("routes_account", "routes_insights", "routes_detect"):
+    try:
+        _mod = __import__(f"api.{_name}", fromlist=["router"])
+        app.include_router(_mod.router)
+        app.state.extras[_name] = {"ok": True, "error": None}
+    except Exception as exc:  # noqa: BLE001 - same rule as the commerce half above
+        app.state.extras[_name] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
 
 @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
 def spa(full_path: str):

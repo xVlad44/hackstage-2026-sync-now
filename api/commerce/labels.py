@@ -76,7 +76,30 @@ STATUSES: dict[str, str] = {
     "draft_issued": "Draft emis",
     "refused": "Refuzat",
     "pending_approval": "Așteaptă acord",
+    "revoked": "Draft retras",
+    "lead": "Pregătită pentru echipa de parteneriate",
 }
+
+# The decision trail of a sale (GET /api/sales/{sale_id} -> "events"): kind -> label.
+EVENT_KINDS: dict[str, str] = {
+    "requested": "Cerere primită",
+    "rule_applied": "Regula artistului aplicată",
+    "waiting": "Așteaptă acord",
+    "approved": "Aprobată",
+    "refused": "Refuzată",
+    "brand_validated": "Brand validat",
+    "draft_issued": "Draft emis",
+    "revoked": "Draft retras",
+    "lead_prepared": "Pregătită pentru echipa de parteneriate",
+}
+
+# GET /api/licences/{licence_id}/status -> "label", and the status line on the licence page.
+LICENCE_STATUSES: dict[str, str] = {
+    "active": "Draft activ",
+    "revoked": "Draft retras de casa de discuri",
+    "expired": "Draft expirat",
+}
+LICENCE_REVOKED_BY_ARTIST = "Draft retras de artist"
 
 MODES: dict[str, str] = {
     "standard": "Standard",

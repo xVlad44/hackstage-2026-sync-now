@@ -686,10 +686,9 @@ def _brief_words(text: str | None) -> tuple[list[str], list[str]]:
     return words, [_plain(w) for w in words]
 
 
-def detect_by_words(brief: str | None) -> dict | None:
-    """{"id", "words": [as typed]} for the category whose words the brief uses most (first listed on a tie);
-    None when the brief names none."""
-    words, plain = _brief_words(brief)
+def _category_hits(text: str | None) -> dict[str, list[str]]:
+    """Category id -> the words of `text` that name it (as typed), in CATEGORY_WORDS order."""
+    words, plain = _brief_words(text)
     joined = " " + " ".join(plain) + " "
     found: dict[str, list[str]] = {}
     for cid, stems in CATEGORY_WORDS.items():
@@ -704,10 +703,27 @@ def detect_by_words(brief: str | None) -> dict | None:
         for stem in stems:
             if " " in stem and f" {stem} " in joined:
                 found.setdefault(cid, []).append(stem)
+    return found
+
+
+def detect_by_words(brief: str | None) -> dict | None:
+    """{"id", "words": [as typed]} for the category whose words the brief uses most (first listed on a tie);
+    None when the brief names none."""
+    found = _category_hits(brief)
     if not found:
         return None
     best = max(found, key=lambda cid: len(found[cid]))  # max() keeps the first listed on a tie
     return {"id": best, "words": list(dict.fromkeys(found[best]))}
+
+
+def rank_by_words(*texts: str | None) -> list[str]:
+    """Every category id the texts' words name, most words first (first listed in CATEGORY_WORDS on a tie)."""
+    counts: dict[str, int] = {}
+    for text in texts:
+        for cid, hits in _category_hits(text).items():
+            counts[cid] = counts.get(cid, 0) + len(hits)
+    order = list(CATEGORY_WORDS)
+    return sorted(counts, key=lambda cid: (-counts[cid], order.index(cid)))
 
 
 NO_CATEGORY = {"id": None, "label": None, "source": None, "confidence": None, "why": None}
@@ -749,7 +765,86 @@ def _model_detection(found: dict, labels: dict[str, str]) -> dict:
 
 
 # The model may read another product in the frames than the category sent: it wins at this confidence or more.
+# Under it, a detected category is a guess the customer is asked to confirm (category_confirm).
 CONFLICT_CONFIDENCE = 0.6
+
+# The category used when nothing was sent and nothing could be told: the customer is asked (category_confirm).
+OTHER_CATEGORY = "other"
+MAX_SUGGESTIONS = 3
+# Industries an artist may hold back (the example catalogue's approval and refusal lists): offered as a
+# suggestion only behind the others, unless detected.
+RESTRICTED_CATEGORIES = frozenset({"alcohol", "tobacco", "betting", "politics"})
+
+
+def restricted_categories(entries: list[dict] | None = None) -> set[str]:
+    """RESTRICTED_CATEGORIES plus every category the catalogue's starting rules put under approval or refusal
+    (`entries` are catalogue entries; None reads catalogue.json). Later changes made in the console live in the
+    commerce half and are not read here."""
+    out = set(RESTRICTED_CATEGORIES)
+    if entries is None:
+        try:
+            catalogue = _read_json(data_dir() / "catalogue.json")
+            entries = catalogue.get("songs") if isinstance(catalogue, dict) else None
+        except (OSError, ValueError):
+            entries = None
+    for entry in entries or []:
+        rules = entry.get("rules") if isinstance(entry, dict) else None
+        if not isinstance(rules, dict):
+            continue
+        for key in ("approval_categories", "refused_categories"):
+            values = rules.get(key)
+            if isinstance(values, list):
+                out.update(str(v) for v in values if v)
+    return out
+
+
+def suggest_categories(detected: dict | None, texts: list[str | None] | tuple = (),
+                       categories: list[dict] | None = None, restricted: set[str] | None = None) -> list[dict]:
+    """Up to MAX_SUGGESTIONS [{"id", "label"}] to ask the customer with: the detected category first when there is
+    one, then the categories the texts' words name (rank_by_words), restricted ones behind the others. With a
+    category list, ids outside it are left out."""
+    labels = _labels(categories)
+    held = restricted_categories() if restricted is None else restricted
+    ids: list[str] = []
+    first = (detected or {}).get("id") if isinstance(detected, dict) else None
+    if first:
+        ids.append(str(first))
+    ranked = rank_by_words(*texts)
+    for cid in [c for c in ranked if c not in held] + [c for c in ranked if c in held]:
+        if cid not in ids:
+            ids.append(cid)
+    out = []
+    for cid in ids:
+        if labels and cid not in labels:
+            continue
+        out.append({"id": cid, "label": labels.get(cid) or cid})
+        if len(out) >= MAX_SUGGESTIONS:
+            break
+    return out
+
+
+def category_confirm(detected: dict | None, sent: str | None = None, confirmed: bool = False,
+                     used: str | None = None, texts: list[str | None] | tuple = (),
+                     categories: list[dict] | None = None, restricted: set[str] | None = None) -> dict:
+    """{"needed", "reason", "suggestions"}: whether the phone should ask the customer for the industry.
+
+    Not needed when the customer gave the category (`sent`) and it is the one used, or `confirmed` it. Otherwise
+    needed when the detection names no category ("no_signal") or names one with a confidence under
+    CONFLICT_CONFIDENCE ("low_confidence"); then `suggestions` (suggest_categories over `texts`: the brief and what
+    the look or the model said) lists up to three to choose from. Never raises on odd input."""
+    not_needed = {"needed": False, "reason": None, "suggestions": []}
+    if sent and (confirmed or used == sent):
+        return not_needed
+    det = detected if isinstance(detected, dict) else {}
+    confidence = det.get("confidence")
+    if not det.get("id"):
+        reason = "no_signal"
+    elif not isinstance(confidence, (int, float)) or confidence < CONFLICT_CONFIDENCE:
+        reason = "low_confidence"
+    else:
+        return not_needed
+    return {"needed": True, "reason": reason,
+            "suggestions": suggest_categories(det, list(texts or ()), categories, restricted)}
 
 
 def category_cue_text(cat_id: str | None, cat_text: str | None, labels: dict[str, str]) -> str | None:
@@ -784,11 +879,26 @@ def _pick_backend() -> tuple[Any, str | None]:
         return None, None
 
 
+def _with_id(first: dict | None, second: dict) -> dict:
+    """`first` when it names a category; else `second` when that does; else `first` (or `second`) as it is."""
+    if first and first.get("id"):
+        return first
+    if second.get("id"):
+        return second
+    return first or second
+
+
 def match(brief: str | None = None, clip_path: str | None = None, customer_kind: str = "agency",
           clip_length: float | None = None, category: str | None = None, model_pick: bool = True,
-          recent: list[str] | None = None, categories: list[dict] | None = None) -> dict:
+          recent: list[str] | None = None, categories: list[dict] | None = None,
+          category_confirmed: bool = False) -> dict:
     """The Match result (CONTRACTS.md shape 4): up to three clear songs, best first, each with a CutSpec, plus
-    "detected_category", "category_used" and "category_conflict".
+    "detected_category", "category_used", "category_conflict" and "category_confirm".
+
+    No `category` is the normal case: the category is detected. "category_used" is never None: with nothing sent
+    and nothing told it is OTHER_CATEGORY, and "category_confirm" ({"needed", "reason", "suggestions"}, see
+    category_confirm) says when the phone should ask. `category_confirmed` (the customer corrected the category):
+    the category sent is used whatever the clip shows; no conflict, no question; the detection is still reported.
 
     `category` is the customer's chosen category (an id such as "tech", or its label); `categories` the full list
     as [{"id", "label"}]. With `model_pick` and a backend configured the model chooses (see the module doc), also
@@ -810,12 +920,18 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     brief = (brief or "").strip() or None
     labels = _labels(categories)
     req_id, req_text = resolve_category((category or "").strip() or None, categories)
+    confirmed = bool(category_confirmed and req_id)
     by_words = _words_detection(brief, labels)
+    restricted: set[str] | None = None
+    hint_texts: list[str | None] = [brief]  # what the suggestions are read from: the brief, then the model's words
 
     def finish(result: dict, detected: dict, used: str | None = None, conflict: dict | None = None) -> dict:
         result["detected_category"] = detected
-        result["category_used"] = used or req_id or detected.get("id")
+        result["category_used"] = used or req_id or detected.get("id") or OTHER_CATEGORY
         result["category_conflict"] = conflict
+        result["category_confirm"] = category_confirm(detected, sent=req_id, confirmed=confirmed,
+                                                      used=result["category_used"], texts=hint_texts,
+                                                      categories=categories, restricted=restricted)
         return result
 
     clip_abs = None
@@ -829,6 +945,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     rule_category = req_id or by_words["id"]
     want = wanted_for(brief, info, category_cue_text(rule_category, req_text, labels))
     songs = load_clear_songs()
+    restricted = restricted_categories([e for e, _ in songs]) if songs else None
     if not songs:
         return finish({"candidates": []}, by_words)
     ranked, signal = rank(songs, want, recent, rule_category)
@@ -852,11 +969,15 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     look_ok = seen.get("status") == "ok"
     from_look = (_model_detection(seen["category"], labels)
                  if look_ok and isinstance(seen.get("category"), dict) else None)
+    if look_ok:
+        hint_texts += [seen.get("product"), (from_look or {}).get("why"), seen.get("clip_summary")]
     # 2. The category to pick for. The clip beats the form: a category sent may have been chosen before filming;
     #    when the look reads another one with confidence CONFLICT_CONFIDENCE or more, the songs are for that one.
+    #    Unless the customer confirmed the category sent (a correction on the results screen): then it stays.
     used, conflict = req_id, None
     look_id = (from_look or {}).get("id")
-    if look_id and req_id and look_id != req_id and (from_look.get("confidence") or 0.0) >= CONFLICT_CONFIDENCE:
+    if (look_id and req_id and not confirmed and look_id != req_id
+            and (from_look.get("confidence") or 0.0) >= CONFLICT_CONFIDENCE):
         used, conflict = look_id, {"sent": req_id, "detected": look_id}
     elif look_id and not req_id:
         used = look_id
@@ -892,13 +1013,17 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
         candidates = [_feature_candidate(s, want, info, target, signal, line) for s in ranked[:MAX_CANDIDATES]]
         explain_rec.update(status="failed", error=f"the model pick fell back to features ({outcome.get('failure')})",
                            songs=explainer.feature_songs(candidates), note=outcome.get("note"))
-        return finish({"candidates": candidates, "explain": explain_rec}, from_look or by_words, used, conflict)
+        return finish({"candidates": candidates, "explain": explain_rec}, _with_id(from_look, by_words), used,
+                      conflict)
 
     by_id = {a["song_id"]: a for _, a in songs}
     # The category reported: the look's reading of the clip; else the pick's reading of the brief (only when
-    # there is a brief to read); else the word list.
+    # there is a brief to read); else the word list. A look that saw no product leaves it to the brief.
     found = outcome.get("category")
-    detected = from_look or (_model_detection(found, labels) if isinstance(found, dict) and brief else by_words)
+    if isinstance(found, dict) and brief:
+        hint_texts.append(found.get("why"))
+    detected = _with_id(from_look, _model_detection(found, labels) if isinstance(found, dict) and brief
+                        else by_words)
     if not used and detected.get("id"):
         used = detected["id"]
     picks = outcome["picks"][:MAX_CANDIDATES]

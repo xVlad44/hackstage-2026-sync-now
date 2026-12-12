@@ -19,7 +19,9 @@ from songbrain import explain as ex, llm, llm_cli, match as m
 
 DATA = data_dir()  # the real data folder (read at import, before any fixture): analyses and clips are copied from it
 SECRET_VARS = ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
-ENV_VARS = ("SYNC_NOW_LLM", "SYNC_NOW_PICK", "SYNC_NOW_PICK_TIMEOUT", "SYNC_NOW_CLI_TIMEOUT", "SYNC_NOW_CLI_MODEL")
+# SYNC_NOW_LOOK_*: another test file may have loaded .env into os.environ before these run.
+ENV_VARS = ("SYNC_NOW_LLM", "SYNC_NOW_PICK", "SYNC_NOW_PICK_TIMEOUT", "SYNC_NOW_CLI_TIMEOUT", "SYNC_NOW_CLI_MODEL",
+            "SYNC_NOW_LOOK_TIMEOUT", "SYNC_NOW_LOOK_MODEL")
 DEMO_CATALOGUE = [
     {"song_id": "demo-01", "rights": "clear", "tier": "hit", "rules": {"refused_categories": ["betting"]}},
     {"song_id": "demo-02", "rights": "clear", "tier": "catalogue", "rules": {"refused_categories": ["betting"]}},
@@ -647,7 +649,8 @@ def test_categories_by_words_without_a_model(made_up, no_model):
                                         "why": "în brief: „espresso”, „cafeneaua”"}
     assert res["category_used"] == "coffee"
     res = m.match(brief="ceva frumos", categories=CATEGORIES)
-    assert res["detected_category"] == NONE_DETECTED and res["category_used"] is None
+    assert res["detected_category"] == NONE_DETECTED and res["category_used"] == "other"  # never null: ask
+    assert res["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": []}
 
 
 def test_the_requested_category_wins_for_category_used(made_up, no_model):
@@ -698,7 +701,9 @@ def test_an_unknown_category_id_becomes_null(made_up, monkeypatch):
         {"id": "weapons", "confidence": 0.9, "why": "x"}, ("ras", 0.8, "Bun."))))
     res = m.match(brief="espresso", categories=CATEGORIES)
     assert res["detected_category"]["id"] is None and res["detected_category"]["source"] == "model"
-    assert res["category_used"] is None
+    assert res["category_used"] == "other"
+    assert res["category_confirm"]["needed"] is True and res["category_confirm"]["reason"] == "no_signal"
+    assert res["category_confirm"]["suggestions"] == [{"id": "coffee", "label": "Cafea"}]  # the brief's word
 
 
 def test_no_category_in_the_answer_falls_back_to_words(made_up, monkeypatch):
@@ -718,7 +723,8 @@ def test_no_frames_and_no_brief_ignores_the_model_category(made_up, monkeypatch)
         {"id": "tech", "confidence": 0.9, "why": "ghicit"}, ("ras", 0.8, "Bun."))))
     monkeypatch.setattr(m, "frames_have_face", lambda frames: True)  # no frames go out
     res = m.match(clip_path=CLIP, categories=CATEGORIES)
-    assert res["detected_category"] == NONE_DETECTED and res["category_used"] is None
+    assert res["detected_category"] == NONE_DETECTED and res["category_used"] == "other"
+    assert res["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": []}
 
 
 def test_parse_category_is_strict():
@@ -956,3 +962,121 @@ def test_api_backend_makes_both_calls(made_up, monkeypatch):
     assert pick["system"] == llm.PICK_SEEN_SYSTEM_PROMPT
     assert pick["output_config"]["format"]["schema"] == llm.PICK_SEEN_SCHEMA
     assert res["candidates"][0]["song_id"] == "tare" and res["category_used"] == "soft_drinks"
+
+
+# --------------------------------------------------------------- no category sent; when to ask; the customer's word
+
+MORE_CATEGORIES = CATEGORIES + [{"id": "food", "label": "Mâncare"}, {"id": "snacks", "label": "Dulciuri și snacks"},
+                                {"id": "energy_drinks", "label": "Băuturi energizante"}]
+NOT_NEEDED = {"needed": False, "reason": None, "suggestions": []}
+
+
+@pytest.mark.parametrize("sent", [None, "", "   "])
+def test_no_category_is_the_normal_case(made_up, no_model, sent):
+    res = m.match(brief="ofertă la espresso și cappuccino", category=sent, categories=CATEGORIES)
+    assert res["category_used"] == "coffee" and res["detected_category"]["source"] == "words"
+    assert res["detected_category"]["confidence"] == 0.65 and res["category_confirm"] == NOT_NEEDED
+    res = m.match(clip_path=CLIP, category=sent, categories=CATEGORIES)  # a clip, no model, no brief
+    assert res["category_used"] == "other" and len(res["candidates"]) == 3
+    assert res["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": []}
+
+
+def test_one_word_in_the_brief_is_a_guess_to_confirm(made_up, no_model):
+    res = m.match(brief="ofertă la espresso", categories=CATEGORIES)
+    assert res["detected_category"]["confidence"] == 0.5 and res["category_used"] == "coffee"  # the best guess
+    assert res["category_confirm"] == {"needed": True, "reason": "low_confidence",
+                                       "suggestions": [{"id": "coffee", "label": "Cafea"}]}
+
+
+def test_rank_by_words_counts_over_every_text():
+    assert m.rank_by_words("bere, whisky și pizza", None, "o doză") == ["alcohol", "food", "soft_drinks"]
+    assert m.rank_by_words("o cafea și o bere") == ["coffee", "alcohol"]  # a tie keeps the list's order
+    assert m.rank_by_words(None, "", "un clip frumos") == []
+
+
+def test_suggestions_put_restricted_ones_behind_and_stop_at_three():
+    det = {"id": "snacks", "label": "Dulciuri", "source": "model", "confidence": 0.4, "why": "o ciocolată"}
+    out = m.suggest_categories(det, ["bere, whisky, vodka și pizza"], MORE_CATEGORIES, m.RESTRICTED_CATEGORIES)
+    assert [s["id"] for s in out] == ["snacks", "food", "alcohol"]  # alcohol has more words, yet comes after food
+    assert out[1] == {"id": "food", "label": "Mâncare"}
+    many = m.suggest_categories(None, ["cafea, pizza, ciocolată, bere și vacanță"], None, set())
+    assert len(many) == 3 and many[0] == {"id": "coffee", "label": "coffee"}  # no list: the id is the label
+    # a detected restricted category stays first: it is what was seen, not a push
+    beer = {"id": "alcohol", "label": "Alcool", "source": "model", "confidence": 0.5, "why": "o sticlă"}
+    assert [s["id"] for s in m.suggest_categories(beer, ["și o cafea"], CATEGORIES, None)] == ["alcohol", "coffee"]
+    # ids outside the category list are never offered
+    assert m.suggest_categories(None, ["pizza și cafea"], CATEGORIES, set()) == [{"id": "coffee", "label": "Cafea"}]
+
+
+def test_restricted_categories_read_the_catalogue_rules(made_up):
+    cat = json.loads((made_up / "catalogue.json").read_text())
+    cat["songs"][0]["rules"]["approval_categories"] = ["energy_drinks"]
+    (made_up / "catalogue.json").write_text(json.dumps(cat))
+    held = m.restricted_categories()
+    assert {"energy_drinks", "alcohol", "tobacco", "betting", "politics"} <= held and "coffee" not in held
+
+
+def test_category_confirm_rule():
+    weak = {"id": "coffee", "label": "Cafea", "source": "words", "confidence": 0.5, "why": "x"}
+    sure = dict(weak, confidence=0.6)
+    assert m.category_confirm(sure) == NOT_NEEDED  # 0.6 is enough
+    assert m.category_confirm(weak, texts=["espresso"])["reason"] == "low_confidence"
+    assert m.category_confirm(dict(weak, confidence=None))["reason"] == "low_confidence"
+    assert m.category_confirm(NONE_DETECTED) == {"needed": True, "reason": "no_signal", "suggestions": []}
+    assert m.category_confirm(None)["reason"] == "no_signal"
+    assert m.category_confirm(NONE_DETECTED, sent="tech", used="tech") == NOT_NEEDED  # the customer chose it
+    assert m.category_confirm(weak, sent="tech", used="coffee", confirmed=True) == NOT_NEEDED
+
+
+def test_the_customer_confirmed_category_beats_the_clip(made_up, monkeypatch):
+    fake = _clip_pick(monkeypatch, {"id": "soft_drinks", "confidence": 0.9, "why": "o doză de suc"},
+                      ("ras", 0.8, "Caldă, pentru o cafea."))
+    res = m.match(clip_path=CLIP, category="coffee", categories=CATEGORIES, category_confirmed=True)
+    assert res["category_used"] == "coffee" and res["category_conflict"] is None
+    assert res["detected_category"]["id"] == "soft_drinks" and res["detected_category"]["confidence"] == 0.9
+    assert res["category_confirm"] == NOT_NEEDED
+    text = _sent_text(fake.calls[0])
+    assert "Brand category: Cafea (coffee)." in text and "although the form said" not in text
+    assert len(fake.look_calls) == 1 and len(fake.calls) == 1  # no extra model call
+    # without the flag the clip still beats the form
+    res = m.match(clip_path=CLIP, category="coffee", categories=CATEGORIES)
+    assert res["category_used"] == "soft_drinks" and res["category_conflict"] == {"sent": "coffee",
+                                                                                  "detected": "soft_drinks"}
+    assert res["category_confirm"] == NOT_NEEDED  # read with 0.9: nothing to ask
+
+
+def test_confirmed_without_a_category_changes_nothing(made_up, monkeypatch):
+    _clip_pick(monkeypatch, {"id": "soft_drinks", "confidence": 0.9, "why": "o doză"}, ("ras", 0.8, "Bun."))
+    res = m.match(clip_path=CLIP, categories=CATEGORIES, category_confirmed=True)
+    assert res["category_used"] == "soft_drinks" and res["category_conflict"] is None
+
+
+def test_a_weak_look_is_a_guess_with_suggestions_from_its_words(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.7, "Bun.")),
+                                             look=_look({"id": "snacks", "confidence": 0.45, "why": "o ciocolată"},
+                                                        product="o ciocolată", summary="O bucată pe o masă.")))
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
+    res = m.match(brief="bere, whisky și pizza", clip_path=CLIP, categories=MORE_CATEGORIES)
+    assert res["category_used"] == "snacks" and res["detected_category"]["source"] == "model"
+    assert res["category_confirm"]["needed"] is True and res["category_confirm"]["reason"] == "low_confidence"
+    assert [s["id"] for s in res["category_confirm"]["suggestions"]] == ["snacks", "food", "alcohol"]
+    assert len(fake.look_calls) == 1 and len(fake.calls) == 1
+
+
+def test_a_look_without_a_product_leaves_the_category_to_the_brief(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.7, "Bun."))))  # the look sees a test pattern
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
+    res = m.match(brief="ofertă la espresso și cappuccino", clip_path=CLIP, categories=CATEGORIES)
+    assert res["explain"]["look"] == "ok"
+    assert res["detected_category"]["id"] == "coffee" and res["detected_category"]["source"] == "words"
+    assert res["category_used"] == "coffee" and res["category_confirm"] == NOT_NEEDED
+    res = m.match(clip_path=CLIP, categories=CATEGORIES)  # nothing anywhere: the look's empty reading stays
+    assert res["detected_category"]["source"] == "model" and res["detected_category"]["id"] is None
+    assert res["category_used"] == "other" and res["category_confirm"]["reason"] == "no_signal"
+
+
+def test_a_failed_pick_still_tells_when_to_ask(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(error=llm_cli.CliError("exit 1")))
+    res = m.match(brief="bere rece", categories=CATEGORIES)
+    assert res["explain"]["status"] == "failed" and res["category_used"] == "alcohol"
+    assert res["category_confirm"]["reason"] == "low_confidence"

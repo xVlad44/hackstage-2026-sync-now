@@ -99,9 +99,17 @@ Result: three candidates, best first.
 **The category is detected.** The request no longer needs `category`. The result carries
 `"detected_category": {"id": "coffee" | null, "label": "Cafea" | null, "source": "model" | "words" | null,
 "confidence": 0.0 to 1.0 | null, "why": "..." | null}` and `"category_used"` (the request's category when one was
-sent, else the detected one, else null). `source` is `model` when the model told it from the frames or the brief
+sent, else the detected one, else `"other"`: never null since 12 Dec 15:00). `source` is `model` when the model told it from the frames or the brief
 in the same call that picks the songs, `words` when only the brief's words decided, null when nothing could be
 told: then the customer chooses. The customer can always correct it.
+
+**The phone sends no category (since 12 Dec 15:00).** The start screen no longer asks for the industry. The result
+also carries `"category_confirm": {"needed": bool, "reason": "low_confidence" | "no_signal" | null,
+"suggestions": [{"id", "label"}]}`: `needed` is true when nothing was detected or the confidence is under 0.6, and
+the phone then asks. A correction goes back as `category` with `"category_confirmed": true`, and then wins over
+the clip; it does not need a new match (`POST /api/sales` takes the corrected category; `POST /api/quote` takes
+none). The result says who picked: `"picked_by": "model" | "features" | "pin"` and `picked_by_label`. Examples:
+`docs/api-notes/match-category.md`.
 
 **The clip beats the form.** When frames were sent and the model's category differs from the one the request
 sent, with confidence 0.6 or more, the songs are picked for the detected category, `category_used` is the
@@ -204,7 +212,21 @@ the result per song: `categories` (category id to `auto`, `approval` or `refused
 | `POST /api/sales/{sale_id}/decision` | The label approves or refuses a waiting request |
 | `GET /api/rules`, `PUT /api/rules/{song_id}`, `PUT /api/rules` | The artist's settings per song: industries and price |
 | `PUT /api/brands` | Validate or block a brand |
-| `GET /licence/{licence_id}` | The public verification page for a draft licence |
+| `GET /licence/{licence_id}` | The public verification page for a draft licence; shows its live status |
+| `POST /api/sales/{sale_id}/revoke` | The label withdraws an issued draft (status `revoked`) |
+| `GET /api/licences/{licence_id}/status` | `active`, `revoked` or `expired`; the licence page asks it every 3 s |
+| `GET /api/accounts`, `GET /api/account` | The demo accounts (no sign-in); the phone opens as one of them |
+| `GET /api/scenes` | The team's rehearsed scenes, each with the exact match-and-render body and whether it replays a saved run |
+| `GET /api/insights/demand`, `/today`, `/artists`, `/artists/{artist}` | Read-only views for the console: requests by industry, today's counters with the median time to a draft, one artist's songs and requests |
+| `POST /api/detect`, `GET /api/detect/status`, `POST /api/detect/rebuild` | Which catalogue song is in an uploaded file (audio fingerprint, local), and whether a draft exists for it |
+
+Added on 12 Dec, about 15:00, each with request and response examples in `docs/api-notes/`: `sale-lifecycle.md`,
+`accounts-scenes.md`, `insights.md`, `detect.md`, `match-category.md`. A Sale's status can now also be `revoked` or
+`lead` (a request above the self-service threshold: no licence, no price, "pregătită pentru echipa de
+parteneriate", nothing is sent to anyone). A Sale also carries `flow_started_at`, `issued_at`, `decided_at`,
+`revoked_at`, `seconds_to_draft`, `seed`, `lead_reasons`, and `GET /api/sales/{sale_id}` returns its `events`
+(the decision trail). `POST /api/quote` returns `handoff: {required, reasons, note}`. `GET /api/catalogue` songs
+carry automatic `tags`. `use.videos` goes up to 50 (6 or more is a lead).
 
 ## 8. Python entry points (the API calls the seats in-process)
 
@@ -222,11 +244,15 @@ shapes above as plain dicts.
 
 API files: `api/main.py`, `api/routes_media.py`, `api/jobs.py` belong to the media half of seat C (clips, match,
 render, jobs, serving `web/dist` and `data/renders`). `api/routes_commerce.py`, `api/commerce/` and `api/templates/`
-belong to the commerce half (price, rules, sales, catalogue, the licence page). `main.py` includes both routers.
+belong to the commerce half (price, rules, sales, catalogue, the licence page). `main.py` includes both routers,
+and `api/routes_account.py`, `api/routes_insights.py` and `api/routes_detect.py` when they import (`app.state.extras`).
 The commerce half keeps its own SQLite file, `data/sales.db`.
 
 Web files: `web/` is a Vite + React + TypeScript app. `web/src/customer/` is the phone flow, `web/src/console/` is
-the label console (its entry is `web/src/console/Console.tsx`, default export). Design rules are in `DESIGN.md`.
+the label console (its entry is `web/src/console/Console.tsx`, default export; its sections live in
+`web/src/console/sections/`), `web/src/stage/` the projector page (`/stage`) and the scene launcher (`/launcher`).
+Shapes shared by the screens: `web/src/customer/contracts.ts`, `web/src/stageChannel.ts`. Design rules are in
+`DESIGN.md`.
 
 ## 9. Decisions
 

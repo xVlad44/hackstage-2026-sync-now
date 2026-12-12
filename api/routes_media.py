@@ -168,15 +168,83 @@ def customer_kind_id(kind: str | None) -> str:
 
 
 NO_DETECTION = {"id": None, "label": None, "source": None, "confidence": None, "why": None}
+# songbrain.match's values, repeated here for answers built without it (a pin, an older matcher).
+OTHER_CATEGORY = "other"
+CONFLICT_CONFIDENCE = 0.6
+
+# Who chose the songs (the explain record's "source"; the match log's "picked_by") and how the phone says it.
+PICKED_BY_LABELS = {
+    "model": "Ales de model",
+    "features": "Ales după măsurători audio",
+    "pin": "O rulare salvată din repetiție",
+}
+
+
+def picked_by(result: dict) -> str:
+    """"model", "features" or "pin": the source of the match's explain record; "features" when it has none."""
+    explain = result.get("explain") if isinstance(result.get("explain"), dict) else {}
+    source = explain.get("source")
+    return source if source in PICKED_BY_LABELS else "features"
+
+
+def _confirm_without_matcher(detected: dict, sent: str | None, confirmed: bool, used: str | None) -> dict:
+    """category_confirm when songbrain.match cannot give it: the same rule, the detected category as the only
+    suggestion."""
+    if sent and (confirmed or used == sent):
+        return {"needed": False, "reason": None, "suggestions": []}
+    cid, confidence = detected.get("id"), detected.get("confidence")
+    if cid and isinstance(confidence, (int, float)) and confidence >= CONFLICT_CONFIDENCE:
+        return {"needed": False, "reason": None, "suggestions": []}
+    return {"needed": True, "reason": "low_confidence" if cid else "no_signal",
+            "suggestions": [{"id": cid, "label": detected.get("label") or cid}] if cid else []}
+
+
+def complete_category_fields(result: dict, brief: str | None, category: str | None, confirmed: bool,
+                             categories: list[dict], texts: tuple = ()) -> None:
+    """Make sure the answer holds detected_category, category_used (never null: "other" when nothing was sent or
+    told), category_conflict and category_confirm, whatever built it (the matcher, a pin saved before these
+    fields existed, a stand-in). What is already there is kept."""
+    if not isinstance(result.get("detected_category"), dict):
+        result["detected_category"] = dict(NO_DETECTION)
+    detected = result["detected_category"]
+    if not result.get("category_used"):
+        result["category_used"] = category or detected.get("id") or OTHER_CATEGORY
+    result.setdefault("category_conflict", None)  # {"sent", "detected"} when the clip showed another product
+    if isinstance(result.get("category_confirm"), dict):
+        return
+    try:
+        rule = load_seat("songbrain.match", "category_confirm")
+        result["category_confirm"] = rule(detected, sent=category, confirmed=confirmed,
+                                          used=result["category_used"], texts=[brief, *texts],
+                                          categories=categories)
+    except Exception:  # noqa: BLE001  the question is a help for the phone; never fail a match over it
+        logging.getLogger("sync_now.api").info("category_confirm from the API's own rule", exc_info=True)
+        result["category_confirm"] = _confirm_without_matcher(detected, category, confirmed,
+                                                              result["category_used"])
+
+
+def _pin_picked_for_another(pin: dict, category: str | None) -> bool:
+    """True when the pinned run's clip most likely beat the category sent (the look saw frames and read another
+    category with confidence CONFLICT_CONFIDENCE or more): its songs were picked for that other category."""
+    det = pin.get("detected_category") if isinstance(pin.get("detected_category"), dict) else {}
+    confidence = det.get("confidence")
+    return bool(pin.get("saw_frames") and det.get("source") == "model" and det.get("id") and category
+                and det.get("id") != category and isinstance(confidence, (int, float))
+                and confidence >= CONFLICT_CONFIDENCE)
 
 
 def pinned_match(brief: str | None, clip_path: str | None, clip_length: float | None, category: str | None,
-                 categories: list[dict]) -> dict | None:
+                 categories: list[dict], confirmed: bool = False) -> dict | None:
     """The replayed result when this exact scenario has a pin (api/pins.py), else None. Never fails a request: any
-    error while reading or replaying a pin means the live pick answers."""
+    error while reading or replaying a pin means the live pick answers. With `confirmed` (the customer corrected
+    the category), a pin whose songs were picked for the category its clip showed is not replayed."""
     try:
         pin = pins.lookup(brief, clip_path, category)
         if pin is None:
+            return None
+        if confirmed and _pin_picked_for_another(pin, category):
+            logging.getLogger("sync_now.api").info("pin %s skipped: picked for another category than the one "
+                                                   "the customer confirmed", pin.get("key"))
             return None
         result = pins.replay(pin, brief, clip_path, clip_length, categories)
         if result is None:
@@ -189,25 +257,39 @@ def pinned_match(brief: str | None, clip_path: str | None, clip_length: float | 
 
 
 def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip_length: float | None,
-              category: str | None = None) -> dict:
+              category: str | None = None, category_confirmed: bool = False) -> dict:
     """Call the matcher with the category list and the songs shown by the last calls (`recent`), then remember
-    this call's songs. The result always holds "detected_category", "category_used" and "pinned".
+    this call's songs. The result always holds "detected_category", "category_used" (never null),
+    "category_conflict", "category_confirm", "picked_by", "picked_by_label" and "pinned".
+
+    No category is the normal case: the matcher detects it. `category_confirmed` with a known category (the
+    customer corrected it): that category is used whatever the clip shows.
 
     When the request's scenario has a pin (same brief normalised, same clip bytes, same category sent), the pin is
-    replayed instead: no model call, no `recent` in or out."""
+    replayed instead: no model call, no `recent` in or out; "picked_by" is "pin"."""
     started = time.time()
     categories = all_categories()
     category = known_category(category, categories)
-    replayed = pinned_match(brief, clip_path, clip_length, category, categories)
+    confirmed = bool(category_confirmed and category)
+    replayed = pinned_match(brief, clip_path, clip_length, category, categories, confirmed)
     if replayed is not None:
-        replayed.setdefault("category_conflict", None)
+        # Pins saved before these fields existed replay too: everything new is filled here, at replay time.
+        explain = replayed.get("explain") if isinstance(replayed.get("explain"), dict) else {}
+        complete_category_fields(replayed, brief, category, confirmed, categories,
+                                 texts=(explain.get("clip_summary"),))
+        if confirmed:
+            replayed["category_conflict"] = None
+        replayed["picked_by"] = picked_by(replayed)
+        replayed["picked_by_label"] = PICKED_BY_LABELS[replayed["picked_by"]]
         log_match(brief, clip_path, customer_kind, category, [], replayed, time.time() - started,
-                  pin_key=replayed["explain"].get("pin_key"))
+                  pin_key=explain.get("pin_key"), category_confirmed=confirmed)
         return replayed
     kwargs: dict[str, Any] = {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind,
                               "clip_length": clip_length}
     if category:
         kwargs["category"] = category  # only when set, so a matcher without the parameter keeps working
+    if confirmed:
+        kwargs["category_confirmed"] = True  # the same: only when set
     if categories:
         kwargs["categories"] = categories
     recent = recent_songs.ids()
@@ -217,28 +299,32 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
     if not isinstance(result, dict) or not isinstance(result.get("candidates"), list):
         raise SeatUnavailable("songbrain.match.match", "returned no 'candidates' list")
     recent_songs.add([c.get("song_id") for c in result["candidates"] if isinstance(c, dict)])
-    if not isinstance(result.get("detected_category"), dict):
-        result["detected_category"] = dict(NO_DETECTION)
-    result.setdefault("category_used", category or result["detected_category"].get("id"))
-    result.setdefault("category_conflict", None)  # {"sent", "detected"} when the clip showed another product
+    complete_category_fields(result, brief, category, confirmed, categories)
+    result["picked_by"] = picked_by(result)
+    result["picked_by_label"] = PICKED_BY_LABELS[result["picked_by"]]
     result["pinned"] = False
-    log_match(brief, clip_path, customer_kind, category, recent, result, time.time() - started)
+    log_match(brief, clip_path, customer_kind, category, recent, result, time.time() - started,
+              category_confirmed=confirmed)
     return result
 
 
 def log_match(brief: str | None, clip_path: str | None, customer_kind: str, category: str | None,
-              recent: list[str], result: dict, elapsed: float, pin_key: str | None = None) -> None:
+              recent: list[str], result: dict, elapsed: float, pin_key: str | None = None,
+              category_confirmed: bool = False) -> None:
     """One line per pick in data/logs/match.jsonl (local only, like everything under data/), so a pick someone
     calls wrong can be traced: what was asked, who picked, what came back. Never fails a request.
-    `picked_by` is "model", "features" or "pin" (then `pin_key` names the pin). tools/demo_pin.py pins a line."""
+    `picked_by` is "model", "features" or "pin" (then `pin_key` names the pin): the answer's own value.
+    tools/demo_pin.py pins a line."""
     try:
         explain = result.get("explain") if isinstance(result.get("explain"), dict) else {}
         line = {
             "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "elapsed_s": round(elapsed, 2),
             "brief": brief, "clip_path": clip_path, "customer_kind": customer_kind, "category_sent": category,
+            "category_confirmed": category_confirmed,
             "category_used": result.get("category_used"), "detected_category": result.get("detected_category"),
             "category_conflict": result.get("category_conflict"),
-            "picked_by": explain.get("source") or "features", "backend": explain.get("backend"),
+            "category_confirm_needed": (result.get("category_confirm") or {}).get("needed"),
+            "picked_by": result.get("picked_by") or picked_by(result), "backend": explain.get("backend"),
             "saw_frames": explain.get("saw_frames"), "clip_summary": explain.get("clip_summary"),
             "note": explain.get("note"), "recent": recent, "pin_key": pin_key,
             # The two model calls: the look at the clip's frames, then the text-only pick.
@@ -324,7 +410,11 @@ class MatchBody(BaseModel):
     clip_id: str | None = None
     clip_path: str | None = None
     customer_kind: str = "agency"  # any kind: local_brand, festival_sponsor, creator_brand_deal, agency, ...
-    category: str | None = None  # a category id from the start screen, e.g. "tech" (api/commerce/labels.py)
+    # Normally absent: the industry is detected from the clip or the brief. A category id when the customer chose
+    # or corrected one, e.g. "tech" (api/commerce/labels.py).
+    category: str | None = None
+    # True when the customer corrected the category on the results screen: then `category` wins over the clip.
+    category_confirmed: bool | None = None
 
 
 class RenderBody(BaseModel):
@@ -356,7 +446,8 @@ def match(body: MatchBody) -> dict:
         raise HTTPException(422, "send a brief, a clip_id or a clip_path")
     clip_length = probe_duration(to_abs(clip)) if clip else None
     t0 = time.perf_counter()
-    result = run_match(brief, clip, customer_kind_id(body.customer_kind), clip_length, body.category)
+    result = run_match(brief, clip, customer_kind_id(body.customer_kind), clip_length, body.category,
+                       bool(body.category_confirmed))
     result.setdefault("elapsed_s", round(time.perf_counter() - t0, 3))
     return result
 
@@ -397,7 +488,8 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
     # that is real footage; the generated test patterns are stand-ins for a typed brief and tell it nothing.
     named = (body.preloaded or "").strip()
     show_clip = not used_preloaded or (bool(named) and Path(clip).name not in STAND_IN_CLIPS)
-    result = run_match(brief, clip if show_clip else None, kind, clip_length, body.category)
+    result = run_match(brief, clip if show_clip else None, kind, clip_length, body.category,
+                       bool(body.category_confirmed))
     picked = result.pop("explain", None)
     match_s = round(time.perf_counter() - t0, 3)
     for cand in result["candidates"]:

@@ -3,7 +3,7 @@ and its QR. `main.py` includes `router` (no prefix)."""
 from __future__ import annotations
 
 import io
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,7 @@ class UseIn(BaseModel):
     videos: int | None = None
     months: int | None = None
     mode: str | None = None
+    artist_appears: bool | None = None  # the artist appears in the campaign: always handed to the label's team
 
 
 class QuoteIn(BaseModel):
@@ -39,6 +40,7 @@ class SaleIn(QuoteIn):
     customer_name: str
     category: str
     video_path: str | None = None
+    flow_started_at: Any = None  # ISO 8601 from the phone; stored as null when it does not parse or is out of range
 
 
 class SongRulesIn(BaseModel):
@@ -60,6 +62,10 @@ class BrandIn(BaseModel):
 class DecisionIn(BaseModel):
     decision: str
     remember_brand: bool = False
+
+
+class RevokeIn(BaseModel):
+    by: str = "label"
 
 
 def _song_or_404(song_id: str) -> dict:
@@ -103,6 +109,7 @@ def options() -> dict:
 
 @router.post("/api/quote")
 def quote(body: QuoteIn) -> dict:
+    """An example price; `handoff.required` says the request is above the self-service threshold (an example)."""
     song = _song_or_404(body.song_id)
     try:
         return pricing.quote(body.customer_kind, song, body.use.model_dump(exclude_none=True))
@@ -114,11 +121,13 @@ def quote(body: QuoteIn) -> dict:
 def create_sale(body: SaleIn) -> dict:
     song = _song_or_404(body.song_id)
     try:
-        return store.create_sale(customer_kind=body.customer_kind, customer_name=body.customer_name,
+        sale = store.create_sale(customer_kind=body.customer_kind, customer_name=body.customer_name,
                                  category=body.category, song=song,
-                                 use=body.use.model_dump(exclude_none=True), video_path=body.video_path)
+                                 use=body.use.model_dump(exclude_none=True), video_path=body.video_path,
+                                 flow_started_at=body.flow_started_at)
     except pricing.QuoteError as err:
         raise _bad(err) from None
+    return store.with_events(sale)
 
 
 @router.get("/api/sales")
@@ -131,7 +140,7 @@ def list_sales(limit: int = Query(200, ge=1, le=1000), status: str | None = None
 
 @router.get("/api/sales/{sale_id}")
 def get_sale(sale_id: str) -> dict:
-    return _sale_or_404(sale_id)
+    return store.with_events(_sale_or_404(sale_id))
 
 
 @router.post("/api/sales/{sale_id}/decision")
@@ -141,7 +150,7 @@ def decide_sale(sale_id: str, body: DecisionIn) -> dict:
                                          "message": f"Decizie necunoscută: {body.decision}. Decizii: approve, refuse."})
     approve = body.decision == "approve"
     try:
-        sale = store.decide_sale(sale_id, approve)
+        sale = store.decide_sale(sale_id, approve, remember_brand=body.remember_brand)
     except store.SaleNotFound:
         raise HTTPException(404, detail={"error": "unknown_sale",
                                          "message": f"Cererea {sale_id} nu există."}) from None
@@ -152,7 +161,26 @@ def decide_sale(sale_id: str, body: DecisionIn) -> dict:
     if body.remember_brand:
         controls.set_brand(sale["customer_name"], controls.APPROVED if approve else controls.BLOCKED,
                            scope=sale["song_id"])
-    return sale
+    return store.with_events(sale)
+
+
+@router.post("/api/sales/{sale_id}/revoke")
+def revoke_sale(sale_id: str, body: RevokeIn | None = None) -> dict:
+    """Withdraw an issued draft. Its licence page then says "Draft retras de casa de discuri"."""
+    by = (body.by if body else "label") or "label"
+    if by not in store.REVOKE_BY:
+        raise HTTPException(422, detail={"error": "bad_request",
+                                         "message": f"Cine retrage draftul: {', '.join(store.REVOKE_BY)}, nu {by}."})
+    try:
+        sale = store.revoke_sale(sale_id, by=by)
+    except store.SaleNotFound:
+        raise HTTPException(404, detail={"error": "unknown_sale",
+                                         "message": f"Cererea {sale_id} nu există."}) from None
+    except store.NotRevocable as err:
+        raise HTTPException(409, detail={"error": "not_revocable",
+                                         "message": f"Doar un draft emis se poate retrage. Cererea {sale_id} are "
+                                                    f"starea: {labels.STATUSES.get(str(err), str(err))}."}) from None
+    return store.with_events(sale)
 
 
 # ---------- artist controls (docs/artist-controls-api.md) ----------
@@ -258,12 +286,34 @@ def _how_issued(sale: dict, category_label: str) -> str:
     return f"Cum a fost emis: automat, categoria {category_label.lower()} este pe „Automat” la această piesă."
 
 
+def _term(sale: dict) -> tuple[datetime, datetime]:
+    """The draft's term: from its issue (the label's approval, else the request) for the months of the use."""
+    issued_at = sale.get("issued_at")
+    if not issued_at:
+        decision = sale.get("decision") or {}
+        issued_at = decision["at"] if decision.get("by") == "label" and decision.get("at") else sale["created_at"]
+    start = datetime.fromisoformat(issued_at.replace("Z", "+00:00"))
+    return start, _add_months(start, int(sale["use"]["months"]))
+
+
+def _licence_status(sale: dict, now: datetime | None = None) -> dict:
+    """{licence_id, status: active | revoked | expired, label, term_start, term_end, checked_at}."""
+    now = now or datetime.now(timezone.utc)
+    start, end = _term(sale)
+    if sale["status"] == "revoked":
+        status = "revoked"
+        label = (labels.LICENCE_REVOKED_BY_ARTIST if sale.get("revoked_by") == "artist"
+                 else labels.LICENCE_STATUSES["revoked"])
+    else:
+        status = "expired" if now > end else "active"
+        label = labels.LICENCE_STATUSES[status]
+    return {"licence_id": sale["licence_id"], "status": status, "label": label, "term_start": store._iso(start),
+            "term_end": store._iso(end), "checked_at": store._iso(now)}
+
+
 def _licence_context(sale: dict, request: Request) -> dict[str, Any]:
     use = sale["use"]
-    decision = sale.get("decision") or {}
-    issued_at = decision["at"] if decision.get("by") == "label" and decision.get("at") else sale["created_at"]
-    start = datetime.fromisoformat(issued_at.replace("Z", "+00:00"))
-    end = _add_months(start, int(use["months"]))
+    start, end = _term(sale)
     amount = sale["price"]["amount"]
     split_rows = [{"label": labels.SPLIT_PARTS.get(k, k), "pct": _pct(v),
                    "amount": pricing.eur(int(round(amount * v)))} for k, v in sale["split"].items()]
@@ -304,6 +354,7 @@ def _licence_context(sale: dict, request: Request) -> dict[str, Any]:
         "rules_rows": rules_rows,
         "qr_url": f"/api/licences/{sale['licence_id']}/qr.svg",
         "page_url": _absolute_licence_url(request, sale["licence_id"]),
+        "licence_status": _licence_status(sale),
     }
 
 
@@ -318,6 +369,16 @@ def licence_page(request: Request, licence_id: str) -> HTMLResponse:
         return templates.TemplateResponse(request, "licence_missing.html", {"licence_id": licence_id},
                                           status_code=404)
     return templates.TemplateResponse(request, "licence.html", _licence_context(sale, request))
+
+
+@router.get("/api/licences/{licence_id}/status")
+def licence_status(licence_id: str) -> dict:
+    """Whether a draft is still active: the licence page asks this every few seconds."""
+    sale = store.get_by_licence(licence_id)
+    if sale is None:
+        raise HTTPException(404, detail={"error": "unknown_licence",
+                                         "message": f"Nu există un draft cu codul {licence_id}."})
+    return _licence_status(sale)
 
 
 @router.get("/api/licences/{licence_id}/qr.svg")

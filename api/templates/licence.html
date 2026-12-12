@@ -55,6 +55,7 @@
 <span class="chip">Draft · exemplu din demo</span>
 <h1>Draft de licență pentru sincronizare</h1>
 <p class="num">{{ s.licence_id }}</p>
+<p><span class="tag" id="licence-status" data-status="{{ licence_status.status }}" role="status" aria-live="polite">{{ licence_status.label }}</span></p>
 <p class="lead">Emis pe {{ issued }}. Acesta este un draft dintr-o demonstrație SYNC NOW, nu o licență. Nu dă dreptul de a folosi piesa.</p>
 
 <section aria-labelledby="h-cine">
@@ -129,4 +130,22 @@
 <section>
   <p class="disclaimer">Acest document este un draft generat într-o demonstrație. Nu este o licență și nu acordă niciun drept de folosire a piesei.</p>
 </section>
+<script>
+  (function () {
+    var line = document.getElementById("licence-status");
+    if (!line || !window.fetch) return;
+    var url = "/api/licences/" + encodeURIComponent({{ s.licence_id|tojson }}) + "/status";
+    var timer = setInterval(function () {
+      fetch(url, { cache: "no-store" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (b) {
+          if (!b || !b.status || !b.label) return;
+          line.textContent = b.label;
+          line.setAttribute("data-status", b.status);
+          if (b.status !== "active") clearInterval(timer);
+        })
+        .catch(function () {});
+    }, 3000);
+  })();
+</script>
 {% endblock %}

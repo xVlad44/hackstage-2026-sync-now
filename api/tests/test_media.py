@@ -462,9 +462,12 @@ def test_category_list_order(client, seats):
 def test_fields_exist_even_when_the_matcher_gives_none(client, seats):
     r = client.post("/api/match", json={"brief": "x", "customer_kind": "agency"}).json()
     assert r["detected_category"] == {"id": None, "label": None, "source": None, "confidence": None, "why": None}
-    assert r["category_used"] is None and r["category_conflict"] is None
+    assert r["category_used"] == "other" and r["category_conflict"] is None  # never null: nothing told, ask
+    assert r["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": []}
+    assert r["picked_by"] == "features" and r["picked_by_label"] == "Ales după măsurători audio"
     r = client.post("/api/match", json={"brief": "x", "customer_kind": "agency", "category": "tech"}).json()
     assert r["category_used"] == "tech"  # the request's category
+    assert r["category_confirm"] == {"needed": False, "reason": None, "suggestions": []}  # the customer chose it
 
 
 @pytest.mark.parametrize("kind, passed", [("local_brand", "local_brand"), ("pirate", "pirate"),

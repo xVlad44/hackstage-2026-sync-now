@@ -131,7 +131,9 @@ def test_quote_promo(client):
 
 
 def test_quote_rejects_bad_input(client):
-    for use in [{"videos": 6}, {"months": 0}, {"territory": "mars"}, {"platforms": ["fax"]}, {"mode": "x"}]:
+    # more than 5 videos is a hand-off to the label's team (test_sale_lifecycle.py), more than 50 is an error
+    for use in [{"videos": 51}, {"videos": 0}, {"months": 0}, {"territory": "mars"}, {"platforms": ["fax"]},
+                {"mode": "x"}]:
         r = client.post("/api/quote", json={"customer_kind": "agency", "song_id": "t-hit", "use": use})
         assert r.status_code == 422, use
     assert client.post("/api/quote", json={"customer_kind": "agency", "song_id": "nope", "use": {}}).status_code == 404
@@ -197,7 +199,8 @@ def test_summary_numbers(client):
     sale(client, kind="creator_brand_deal", song="t-cat")
     s = client.get("/api/summary").json()
     assert s["example"] is True
-    assert s["counts"] == {"total": 4, "draft_issued": 2, "refused": 1, "pending_approval": 1}
+    assert s["counts"] == {"total": 4, "draft_issued": 2, "refused": 1, "pending_approval": 1, "revoked": 0,
+                           "lead": 0}
     assert s["refused_count"] == 1
     assert s["example_total"] == {"amount": a["price"]["amount"] + b["price"]["amount"], "currency": "EUR",
                                   "example": True}

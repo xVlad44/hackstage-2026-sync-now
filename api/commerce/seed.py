@@ -7,7 +7,8 @@
 
 Besides the sales the rules decide at once (issued, and one refused in an industry set to "niciodată"), it
 validates one fictional brand (its request in an industry set to "doar cu acord" goes through) and leaves one
-request waiting for the artist's agreement, so the console has a queue to show.
+request waiting for the artist's agreement, so the console has a queue to show. Every row it writes carries
+"seed": true.
 """
 from __future__ import annotations
 
@@ -72,7 +73,7 @@ def seed(force: bool = False) -> list[dict]:
         song = _pick(songs, tier, category, mode)
         created = (now - timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
         made.append(store.create_sale(customer_kind=kind, customer_name=name, category=category, song=song,
-                                      use=use, created_at=created))
+                                      use=use, created_at=created, seed=True))
     return made
 
 
