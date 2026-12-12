@@ -141,6 +141,64 @@ price on screen is an example, and every licence page says "draft".
 | `GET /api/sales` | The console's list, newest first |
 | `GET /licence/{licence_id}` | The public verification page for a draft licence |
 
+## 8. Python entry points (the API calls the seats in-process)
+
+All paths go through `common/paths.py` (`data_dir()`, `to_abs()`, `to_rel()`). Functions take and return the JSON
+shapes above as plain dicts.
+
+| Function | Seat | Does |
+|---|---|---|
+| `songbrain.analyze.analyze(audio_path, song_id, title="", artist="", lyrics=None) -> dict` | A | A SongAnalysis; also `python -m songbrain.analyze <audio> --song-id <id>` writes `songs/<id>/analysis.json` |
+| `songbrain.match.match(brief=None, clip_path=None, customer_kind="agency", clip_length=None) -> dict` | A | The Match result: three candidates, each with a CutSpec from `cutter.cut.choose_cut` |
+| `cutter.cut.choose_cut(analysis, target_length=15.0, prefer="chorus") -> dict` | B | A CutSpec without `audio_path` |
+| `cutter.cut.render_cut(cut) -> dict` | B | Writes the wav under `cuts/` and returns the CutSpec with `audio_path` |
+| `sync.clipinfo.describe(clip_path) -> dict` | B | `{"duration", "width", "height", "fps", "shots": [{"start", "end"}], "motion": 0..1, "brightness": 0..1, "warmth": 0..1}`, measured locally, no model |
+| `sync.render.render(job) -> dict` | B | A RenderJob request in, the result out. Blocking, thread-safe, several at once |
+
+API files: `api/main.py`, `api/routes_media.py`, `api/jobs.py` belong to the media half of seat C (clips, match,
+render, jobs, serving `web/dist` and `data/renders`). `api/routes_commerce.py`, `api/commerce/` and `api/templates/`
+belong to the commerce half (price, rules, sales, catalogue, the licence page). `main.py` includes both routers.
+The commerce half keeps its own SQLite file, `data/sales.db`.
+
+Web files: `web/` is a Vite + React + TypeScript app. `web/src/customer/` is the phone flow, `web/src/console/` is
+the label console (its entry is `web/src/console/Console.tsx`, default export). Design rules are in `DESIGN.md`.
+
+## 9. Decisions
+
+1. **Length.** With a clip, the output is as long as the song window that fits inside the clip: the cutter picks
+   the longest phrase-aligned window that is not longer than the clip (at least two bars). Nothing is slowed down to
+   fill time. Fifteen seconds is the default only when there is no clip.
+2. **One-take clips.** A visitor filming one object gives one continuous take. With fewer than three shots, `sync`
+   makes the edit itself: beat-synced punch-ins (the framing alternates between full and about 115% on downbeats
+   or every two beats), using the liveliest parts of the take. With three or more shots, shot changes are moved
+   onto beats by trimming or by small speed changes (0.8x to 1.25x).
+3. **Three candidates, three renders,** started together. The first is shown as soon as it is ready. Budget: the
+   first render of a 10-second clip takes under 10 seconds on the demo laptop.
+4. **Capture.** The phone page uses `<input type="file" accept="video/*" capture="environment">`, which works over
+   plain HTTP on a local address (camera APIs in the page do not). Uploads up to 200 MB. Inputs may be HEVC, HDR or
+   rotated: `sync` normalises them first (upright, SDR, 30 fps).
+5. **No model call is needed for the demo to work.** A model only makes the match reasons richer. Without one, the
+   matcher uses `sync.clipinfo` and the words in the brief, and says so in `reasons`. Licence text is a template.
+6. **Storage** is SQLite and files under `data/`. No Supabase, no Stripe.
+7. **The typed brief** gives three audio cuts, each played over a pre-loaded clip the customer picks, so there is
+   always a video.
+8. **Fallback ladder for the demo:** the visitor's clip rendered live; a pre-loaded clip rendered live; a
+   pre-rendered result.
+9. **Language.** The interface is in Romanian with correct diacritics. Code, comments and docs are in English.
+
+## 10. Rules for agents working in this tree
+
+- Write only inside the folders named in your brief. Never edit `CONTRACTS.md`, `DESIGN.md`, `common/` or another
+  seat's folder; if a shape has to change, say so in your report.
+- No git commands that change anything (add, commit, push, stash, checkout, reset). The lead commits. If you ever
+  do commit: no `Co-Authored-By` or `Claude-Session` trailers.
+- Use the shared environment: `.venv/bin/python` (Python 3.12) and `pnpm`. Extra packages: install them, and list
+  them in `<your folder>/requirements.txt` or the package.json you own.
+- No browser of any kind. The lead does the browser checks.
+- Never write the zsh form `${(f)"$(...)"}` in a shell command; use `| while read` or `| xargs`.
+- No keys, tokens or secrets in any file or output. Keys come from `.env` through the environment.
+- Tests use the generated media under `data/` (`tools/make_test_media.py`). Never download music or video.
+
 ## Rules every seat follows
 
 - All code is written here, at the event. Nothing is copied from the planning repo's mocks (Art. 5.2).
