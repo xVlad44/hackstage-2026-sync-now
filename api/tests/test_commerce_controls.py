@@ -1,0 +1,495 @@
+"""Artist controls (docs/artist-controls-api.md): modes per song and industry, brands, the decision order, the
+approval queue. Runs against a temporary data directory."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+FORBIDDEN = ["licență validă", "licenta valida"]
+
+# The real catalogue's shape since 12 Dec: approval for betting, tobacco, alcohol; refused for politics.
+LISTS = {"approval_categories": ["betting", "tobacco", "alcohol"], "refused_categories": ["politics"]}
+CATALOGUE = {"songs": [
+    {"song_id": "t-hit", "rights": "clear", "tier": "hit", "rules": {**LISTS, "artist_share": 0.2}},
+    {"song_id": "t-new", "rights": "clear", "tier": "new_release", "rules": {**LISTS, "artist_share": 0.25}},
+    {"song_id": "t-cat", "rights": "to_check", "tier": "catalogue", "rules": {**LISTS, "artist_share": 0.2}},
+    # betting in both lists: refused wins
+    {"song_id": "t-cat-clear", "rights": "clear", "tier": "catalogue",
+     "rules": {"approval_categories": ["betting", "alcohol"], "refused_categories": ["betting", "politics"],
+               "artist_share": 0.15}},
+    # no lists at all: everything auto
+    {"song_id": "t-out", "rights": "excluded", "tier": "hit", "rules": {"artist_share": 0.2}},
+]}
+ARTISTS = {"t-hit": "Șerban Probă", "t-new": "Ton de probă"}
+
+
+def _app() -> TestClient:
+    from api.routes_commerce import router
+    app = FastAPI()
+    app.include_router(router)
+    return TestClient(app, base_url="http://192.168.43.10:8000")
+
+
+@pytest.fixture()
+def data(tmp_path, monkeypatch):
+    monkeypatch.setenv("SYNC_NOW_DATA", str(tmp_path))
+    (tmp_path / "catalogue.json").write_text(json.dumps(CATALOGUE), encoding="utf-8")
+    for i, song in enumerate(CATALOGUE["songs"]):
+        d = tmp_path / "songs" / song["song_id"]
+        d.mkdir(parents=True)
+        (d / "analysis.json").write_text(json.dumps({
+            "song_id": song["song_id"], "title": f"Piesa de test {i}",
+            "artist": ARTISTS.get(song["song_id"], "Ton de probă"), "tempo_bpm": 100.0 + i, "duration": 90.0,
+            "features": {"energy": 0.5, "moods": ["warm"]},
+        }), encoding="utf-8")
+    return tmp_path
+
+
+@pytest.fixture()
+def client(data):
+    return _app()
+
+
+def sale(client, name="Cafeneaua de Test", category="coffee", song="t-new", kind="festival_sponsor"):
+    r = client.post("/api/sales", json={"customer_kind": kind, "customer_name": name, "category": category,
+                                        "song_id": song, "use": {}})
+    assert r.status_code == 200, r.text
+    s = r.json()
+    assert "pending_reason" in s and "decision" in s
+    return s
+
+
+def decide(client, sale_id, decision="approve", remember=False, status=200):
+    r = client.post(f"/api/sales/{sale_id}/decision", json={"decision": decision, "remember_brand": remember})
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def brand(client, name, status, scope="all", code=200):
+    r = client.put("/api/brands", json={"brand": name, "status": status, "scope": scope})
+    assert r.status_code == code, r.text
+    return r.json()
+
+
+def songs_by_id(client):
+    return {s["song_id"]: s for s in client.get("/api/rules").json()["songs"]}
+
+
+# ---------- starting modes and GET /api/rules ----------
+
+def test_starting_modes_from_catalogue(client):
+    body = client.get("/api/rules").json()
+    assert body["example"] is True
+    assert body["modes"] == [{"id": "auto", "label": "Automat"}, {"id": "approval", "label": "Doar cu acord"},
+                             {"id": "refused", "label": "Niciodată"}]
+    cats = {c["id"]: c["label"] for c in body["categories"]}
+    assert cats["alcohol"] == "Alcool" and cats["coffee"] == "Cafea" and len(cats) == 16
+    assert body["brands"] == []
+    songs = {s["song_id"]: s for s in body["songs"]}
+    assert set(songs) == {s["song_id"] for s in CATALOGUE["songs"]}
+    hit = songs["t-hit"]
+    assert hit["title"] == "Piesa de test 0" and hit["artist"] == "Șerban Probă" and hit["rights"] == "clear"
+    assert set(hit["categories"]) == set(cats)
+    assert {c for c, m in hit["categories"].items() if m == "approval"} == {"betting", "tobacco", "alcohol"}
+    assert {c for c, m in hit["categories"].items() if m == "refused"} == {"politics"}
+    assert hit["categories"]["finance"] == "auto" and hit["categories"]["coffee"] == "auto"
+    both = songs["t-cat-clear"]["categories"]
+    assert both["betting"] == "refused" and both["alcohol"] == "approval" and both["tobacco"] == "auto"
+    assert set(songs["t-out"]["categories"].values()) == {"auto"}
+    assert songs["t-cat"]["rights"] == "to_check"
+
+
+def test_catalogue_carries_modes_and_derived_refusals(client):
+    cat = {s["song_id"]: s for s in client.get("/api/catalogue").json()["songs"]}
+    assert cat["t-hit"]["rules"]["refused_categories"] == ["politics"]
+    assert cat["t-hit"]["rules"]["approval_categories"] == ["alcohol", "tobacco", "betting"]  # labels' order
+    assert cat["t-hit"]["rules"]["categories"]["alcohol"] == "approval"
+    assert cat["t-hit"]["price"] == {"base": 168, "currency": "EUR", "source": "grid"}
+    client.put("/api/rules/t-hit", json={"categories": {"alcohol": "refused", "betting": "auto"}})
+    rules = {s["song_id"]: s for s in client.get("/api/catalogue").json()["songs"]}["t-hit"]["rules"]
+    assert rules["refused_categories"] == ["politics", "alcohol"]
+    assert rules["refused_labels"] == ["Politică", "Alcool"]
+    assert rules["approval_categories"] == ["tobacco"]
+    assert rules["categories"]["betting"] == "auto"
+
+
+# ---------- PUT /api/rules ----------
+
+def test_put_song_rules_changes_only_given_industries(client):
+    before = songs_by_id(client)["t-new"]["categories"]
+    r = client.put("/api/rules/t-new", json={"categories": {"alcohol": "auto", "coffee": "refused"}})
+    assert r.status_code == 200, r.text
+    entry = r.json()
+    assert entry["song_id"] == "t-new" and entry["title"] == "Piesa de test 1" and entry["rights"] == "clear"
+    assert entry["categories"]["alcohol"] == "auto" and entry["categories"]["coffee"] == "refused"
+    assert {k: v for k, v in entry["categories"].items() if k not in ("alcohol", "coffee")} == \
+        {k: v for k, v in before.items() if k not in ("alcohol", "coffee")}
+    assert songs_by_id(client)["t-new"] == entry
+    assert songs_by_id(client)["t-hit"]["categories"]["coffee"] == "auto"  # other songs untouched
+    # the new modes decide requests
+    assert sale(client, category="coffee")["status"] == "refused"
+    assert sale(client, category="alcohol")["status"] == "draft_issued"
+
+
+def test_put_rules_for_all_and_by_artist(client):
+    r = client.put("/api/rules", json={"categories": {"tech": "approval"}})
+    assert r.json() == {"changed": 5}
+    assert all(s["categories"]["tech"] == "approval" for s in songs_by_id(client).values())
+    # artist text: case and accents ignored
+    r = client.put("/api/rules", json={"categories": {"tech": "refused", "kids": "refused"}, "artist": "serban"})
+    assert r.json() == {"changed": 1}
+    songs = songs_by_id(client)
+    assert songs["t-hit"]["categories"]["tech"] == "refused" and songs["t-hit"]["categories"]["kids"] == "refused"
+    assert songs["t-new"]["categories"]["tech"] == "approval" and songs["t-new"]["categories"]["kids"] == "auto"
+    assert client.put("/api/rules", json={"categories": {"tech": "auto"}, "artist": "Nimeni"}).json() == {"changed": 0}
+
+
+def test_rules_validation(client):
+    r = client.put("/api/rules/nope", json={"categories": {"coffee": "auto"}})
+    assert r.status_code == 404
+    r = client.put("/api/rules/t-new", json={"categories": {"weapons": "auto"}})
+    assert r.status_code == 422 and "Categorie necunoscută: weapons" in r.json()["detail"]["message"]
+    r = client.put("/api/rules/t-new", json={"categories": {"coffee": "maybe"}})
+    assert r.status_code == 422 and "maybe" in r.json()["detail"]["message"]
+    r = client.put("/api/rules", json={"categories": {"coffee": "auto", "alcohol": "sometimes"}})
+    assert r.status_code == 422
+    assert client.put("/api/rules/t-new", json={"categories": {}}).status_code == 422
+    # nothing was written by the bad calls
+    assert songs_by_id(client)["t-new"]["categories"]["coffee"] == "auto"
+    assert songs_by_id(client)["t-new"]["categories"]["alcohol"] == "approval"
+
+
+def test_overrides_survive_restart_and_catalogue_rewrite(data):
+    import importlib
+
+    c1 = _app()
+    c1.put("/api/rules/t-new", json={"categories": {"alcohol": "auto", "fashion": "approval"}})
+    c1.put("/api/rules/t-hit", json={"price_base": 300})
+    brand(c1, "Cafea Exemplu", "approved")
+    # the catalogue is rewritten (another seat) and the modules are loaded again (a restart)
+    cat = json.loads(json.dumps(CATALOGUE))
+    cat["songs"][1]["rules"]["refused_categories"] = ["politics", "food"]
+    (data / "catalogue.json").write_text(json.dumps(cat), encoding="utf-8")
+    from api.commerce import catalogue, controls, store
+    for mod in (store, controls, catalogue):
+        importlib.reload(mod)
+    import api.routes_commerce
+    importlib.reload(api.routes_commerce)
+    c2 = _app()
+    new = songs_by_id(c2)["t-new"]["categories"]
+    assert new["alcohol"] == "auto" and new["fashion"] == "approval"   # overrides kept
+    assert new["food"] == "refused"                                    # new starting value from the rewrite
+    assert new["betting"] == "approval"
+    assert songs_by_id(c2)["t-hit"]["price"] == {"base": 300, "currency": "EUR", "source": "artist"}
+    assert [b["brand"] for b in c2.get("/api/rules").json()["brands"]] == ["Cafea Exemplu"]
+    assert (data / "sales.db").exists()
+
+
+# ---------- brands ----------
+
+def test_brands_put_list_remove(client):
+    out = brand(client, "  Cafea   Exemplu ", "approved")
+    assert out["brands"][0]["brand"] == "Cafea Exemplu"
+    assert out["brands"][0]["status"] == "approved" and out["brands"][0]["scope"] == "all"
+    assert out["brands"][0]["updated_at"].endswith("Z")
+    # same brand by another spelling: one entry, updated
+    out = brand(client, "CAFEA exemplu", "blocked")
+    assert len(out["brands"]) == 1 and out["brands"][0]["status"] == "blocked"
+    out = brand(client, "Cafea Exemplu", "approved", scope="t-new")
+    assert {(b["scope"], b["status"]) for b in out["brands"]} == {("all", "blocked"), ("t-new", "approved")}
+    out = brand(client, "cafea exemplu", "none")
+    assert [(b["scope"], b["status"]) for b in out["brands"]] == [("t-new", "approved")]
+    assert client.get("/api/rules").json()["brands"] == out["brands"]
+
+
+def test_brand_validation(client):
+    brand(client, "X", "approved", scope="nope", code=404)
+    assert brand(client, "X", "maybe", code=422)["detail"]["message"].startswith("Stare necunoscută")
+    assert brand(client, "   ", "approved", code=422)["detail"]["message"] == "Scrie numele brandului."
+
+
+def test_brand_matched_ignoring_case_accents_spaces(client):
+    brand(client, "Cafeneaua Țărănească", "blocked")
+    s = sale(client, name="  cafeneaua   TARANEASCA ")
+    assert s["status"] == "refused" and s["refusal_reason"] == "Refuzat: brandul nu este acceptat de artist"
+
+
+# ---------- the decision order ----------
+
+def test_auto_issues_at_once(client):
+    s = sale(client, category="coffee")
+    assert s["status"] == "draft_issued" and s["licence_id"].endswith("-0001")
+    assert s["pending_reason"] is None and s["refusal_reason"] is None
+    assert s["decision"]["by"] == "rules" and s["decision"]["rule"] == "auto" and s["decision"]["at"].endswith("Z")
+
+
+def test_blocked_brand_beats_auto(client):
+    brand(client, "Brand Respins", "blocked", scope="t-new")
+    s = sale(client, name="Brand Respins", category="coffee")
+    assert s["status"] == "refused" and s["licence_id"] is None
+    assert s["refusal_reason"] == "Refuzat: brandul nu este acceptat de artist"
+    assert s["decision"] == {"by": "rules", "rule": "brand_blocked", "at": s["created_at"]}
+    # blocked for t-new only: another song still goes through
+    assert sale(client, name="Brand Respins", song="t-cat-clear")["status"] == "draft_issued"
+    # blocked beats approved
+    brand(client, "Brand Respins", "approved", scope="all")
+    assert sale(client, name="Brand Respins", category="alcohol")["status"] == "refused"
+
+
+def test_refused_industry_beats_approved_brand(client):
+    brand(client, "Brand Validat", "approved")
+    s = sale(client, name="Brand Validat", category="politics")
+    assert s["status"] == "refused" and s["refusal_reason"] == "Refuzat: artistul nu acceptă mesaje politice"
+    assert s["decision"]["rule"] == "refused"
+
+
+def test_approval_industry_waits(client):
+    s = sale(client, name="Crama Test", category="alcohol")
+    assert s["status"] == "pending_approval" and s["licence_id"] is None and s["refusal_reason"] is None
+    assert s["pending_reason"] == "Așteaptă acordul artistului pentru categoria Alcool"
+    assert s["decision"]["rule"] == "approval" and s["decision"]["by"] == "rules"
+    assert s["status_label"] == "Așteaptă acord"
+    b = sale(client, category="betting")
+    assert b["pending_reason"] == "Așteaptă acordul artistului pentru categoria Pariuri și jocuri de noroc"
+    assert sale(client, category="finance")["status"] == "draft_issued"
+
+
+def test_approved_brand_skips_approval(client):
+    brand(client, "Crama Validată", "approved", scope="t-new")
+    s = sale(client, name="crama validata", category="alcohol")
+    assert s["status"] == "draft_issued" and s["licence_id"] and s["decision"]["rule"] == "brand_approved"
+    html = client.get(f"/licence/{s['licence_id']}").text
+    assert "artistul a validat brandul crama validata" in html
+    assert "Reguli exemplu pentru demo" in html
+    # approved for t-new only: on another song it waits
+    assert sale(client, name="Crama Validată", category="alcohol", song="t-cat-clear")["status"] == "pending_approval"
+
+
+def test_rights_to_check_still_waits(client):
+    brand(client, "Brand Validat", "approved")
+    s = sale(client, name="Brand Validat", song="t-cat", category="coffee")
+    assert s["status"] == "pending_approval" and s["decision"]["rule"] == "rights"
+    assert "drepturilor" in s["pending_reason"]
+    a = sale(client, name="Brand Validat", song="t-cat", category="alcohol")
+    assert a["status"] == "pending_approval"
+    out = sale(client, song="t-out")
+    assert out["status"] == "refused" and out["decision"]["rule"] == "rights"
+    # a refused industry on a to_check song is refused at once, not queued
+    assert sale(client, song="t-cat", category="politics")["status"] == "refused"
+
+
+# ---------- decisions ----------
+
+def test_approve_issues_next_licence_id(client):
+    a = sale(client, category="coffee")
+    p = sale(client, name="Crama Test", category="alcohol")
+    b = sale(client, category="fashion")
+    assert (a["licence_id"], p["licence_id"], b["licence_id"]) == ("SN-2026-0001", None, "SN-2026-0002")
+    out = decide(client, p["sale_id"], "approve")
+    assert out["status"] == "draft_issued" and out["licence_id"] == "SN-2026-0003"
+    assert out["licence_url"] == "/licence/SN-2026-0003"
+    assert out["pending_reason"] is None and out["refusal_reason"] is None
+    assert out["decision"]["by"] == "label" and out["decision"]["rule"] == "approval"
+    assert out["status_label"] == "Draft emis"
+    assert client.get(f"/api/sales/{p['sale_id']}").json() == out
+    assert client.get("/api/rules").json()["brands"] == []  # no remember_brand
+    html = client.get("/licence/SN-2026-0003").text
+    assert "după acordul artistului" in html and "Reguli exemplu pentru demo" in html
+    assert "Doar cu acordul artistului: alcool, tutun și vape, pariuri și jocuri de noroc." in html
+    for word in FORBIDDEN:
+        assert word not in html.lower()
+    c = sale(client, category="tech")
+    assert c["licence_id"] == "SN-2026-0004"
+
+
+def test_approve_with_remember_brand(client):
+    p = sale(client, name="Crama Țării", category="alcohol")
+    decide(client, p["sale_id"], "approve", remember=True)
+    assert client.get("/api/rules").json()["brands"] == [
+        {"brand": "Crama Țării", "status": "approved", "scope": "t-new",
+         "updated_at": client.get("/api/rules").json()["brands"][0]["updated_at"]}]
+    nxt = sale(client, name="crama tarii", category="alcohol")
+    assert nxt["status"] == "draft_issued" and nxt["decision"]["rule"] == "brand_approved"
+    assert sale(client, name="Crama Țării", category="alcohol", song="t-cat-clear")["status"] == "pending_approval"
+
+
+def test_refuse_without_and_with_remember_brand(client):
+    p = sale(client, name="Banca Test", category="tobacco")
+    out = decide(client, p["sale_id"], "refuse")
+    assert out["status"] == "refused" and out["licence_id"] is None
+    assert out["refusal_reason"] == "Refuzat de artist la aprobare"
+    assert out["decision"]["by"] == "label" and out["pending_reason"] is None
+    assert client.get("/api/rules").json()["brands"] == []
+    assert sale(client, name="Banca Test", category="coffee")["status"] == "draft_issued"
+
+    q = sale(client, name="Banca Rea", category="tobacco")
+    decide(client, q["sale_id"], "refuse", remember=True)
+    b = client.get("/api/rules").json()["brands"]
+    assert [(x["brand"], x["status"], x["scope"]) for x in b] == [("Banca Rea", "blocked", "t-new")]
+    again = sale(client, name="banca rea", category="coffee")
+    assert again["status"] == "refused" and again["decision"]["rule"] == "brand_blocked"
+    assert sale(client, name="Banca Rea", category="coffee", song="t-cat-clear")["status"] == "draft_issued"
+
+
+def test_refuse_rights_wait(client):
+    p = sale(client, song="t-cat")
+    out = decide(client, p["sale_id"], "refuse")
+    assert out["status"] == "refused" and out["decision"]["rule"] == "rights"
+    assert out["refusal_reason"].startswith("Refuzat")
+
+
+def test_decision_errors(client):
+    assert client.get("/api/sales/s_999").status_code == 404
+    decide(client, "s_999", status=404)
+    done = sale(client)
+    r = decide(client, done["sale_id"], status=409)
+    assert r["detail"]["error"] == "not_waiting"
+    p = sale(client, category="alcohol")
+    r = client.post(f"/api/sales/{p['sale_id']}/decision", json={"decision": "maybe"})
+    assert r.status_code == 422 and "maybe" in r.json()["detail"]["message"]
+    decide(client, p["sale_id"], "refuse")
+    decide(client, p["sale_id"], "approve", status=409)  # already decided
+    assert client.get(f"/api/sales/{p['sale_id']}").json()["status"] == "refused"
+
+
+# ---------- console reads ----------
+
+def test_summary_pending_and_status_filter(client):
+    sale(client, category="coffee")
+    p1 = sale(client, category="alcohol")
+    p2 = sale(client, song="t-cat")
+    sale(client, category="politics")
+    s = client.get("/api/summary").json()
+    assert s["pending"] == 2 and s["counts"]["pending_approval"] == 2
+    waiting = client.get("/api/sales", params={"status": "pending_approval"}).json()
+    assert [x["sale_id"] for x in waiting] == [p2["sale_id"], p1["sale_id"]]
+    assert [x["status"] for x in client.get("/api/sales", params={"status": "refused"}).json()] == ["refused"]
+    assert len(client.get("/api/sales").json()) == 4
+    assert client.get("/api/sales", params={"status": "nope"}).status_code == 422
+    decide(client, p1["sale_id"], "approve")
+    assert client.get("/api/summary").json()["pending"] == 1
+    assert len(client.get("/api/sales", params={"status": "pending_approval"}).json()) == 1
+
+
+def test_old_rows_without_decision_fields(client, data):
+    s = sale(client)
+    old = {k: v for k, v in s.items() if k not in ("pending_reason", "decision")}
+    with sqlite3.connect(data / "sales.db") as conn:
+        conn.execute("UPDATE sales SET data = ? WHERE sale_id = ?", (json.dumps(old), s["sale_id"]))
+    got = client.get(f"/api/sales/{s['sale_id']}").json()
+    assert got["pending_reason"] is None and got["decision"] is None
+    html = client.get(f"/licence/{s['licence_id']}").text
+    assert "Cum a fost emis: automat" in html
+
+
+def test_seed_has_queue_and_validated_brand(client):
+    from api.commerce import seed
+    made = seed.seed()
+    by_name = {m["customer_name"]: m for m in made}
+    validated = by_name[seed.VALIDATED_BRAND]
+    assert validated["status"] == "draft_issued" and validated["decision"]["rule"] == "brand_approved"
+    assert validated["category"] == "alcohol" and validated["customer_kind"] == "local_brand"
+    waiting = [m for m in made if m["status"] == "pending_approval" and m["decision"]["rule"] == "approval"]
+    assert len(waiting) == 1 and waiting[0]["category"] == "betting"
+    assert waiting[0]["pending_reason"] == "Așteaptă acordul artistului pentru categoria Pariuri și jocuri de noroc"
+    refused = [m for m in made if m["status"] == "refused"]
+    assert [m["category"] for m in refused] == ["politics"]
+    assert {(b["brand"], b["status"], b["scope"]) for b in client.get("/api/rules").json()["brands"]} == \
+        {(seed.VALIDATED_BRAND, "approved", "all")}
+    assert client.get("/api/summary").json()["pending"] >= 1
+    seed.main(["--reset-rules"])
+    assert client.get("/api/rules").json()["brands"] == []
+
+
+# ---------- the artist's price and the local brand ----------
+
+BASE_USE = {"platforms": ["tiktok"], "paid": False, "territory": "RO", "videos": 1, "months": 3}
+
+
+def quote(client, kind="local_brand", song="t-hit", **use):
+    r = client.post("/api/quote", json={"customer_kind": kind, "song_id": song, "use": {**BASE_USE, **use}})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["example"] is True and body["price"]["example"] is True
+    return body
+
+
+def test_grid_price_per_song(client):
+    songs = songs_by_id(client)
+    assert songs["t-hit"]["price"] == {"base": 168, "currency": "EUR", "source": "grid"}  # 120 x 1,4
+    assert songs["t-new"]["price"]["base"] == 120 and songs["t-cat"]["price"]["base"] == 96
+    q = quote(client)
+    assert q["price_source"] == "grid" and q["amount"] == 170  # 168 rounded to 5
+    assert [s["key"] for s in q["breakdown"]][:2] == ["base", "tier"]
+
+
+def test_local_brand_kind(client):
+    o = client.get("/api/options").json()
+    assert o["customer_kinds"][0] == {"id": "local_brand", "label": "Brand local",
+                                      "hint": "O afacere locală care postează pentru propriul brand"}
+    assert quote(client)["amount"] < quote(client, kind="creator_brand_deal")["amount"]
+    sale(client, kind="local_brand")
+    kinds = {k["customer_kind"]: k for k in client.get("/api/summary").json()["by_customer_kind"]}
+    assert len(kinds) == 4 and kinds["local_brand"]["count"] == 1 and kinds["local_brand"]["label"] == "Brand local"
+
+
+def test_quote_with_artist_price(client):
+    r = client.put("/api/rules/t-hit", json={"price_base": 300})
+    assert r.status_code == 200, r.text
+    entry = r.json()
+    assert entry["price"] == {"base": 300, "currency": "EUR", "source": "artist"}
+    assert entry["categories"]["alcohol"] == "approval"  # modes untouched
+    cat = {s["song_id"]: s for s in client.get("/api/catalogue").json()["songs"]}
+    assert cat["t-hit"]["price"] == entry["price"] and cat["t-new"]["price"]["source"] == "grid"
+
+    q = quote(client)
+    assert q["price_source"] == "artist" and q["amount"] == 300
+    first = q["breakdown"][0]
+    assert first["key"] == "artist_price" and first["label"] == "Preț stabilit de artist" and first["amount"] == 300
+    assert "tier" not in [s["key"] for s in q["breakdown"]]
+    assert quote(client, kind="agency")["amount"] == 650            # 300 x 260 / 120
+    assert quote(client, kind="agency")["breakdown"][0]["amount"] == 650
+    assert quote(client, paid=True)["amount"] == 450                # other factors still apply
+    assert quote(client, months=12)["amount"] == 480
+    assert quote(client, song="t-new")["price_source"] == "grid"
+
+    s = client.post("/api/sales", json={"customer_kind": "agency", "customer_name": "Agenția Test",
+                                        "category": "coffee", "song_id": "t-hit", "use": BASE_USE}).json()
+    assert s["price"] == {"amount": 650, "currency": "EUR", "example": True}
+    html = client.get(f"/licence/{s['licence_id']}").text
+    assert "Preț de pornire stabilit de artist: 300 EUR" in html and "exemplu" in html.lower()
+    for word in FORBIDDEN:
+        assert word not in html.lower()
+
+    # together with categories, then back to the grid
+    r = client.put("/api/rules/t-hit", json={"categories": {"coffee": "approval"}, "price_base": 500})
+    assert r.json()["price"]["base"] == 500 and r.json()["categories"]["coffee"] == "approval"
+    r = client.put("/api/rules/t-hit", json={"price_base": None})
+    assert r.json()["price"] == {"base": 168, "currency": "EUR", "source": "grid"}
+    assert r.json()["categories"]["coffee"] == "approval"
+    assert quote(client)["price_source"] == "grid"
+
+
+def test_artist_price_validation(client):
+    for bad in [19, 20001, 300.5, "300", True, -5]:
+        r = client.put("/api/rules/t-hit", json={"price_base": bad})
+        assert r.status_code == 422, bad
+        assert "număr întreg de euro" in r.json()["detail"]["message"]
+    # a bad price with good categories writes nothing
+    r = client.put("/api/rules/t-hit", json={"categories": {"coffee": "refused"}, "price_base": 5})
+    assert r.status_code == 422
+    entry = songs_by_id(client)["t-hit"]
+    assert entry["categories"]["coffee"] == "auto" and entry["price"]["source"] == "grid"
+    assert client.put("/api/rules/nope", json={"price_base": 300}).status_code == 404
+    assert client.put("/api/rules/t-hit", json={}).status_code == 422
+    assert client.put("/api/rules/t-hit", json={"price_base": 20}).json()["price"]["base"] == 20
+    assert client.put("/api/rules/t-hit", json={"price_base": 20000}).json()["price"]["base"] == 20000

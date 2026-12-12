@@ -75,7 +75,9 @@ def test_catalogue_joins_analysis(client):
 
 def test_options(client):
     o = client.get("/api/options").json()
-    assert [k["id"] for k in o["customer_kinds"]] == ["festival_sponsor", "creator_brand_deal", "agency"]
+    assert [k["id"] for k in o["customer_kinds"]] == ["local_brand", "festival_sponsor", "creator_brand_deal",
+                                                      "agency"]
+    assert o["customer_kinds"][0]["label"] == "Brand local"
     cats = {c["id"]: c["label"] for c in o["categories"]}
     for c in ["coffee", "food", "fashion", "fitness", "automotive", "tech", "kids", "alcohol", "betting"]:
         assert c in cats
@@ -270,11 +272,11 @@ def test_qr_decodes_to_url(client):
 def test_seed_and_reset(client):
     from api.commerce import seed, store
     made = seed.seed()
-    assert len(made) == 5
+    assert len(made) == 7  # what each example shows is checked in test_commerce_controls.py
     statuses = [m["status"] for m in made]
-    assert statuses.count("refused") == 1 and "pending_approval" in statuses
+    assert "refused" in statuses and "pending_approval" in statuses and "draft_issued" in statuses
     assert seed.seed() == []  # not twice
-    assert client.get("/api/summary").json()["counts"]["total"] == 5
+    assert client.get("/api/summary").json()["counts"]["total"] == 7
     seed.main(["--reset"])
     assert store.count() == 0
 

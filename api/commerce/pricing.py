@@ -7,7 +7,9 @@ from . import labels
 CURRENCY = "EUR"
 
 # Base: one video, one platform, organic, Romania, three months, a new release.
-BASE = {"creator_brand_deal": 150, "festival_sponsor": 190, "agency": 260}
+BASE = {"local_brand": 120, "creator_brand_deal": 150, "festival_sponsor": 190, "agency": 260}
+REFERENCE_KIND = "local_brand"  # an artist's price is the price for this customer kind
+ARTIST_PRICE_MIN, ARTIST_PRICE_MAX = 20, 20000
 TIER = {"catalogue": 0.8, "new_release": 1.0, "hit": 1.4}
 PAID = {False: 1.0, True: 1.5}
 TERRITORY = {"RO": 1.0, "CEE": 1.4, "worldwide": 2.0}
@@ -85,8 +87,31 @@ def credit_text(song: dict) -> str:
     return f"Muzica: {artist} – „{song.get('title') or song['song_id']}”"
 
 
+def grid_base(tier: str) -> int:
+    """The grid's base for the reference customer (a local brand) and the song's tier, in whole EUR."""
+    return int(round(BASE[REFERENCE_KIND] * TIER.get(tier, TIER["catalogue"])))
+
+
+def song_price(tier: str, artist_base: int | None) -> dict:
+    """The `price` object per song: the artist's base when set, else the grid's."""
+    if artist_base is not None:
+        return {"base": int(artist_base), "currency": CURRENCY, "source": "artist"}
+    return {"base": grid_base(tier), "currency": CURRENCY, "source": "grid"}
+
+
+def check_artist_price(value) -> int | None:
+    """None, or a whole number of EUR between the limits. Raises QuoteError otherwise."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not ARTIST_PRICE_MIN <= value <= ARTIST_PRICE_MAX:
+        raise QuoteError(f"Prețul artistului este un număr întreg de euro, între {ARTIST_PRICE_MIN} și "
+                         f"{ARTIST_PRICE_MAX}, sau null pentru grila de exemplu.")
+    return value
+
+
 def quote(customer_kind: str, song: dict, use: dict | None) -> dict:
-    """An example price with the steps that led to it."""
+    """An example price with the steps that led to it. When the artist set a price for the song, it replaces the
+    grid's base and tier: it is scaled by the customer kind, and every other factor applies as usual."""
     if customer_kind not in BASE:
         raise QuoteError(f"Tip de client necunoscut: {customer_kind}.")
     u = normalise_use(use)
@@ -95,12 +120,26 @@ def quote(customer_kind: str, song: dict, use: dict | None) -> dict:
     video_f = 1 + VIDEO_STEP * (u["videos"] - 1)
     platform_f = 1 + PLATFORM_STEP * (len(u["platforms"]) - 1)
     month_f = months_factor(u["months"])
-    base = BASE[customer_kind]
+    price = song.get("price") or {}
+    artist = price.get("source") == "artist" and price.get("base") is not None
 
-    steps = [
-        {"key": "base", "label": f"Bază: {labels.kind_label(customer_kind)}", "amount": base,
-         "detail": "1 clip, 1 platformă, organic, România, 3 luni"},
-        {"key": "tier", "label": f"Piesă: {labels.TIERS.get(tier, tier).lower()}", "multiplier": tier_f},
+    if artist:
+        base = price["base"] * BASE[customer_kind] / BASE[REFERENCE_KIND]
+        tier_f = 1.0
+        kind_f = BASE[customer_kind] / BASE[REFERENCE_KIND]
+        detail = ("1 clip, 1 platformă, organic, România, 3 luni" if customer_kind == REFERENCE_KIND else
+                  f"{eur(int(price['base']))} pentru un brand local × {_num(kind_f)} pentru "
+                  f"{labels.kind_label(customer_kind).lower()}; 1 clip, 1 platformă, organic, România, 3 luni")
+        steps = [{"key": "artist_price", "label": "Preț stabilit de artist", "amount": int(round(base)),
+                  "detail": detail}]
+    else:
+        base = BASE[customer_kind]
+        steps = [
+            {"key": "base", "label": f"Bază: {labels.kind_label(customer_kind)}", "amount": base,
+             "detail": "1 clip, 1 platformă, organic, România, 3 luni"},
+            {"key": "tier", "label": f"Piesă: {labels.TIERS.get(tier, tier).lower()}", "multiplier": tier_f},
+        ]
+    steps += [
         {"key": "paid", "label": "Promovare plătită" if u["paid"] else "Organic, fără promovare plătită",
          "multiplier": PAID[u["paid"]]},
         {"key": "territory", "label": f"Teritoriu: {labels.TERRITORIES[u['territory']]}",
@@ -144,5 +183,7 @@ def quote(customer_kind: str, song: dict, use: dict | None) -> dict:
         "mode": u["mode"],
         "credit_required": credit is not None,
         "credit_text": credit,
-        "note": "Preț de exemplu, calculat dintr-o grilă de demonstrație.",
+        "price_source": "artist" if artist else "grid",
+        "note": ("Preț de exemplu, pornind de la prețul stabilit de artist." if artist
+                 else "Preț de exemplu, calculat dintr-o grilă de demonstrație."),
     }

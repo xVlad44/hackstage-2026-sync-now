@@ -200,9 +200,12 @@
     }
   ],
   "example_rules": {
-    "refused_categories": [
+    "approval_categories": [
       "betting",
       "tobacco",
+      "alcohol"
+    ],
+    "refused_categories": [
       "politics"
     ],
     "artist_share": 0.2

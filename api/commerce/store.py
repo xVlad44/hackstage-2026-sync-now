@@ -28,7 +28,35 @@ CREATE TABLE IF NOT EXISTS sales (
     data TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sales_created ON sales (created_at);
+CREATE TABLE IF NOT EXISTS rule_overrides (
+    song_id TEXT NOT NULL,
+    category TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (song_id, category)
+);
+CREATE TABLE IF NOT EXISTS price_overrides (
+    song_id TEXT PRIMARY KEY,
+    price_base INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS brands (
+    brand_key TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    brand TEXT NOT NULL,
+    status TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (brand_key, scope)
+);
 """
+
+
+class SaleNotFound(LookupError):
+    pass
+
+
+class NotWaiting(RuntimeError):
+    """A decision on a sale that is not pending_approval."""
 
 
 def db_path() -> Path:
@@ -70,15 +98,16 @@ def create_sale(*, customer_kind: str, customer_name: str, category: str, song: 
     if not name:
         raise pricing.QuoteError("Scrie numele brandului.")
     q = pricing.quote(customer_kind, song, use)
-    status, reason = rules.decide(song, category)
+    from . import controls  # controls imports this module
+    d = rules.decide(song, category, controls.brand_status(name, song["song_id"]))
+    status, reason = d["status"], d["refusal_reason"]
     created = created_at or _now()
 
     with _connect(write=True) as conn:
         next_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM sales").fetchone()[0]
         licence_id = None
         if status == "draft_issued":
-            issued = conn.execute("SELECT COUNT(*) FROM sales WHERE licence_id IS NOT NULL").fetchone()[0]
-            licence_id = f"SN-{created[:4]}-{issued + 1:04d}"
+            licence_id = _next_licence_id(conn, created)
         sale = {
             "sale_id": f"s_{next_id:03d}",
             "licence_id": licence_id,
@@ -93,6 +122,8 @@ def create_sale(*, customer_kind: str, customer_name: str, category: str, song: 
             "status": status,
             "refusal_reason": reason,
             "video_path": video_path,
+            "pending_reason": d["pending_reason"],
+            "decision": {"by": "rules", "rule": d["rule"], "at": created},
             # Extras for the console and the licence page; shape 5's fields above are unchanged.
             "song_title": song["title"],
             "artist": song["artist"],
@@ -105,9 +136,13 @@ def create_sale(*, customer_kind: str, customer_name: str, category: str, song: 
             "rules_applied": {
                 "refused_categories": song["rules"]["refused_categories"],
                 "refused_labels": song["rules"]["refused_labels"],
+                "approval_labels": song["rules"].get("approval_labels", []),
+                "category_mode": (song["rules"].get("categories") or {}).get(category),
                 "artist_share": song["rules"]["artist_share"],
                 "rights": song["rights"],
             },
+            "price_source": q.get("price_source", "grid"),
+            "artist_price": (song.get("price") or {}).get("base") if q.get("price_source") == "artist" else None,
         }
         conn.execute(
             "INSERT INTO sales (id, sale_id, licence_id, created_at, customer_kind, song_id, status, amount, data) "
@@ -118,16 +153,74 @@ def create_sale(*, customer_kind: str, customer_name: str, category: str, song: 
     return sale
 
 
-def list_sales(limit: int = 200) -> list[dict]:
+def _next_licence_id(conn: sqlite3.Connection, at: str) -> str:
+    """The next draft number. Only issued drafts take one, so numbers stay consecutive and increasing."""
+    issued = conn.execute("SELECT COUNT(*) FROM sales WHERE licence_id IS NOT NULL").fetchone()[0]
+    return f"SN-{at[:4]}-{issued + 1:04d}"
+
+
+def _load(data: str) -> dict:
+    """A stored sale, with the fields added later filled for rows written before them."""
+    sale = json.loads(data)
+    sale.setdefault("pending_reason", None)
+    sale.setdefault("decision", None)
+    return sale
+
+
+def list_sales(limit: int = 200, status: str | None = None) -> list[dict]:
     with _connect() as conn:
-        rows = conn.execute("SELECT data FROM sales ORDER BY created_at DESC, id DESC LIMIT ?", (limit,))
-        return [json.loads(r["data"]) for r in rows]
+        if status:
+            rows = conn.execute("SELECT data FROM sales WHERE status = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+                                (status, limit))
+        else:
+            rows = conn.execute("SELECT data FROM sales ORDER BY created_at DESC, id DESC LIMIT ?", (limit,))
+        return [_load(r["data"]) for r in rows]
+
+
+def get_sale(sale_id: str) -> dict | None:
+    with _connect() as conn:
+        row = conn.execute("SELECT data FROM sales WHERE sale_id = ?", (sale_id,)).fetchone()
+        return _load(row["data"]) if row else None
 
 
 def get_by_licence(licence_id: str) -> dict | None:
     with _connect() as conn:
         row = conn.execute("SELECT data FROM sales WHERE licence_id = ?", (licence_id,)).fetchone()
-        return json.loads(row["data"]) if row else None
+        return _load(row["data"]) if row else None
+
+
+def decide_sale(sale_id: str, approve: bool) -> dict:
+    """The console's decision on a waiting sale. Approving issues the next draft number; refusing stores the
+    reason. Raises SaleNotFound or NotWaiting."""
+    now = _now()
+    with _connect(write=True) as conn:
+        row = conn.execute("SELECT data FROM sales WHERE sale_id = ?", (sale_id,)).fetchone()
+        if row is None:
+            raise SaleNotFound(sale_id)
+        sale = _load(row["data"])
+        if sale["status"] != "pending_approval":
+            raise NotWaiting(sale["status"])
+        rule = (sale.get("decision") or {}).get("rule") or (
+            "rights" if (sale.get("rules_applied") or {}).get("rights", "clear") != "clear" else "approval")
+        licence_id = None
+        if approve:
+            licence_id = _next_licence_id(conn, now)
+            status, reason = "draft_issued", None
+        else:
+            status = "refused"
+            reason = rules.REASON_REFUSED_AT_RIGHTS if rule == "rights" else rules.REASON_REFUSED_AT_APPROVAL
+        sale.update({
+            "licence_id": licence_id,
+            "licence_url": f"/licence/{licence_id}" if licence_id else None,
+            "status": status,
+            "status_label": labels.STATUSES[status],
+            "refusal_reason": reason,
+            "pending_reason": None,
+            "decision": {"by": "label", "rule": rule, "at": now},
+        })
+        conn.execute("UPDATE sales SET licence_id = ?, status = ?, data = ? WHERE sale_id = ?",
+                     (licence_id, status, json.dumps(sale, ensure_ascii=False), sale_id))
+    return sale
 
 
 def count() -> int:
@@ -144,7 +237,7 @@ def summary(titles: dict[str, str] | None = None) -> dict:
     """What the console's header and charts need. Only issued drafts count towards the example total."""
     titles = titles or {}
     with _connect() as conn:
-        rows = [json.loads(r["data"]) for r in conn.execute("SELECT data FROM sales ORDER BY id")]
+        rows = [_load(r["data"]) for r in conn.execute("SELECT data FROM sales ORDER BY id")]
 
     counts = {"total": len(rows), "draft_issued": 0, "refused": 0, "pending_approval": 0}
     total = 0
@@ -177,6 +270,7 @@ def summary(titles: dict[str, str] | None = None) -> dict:
         "currency": pricing.CURRENCY,
         "counts": counts,
         "refused_count": counts["refused"],
+        "pending": counts["pending_approval"],
         "example_total": {"amount": total, "currency": pricing.CURRENCY, "example": True},
         "split_amounts": {k: round(v, 2) for k, v in split_amounts.items()},
         "by_customer_kind": list(by_kind.values()),

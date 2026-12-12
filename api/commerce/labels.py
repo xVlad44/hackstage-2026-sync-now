@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 CUSTOMER_KINDS: dict[str, dict[str, str]] = {
+    "local_brand": {
+        "label": "Brand local",
+        "hint": "O afacere locală care postează pentru propriul brand",
+    },
     "festival_sponsor": {
         "label": "Sponsor de festival",
         "hint": "Un brand care sponsorizează un festival și postează de acolo",
@@ -64,7 +68,7 @@ RIGHTS: dict[str, str] = {
 STATUSES: dict[str, str] = {
     "draft_issued": "Draft emis",
     "refused": "Refuzat",
-    "pending_approval": "Așteaptă aprobarea casei de discuri",
+    "pending_approval": "Așteaptă acord",
 }
 
 MODES: dict[str, str] = {
