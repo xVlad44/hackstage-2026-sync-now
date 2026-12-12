@@ -10,6 +10,7 @@ import importlib
 import threading
 import time
 import uuid
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
@@ -229,3 +230,33 @@ class ExplainStore:
 
 
 explains = ExplainStore()
+
+
+class RecentSongs:
+    """The songs shown by the last MAX_CALLS match calls, kept in memory, so the next pick can avoid repeating
+    them (a demo table where every visitor hears the same two songs is the failure this prevents)."""
+
+    MAX_CALLS = 6
+
+    def __init__(self) -> None:
+        self._calls: deque[list[str]] = deque(maxlen=self.MAX_CALLS)
+        self._lock = threading.Lock()
+
+    def add(self, song_ids: list[str]) -> None:
+        ids = [str(s) for s in song_ids if s]
+        if ids:
+            with self._lock:
+                self._calls.appendleft(ids)
+
+    def ids(self) -> list[str]:
+        """Song ids of the last calls, most recent first, each once."""
+        with self._lock:
+            calls = list(self._calls)
+        return list(dict.fromkeys(sid for call in calls for sid in call))
+
+    def clear(self) -> None:
+        with self._lock:
+            self._calls.clear()
+
+
+recent_songs = RecentSongs()

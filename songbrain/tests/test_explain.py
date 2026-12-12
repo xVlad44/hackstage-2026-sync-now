@@ -70,7 +70,7 @@ print(json.dumps({{"type": "result", "subtype": "success", "is_error": False, "r
 def clean_env(monkeypatch):
     """Never read .env here (it may say SYNC_NOW_LLM=cli) and start every test from a known environment."""
     monkeypatch.setattr(llm, "load_env", lambda: None)
-    for name in ("SYNC_NOW_LLM", "SYNC_NOW_CLI_TIMEOUT", "SYNC_NOW_CLI_MODEL", "SYNC_NOW_PICK",
+    for name in ("SYNC_NOW_LLM", "SYNC_NOW_CLI_TIMEOUT", "SYNC_NOW_CLI_MODEL", "SYNC_NOW_CLI_EFFORT", "SYNC_NOW_PICK",
                  "SYNC_NOW_PICK_TIMEOUT", *SECRET_VARS):
         monkeypatch.delenv(name, raising=False)
 
@@ -118,7 +118,8 @@ def test_cli_success(fake_cli):
 
     seen = fake_cli()
     assert seen["argv"] == ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                            "--model", "sonnet", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+                            "--model", "sonnet", "--effort", "low", "--tools", "", "--strict-mcp-config",
+                            "--setting-sources", "",
                             "--disable-slash-commands", "--no-session-persistence", "--system-prompt",
                             llm.EXPLAIN_SYSTEM_PROMPT + llm.EXPLAIN_JSON_RULE]
     blocks = _blocks(seen)
@@ -149,6 +150,13 @@ def test_cli_model_alias_from_env(fake_cli, monkeypatch):
     ex.explain(brief="cafea", candidates=CANDIDATES)
     argv = fake_cli()["argv"]
     assert argv[argv.index("--model") + 1] == "opus"
+
+
+def test_cli_effort_from_env(fake_cli, monkeypatch):
+    monkeypatch.setenv("SYNC_NOW_CLI_EFFORT", "medium")
+    ex.explain(brief="cafea", candidates=CANDIDATES)
+    argv = fake_cli()["argv"]
+    assert argv[argv.index("--effort") + 1] == "medium"
 
 
 def test_cli_timeout_kills_the_child(fake_cli, monkeypatch):

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from api.jobs import recent_songs
 from api.main import app
 
 FFMPEG = shutil.which("ffmpeg")
@@ -45,7 +46,9 @@ def data(tmp_path, monkeypatch, tiny_video) -> Path:
 
 @pytest.fixture()
 def client(data) -> TestClient:
-    return TestClient(app)
+    recent_songs.clear()  # the memory of recently shown songs is process-wide
+    yield TestClient(app)
+    recent_songs.clear()
 
 
 def make_cut(song_id: str, with_audio: bool = False) -> dict:
@@ -66,6 +69,7 @@ class Seats:
         self.explain_backend: str | None = None  # the stand-in explainer is off unless a test turns it on
         self.explain_hook = None
         self.match_explain: dict | None = None  # what the stand-in matcher returns as its model pick, if any
+        self.next_ids: list[list[str]] = []  # song ids the stand-in matcher returns, one list per call
 
         def select_backend():
             return self.explain_backend, None if self.explain_backend else "niciun model nu este pornit"
@@ -80,14 +84,17 @@ class Seats:
                     "songs": [{"song_id": c["song_id"], "fit": 0.8, "reason": f"Motiv pentru {c['song_id']}."}
                               for c in candidates or []]}
 
-        def match(brief=None, clip_path=None, customer_kind="agency", clip_length=None, category=None):
+        def match(brief=None, clip_path=None, customer_kind="agency", clip_length=None, category=None, recent=None):
             call = {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind, "clip_length": clip_length}
             if category is not None:
                 call["category"] = category
+            if recent is not None:
+                call["recent"] = recent
             self.calls["match"].append(call)
+            ids = self.next_ids.pop(0) if self.next_ids else [f"demo-0{i}" for i in (1, 2, 3)]
             result = {"candidates": [
-                {"song_id": f"demo-0{i}", "score": 0.9 - i / 10, "reasons": ["test"], "cut": make_cut(f"demo-0{i}")}
-                for i in (1, 2, 3)
+                {"song_id": sid, "score": 0.9 - i / 10, "reasons": ["test"], "cut": make_cut(sid)}
+                for i, sid in enumerate(ids, 1)
             ]}
             if self.match_explain is not None:
                 result["explain"] = dict(self.match_explain)
@@ -226,7 +233,7 @@ def test_media_unknown_and_outside(client, data):
 
 
 def test_match_with_brief(client, seats):
-    r = client.post("/api/match", json={"brief": "promo de toamnă", "customer_kind": "agency"})
+    r = client.post("/api/match", json={"brief": "promo de toamnă", "customer_kind": "agency"})  # no recent yet
     assert r.status_code == 200, r.text
     assert len(r.json()["candidates"]) == 3
     assert seats.calls["match"][-1] == {"brief": "promo de toamnă", "clip_path": None,
@@ -423,6 +430,21 @@ def test_failed_model_pick_is_a_failed_explanation(client, seats):
     assert rec["status"] == "failed" and rec["note"] == "Modelul nu a răspuns."
     time.sleep(0.1)
     assert seats.calls["explain"] == []  # no second attempt
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+def test_recent_songs_keep_the_last_six_calls_and_feed_the_next(client, seats):
+    seats.next_ids = [[f"c{n}-a", f"c{n}-b", f"c{n}-c"] for n in range(1, 8)] + [["x-a"]]
+    for _ in range(7):
+        assert client.post("/api/match", json={"brief": "x", "customer_kind": "agency"}).status_code == 200
+    assert "recent" not in seats.calls["match"][0]  # nothing shown yet
+    assert seats.calls["match"][1]["recent"] == ["c1-a", "c1-b", "c1-c"]
+    body = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": "agency"}).json()
+    recent = seats.calls["match"][-1]["recent"]
+    assert recent == [f"c{n}-{k}" for n in range(7, 1, -1) for k in "abc"]  # calls 7..2, most recent first
+    assert not any(r.startswith("c1-") for r in recent)  # call 1 has dropped out
+    assert recent_songs.ids()[0] == "x-a"  # match-and-render feeds the memory too
     for c in body["candidates"]:
         wait_job(client, c["job_id"])
 

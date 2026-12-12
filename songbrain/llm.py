@@ -90,7 +90,8 @@ def make_client(timeout: float):
 
 
 def build_user_content(brief: str | None, customer_kind: str, clip: dict | None, songs: list[dict],
-                       frames: list[bytes], category: str | None = None) -> list[dict]:
+                       frames: list[bytes], category: str | None = None,
+                       recent: list[str] | None = None) -> list[dict]:
     content: list[dict] = []
     for jpeg in frames[:4]:
         content.append({
@@ -102,6 +103,8 @@ def build_user_content(brief: str | None, customer_kind: str, clip: dict | None,
     if category:
         lines.append(f"Brand category: {category.strip()[:80]}.")
     lines.append(f"Brief: {brief.strip() if brief else '(none, match the clip)'}")
+    if recent:
+        lines.append("Shown to the last customers (most recent first): " + ", ".join(recent) + ".")
     if clip:
         lines.append(
             "Clip (measured locally): duration {d:.1f} s, {n} shot(s), motion {m:.2f}, brightness {b:.2f}, "
@@ -271,6 +274,9 @@ PICK_SYSTEM_PROMPT = (
     "Pick up to three songs, best first. Judge only from the data given here and from what you see in the "
     "frames; do not rely on anything else you may know about these songs or artists. Prefer variety among the "
     "three (different tempo, energy or mood), so the brand gets a real choice.\n"
+    "Some song ids may be listed as shown to the last customers. Choose one of those only when it is clearly the "
+    "best fit for this brief, category or clip; among songs of similar fit, prefer songs not shown recently. Never "
+    "pick more than one recently shown song among the three, unless fewer than three other songs fit at all.\n"
     "Write in Romanian with correct diacritics (ă, â, î, ș, ț; ș and ț with a comma below).\n"
     "clip_summary: when frames are attached, one short sentence on what the clip shows: the object, the "
     "setting, the light, the camera movement. When no frames are attached, an empty string. Never describe, "

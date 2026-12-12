@@ -499,6 +499,9 @@ def cut_for(analysis: dict, target: float) -> dict:
 DEFAULT_ENERGY = 0.72
 DEFAULT_TIER = {"hit": 1.0, "new_release": 0.75, "catalogue": 0.5}
 SPREAD_BPM = 15.0
+# Songs shown to the last customers sink a little in the feature ranking, so the fallback rotates too. Only the
+# order changes; the score shown stays the song's own.
+RECENT_PENALTY = 0.1
 
 
 def has_signal(want: dict) -> bool:
@@ -520,10 +523,13 @@ def _bpm(s: dict) -> float:
     return float(s["analysis"].get("tempo_bpm") or 0.0)
 
 
+def _order_key(s: dict) -> tuple:
+    return (-s.get("order", s["score"]), TIER_RANK.get(s["entry"].get("tier"), 9), s["analysis"]["song_id"])
+
+
 def spread_by_tempo(scored: list[dict], k: int = MAX_CANDIDATES) -> list[dict]:
     """Greedy: the best song first, then the best whose tempo is at least SPREAD_BPM from every song taken."""
-    rest = sorted(scored, key=lambda s: (-s["score"], TIER_RANK.get(s["entry"].get("tier"), 9),
-                                         s["analysis"]["song_id"]))
+    rest = sorted(scored, key=_order_key)
     chosen: list[dict] = []
     while rest and len(chosen) < k:
         far = [s for s in rest if all(abs(_bpm(s) - _bpm(c)) >= SPREAD_BPM for c in chosen)]
@@ -533,14 +539,19 @@ def spread_by_tempo(scored: list[dict], k: int = MAX_CANDIDATES) -> list[dict]:
     return chosen + rest
 
 
-def rank(songs: list[tuple[dict, dict]], want: dict) -> tuple[list[dict], bool]:
-    """The feature ranking, best first, and whether it rests on a cue (False: the stated default)."""
-    if has_signal(want):
-        scored = [{"entry": e, "analysis": a, "score": score_song(a, want)} for e, a in songs]
-        scored.sort(key=lambda s: (-s["score"], TIER_RANK.get(s["entry"].get("tier"), 9), s["analysis"]["song_id"]))
-        return scored, True
-    # No cue: report a modest score (0.3..0.7); the default says little about fit.
-    scored = [{"entry": e, "analysis": a, "score": 0.3 + 0.4 * default_score(e, a)} for e, a in songs]
+def rank(songs: list[tuple[dict, dict]], want: dict, recent: list[str] | None = None) -> tuple[list[dict], bool]:
+    """The feature ranking, best first, and whether it rests on a cue (False: the stated default). Songs in
+    `recent` (shown to the last customers) are ordered as if they scored RECENT_PENALTY less."""
+    shown = set(recent or [])
+    signal = has_signal(want)
+    scored = []
+    for e, a in songs:
+        # No cue: report a modest score (0.3..0.7); the default says little about fit.
+        score = score_song(a, want) if signal else 0.3 + 0.4 * default_score(e, a)
+        order = score - (RECENT_PENALTY if a["song_id"] in shown else 0.0)
+        scored.append({"entry": e, "analysis": a, "score": score, "order": order})
+    if signal:
+        return sorted(scored, key=_order_key), True
     return spread_by_tempo(scored), False
 
 
@@ -566,14 +577,18 @@ def _pick_backend() -> tuple[Any, str | None]:
 
 
 def match(brief: str | None = None, clip_path: str | None = None, customer_kind: str = "agency",
-          clip_length: float | None = None, category: str | None = None, model_pick: bool = True) -> dict:
+          clip_length: float | None = None, category: str | None = None, model_pick: bool = True,
+          recent: list[str] | None = None) -> dict:
     """The Match result (CONTRACTS.md shape 4): up to three clear songs, best first, each with a CutSpec.
 
     `category` is the brand category's label (for example "Tehnologie"); the model gets it, and the feature
     ranking reads it like a brief when the brief itself has no cue. With `model_pick` and a backend configured the
     model chooses (see the module doc) and the result also holds "explain": shape 4b plus "status" ("done" when
     the model chose, "failed" when it fell back to features). Without a model there is no "explain" key.
+    `recent` lists the song ids shown to the last customers, most recent first: the model is told to avoid them
+    unless one is clearly the best fit, and the feature ranking orders them a little lower.
     """
+    recent = [str(r) for r in recent or [] if r]
     brief = (brief or "").strip() or None
     category = (category or "").strip() or None
     clip_abs = None
@@ -593,7 +608,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     songs = load_clear_songs()
     if not songs:
         return {"candidates": []}
-    ranked, signal = rank(songs, want)
+    ranked, signal = rank(songs, want, recent)
 
     if clip_length:
         target = float(clip_length)
@@ -608,7 +623,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
                                for s in ranked[:MAX_CANDIDATES]]}
 
     outcome = explainer.pick(backend, songs, brief=brief, customer_kind=customer_kind, category=category,
-                             clip_path=clip_path, info=info)
+                             clip_path=clip_path, info=info, recent=recent)
     explain_rec = {"source": "features", "backend": backend, "model": outcome.get("model"),
                    "saw_frames": bool(outcome.get("saw_frames")), "clip_summary": outcome.get("clip_summary"),
                    "songs": [], "note": outcome.get("note"), "elapsed_s": outcome.get("elapsed_s")}

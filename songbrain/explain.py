@@ -24,6 +24,7 @@ import argparse
 import json
 import logging
 import os
+import random
 import sys
 import threading
 import time
@@ -278,10 +279,12 @@ def _pick_frames(clip_path: str | None, info: dict | None, deadline: float) -> t
 
 
 def _pick_once(backend: str, brief: str | None, customer_kind: str, category: str | None,
-               clip_path: str | None, info: dict | None, offers: list[dict], deadline: float) -> dict:
+               clip_path: str | None, info: dict | None, offers: list[dict], deadline: float,
+               recent: list[str]) -> dict:
     frames, frame_note = _pick_frames(clip_path, info, deadline)
     measured = info if info and info.get("measured") else None
-    content = llm.build_user_content(brief, customer_kind, measured, offers, frames, category=category)
+    content = llm.build_user_content(brief, customer_kind, measured, offers, frames, category=category,
+                                     recent=recent)
     remaining = deadline - time.monotonic()
     if remaining < 0.5:
         raise PickTimeout("no time left for the model")
@@ -298,22 +301,28 @@ def _pick_once(backend: str, brief: str | None, customer_kind: str, category: st
 
 def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = None, customer_kind: str = "agency",
          category: str | None = None, clip_path: str | None = None, info: dict | None = None,
-         timeout: float | None = None) -> dict:
+         timeout: float | None = None, recent: list[str] | None = None) -> dict:
     """Ask the model once to choose up to three of `offered` ((catalogue entry, analysis) pairs), best first.
 
     Hard wall-clock cap: `timeout` or SYNC_NOW_PICK_TIMEOUT (default 8 s), frames and face check included. Returns
     {"ok", "picks", "backend", "model", "saw_frames", "clip_summary", "note", "failure", "elapsed_s"}; never raises.
     "failure" is None, "timeout" or "error"; on failure "picks" is empty and "note" says why.
+    `recent`: song ids shown to the last customers, most recent first; the model is told to avoid repeating them.
+    The songs go to the model in a fresh random order on every call (a model tends to favour positions).
     """
     t0 = time.monotonic()
     cap = pick_timeout_s() if timeout is None else float(timeout)
     deadline = t0 + cap
     offers = [song_offer(entry, analysis) for entry, analysis in offered]
+    random.shuffle(offers)
+    offered_ids = {o["song_id"] for o in offers}
+    recent_ids = [sid for sid in dict.fromkeys(recent or []) if sid in offered_ids]
     box: dict[str, Any] = {}
 
     def work() -> None:
         try:
-            box["value"] = _pick_once(backend, brief, customer_kind, category, clip_path, info, offers, deadline)
+            box["value"] = _pick_once(backend, brief, customer_kind, category, clip_path, info, offers, deadline,
+                                      recent_ids)
         except BaseException as exc:  # noqa: BLE001 - reported to the caller as a fallback
             box["error"] = exc
 

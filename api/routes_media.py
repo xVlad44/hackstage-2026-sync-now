@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.datastructures import UploadFile
 
-from api.jobs import SeatUnavailable, call_seat, explains, load_seat, media_url, store
+from api.jobs import SeatUnavailable, call_seat, explains, load_seat, media_url, recent_songs, store
 from common.paths import data_dir, to_abs, to_rel
 
 router = APIRouter()
@@ -159,13 +159,18 @@ def category_label(category: str | None) -> str | None:
 
 def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip_length: float | None,
               category: str | None = None) -> dict:
+    """Call the matcher with the songs shown by the last calls (`recent`), then remember this call's songs."""
     kwargs: dict[str, Any] = {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind,
                               "clip_length": clip_length}
     if category:
         kwargs["category"] = category  # only when set, so a matcher without the parameter keeps working
+    recent = recent_songs.ids()
+    if recent:
+        kwargs["recent"] = recent
     result = call_seat("songbrain.match", "match", **kwargs)
     if not isinstance(result, dict) or not isinstance(result.get("candidates"), list):
         raise SeatUnavailable("songbrain.match.match", "returned no 'candidates' list")
+    recent_songs.add([c.get("song_id") for c in result["candidates"] if isinstance(c, dict)])
     return result
 
 

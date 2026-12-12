@@ -38,7 +38,7 @@ def _standin_choose_cut(analysis, target_length=15.0, prefer="chorus"):
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    """Never read .env (it may say SYNC_NOW_LLM=cli) and never reach a real model: no backend unless a test fakes one."""
+    """Never read .env (it may say SYNC_NOW_LLM=cli) and never reach a real model unless a test fakes one."""
     monkeypatch.setattr(llm, "load_env", lambda: None)
     for name in (*ENV_VARS, *SECRET_VARS):
         monkeypatch.delenv(name, raising=False)
@@ -512,3 +512,52 @@ def test_api_backend_pick_uses_the_sdk_path(made_up, monkeypatch):
     assert params["system"] == llm.PICK_SYSTEM_PROMPT
     assert params["output_config"]["format"]["schema"] == llm.PICK_SCHEMA
     assert "Brand category: Turism." in params["messages"][0]["content"][-1]["text"]
+
+
+# ------------------------------------------------------------------------------------- variety across requests
+
+def test_recent_songs_rotate_the_feature_ranking(made_up, no_model):
+    first = m.match(brief="black friday")["candidates"]
+    ids = [c["song_id"] for c in first]
+    assert ids[:2] == ["tare", "zeu"]  # close in score (0.82 and 0.78 on features)
+    again = m.match(brief="black friday", recent=["tare"])["candidates"]
+    assert [c["song_id"] for c in again][:2] == ["zeu", "tare"]  # the song shown last steps back
+    assert {c["song_id"]: c["score"] for c in again} == {c["song_id"]: c["score"] for c in first}  # scores stay
+    # A whole recent list brings in a song that was not shown, when it is close enough.
+    shown = [c["song_id"] for c in m.match(brief="cafea")["candidates"]]
+    fresh = [c["song_id"] for c in m.match(brief="cafea", recent=shown)["candidates"]]
+    assert fresh != shown and set(fresh) - set(shown)
+
+
+def test_recent_songs_rotate_the_no_cue_default(made_up, no_model):
+    first = [c["song_id"] for c in m.match(brief="ceva")["candidates"]]
+    second = [c["song_id"] for c in m.match(brief="ceva", recent=first)["candidates"]]
+    assert second != first
+
+
+def test_recent_ids_reach_the_pick_request(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Bun."))))
+    m.match(brief="pizza", recent=["zeu", "nu-exista", "tare", "zeu"])
+    text = _sent_text(fake.calls[0])
+    assert "Shown to the last customers (most recent first): zeu, tare." in text  # unknown and repeated ids dropped
+    assert "recently shown song" in fake.calls[0]["system"]
+    fake.calls.clear()
+    m.match(brief="pizza")
+    assert "Shown to the last customers" not in _sent_text(fake.calls[0])
+
+
+def test_song_order_follows_the_shuffle(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Bun."))))
+    monkeypatch.setattr(ex.random, "shuffle", lambda xs: xs.reverse())  # stub: a known reorder
+    m.match(brief="pizza")
+    assert [s["song_id"] for s in _sent_songs(fake.calls[0])] == [s[0] for s in reversed(MADE_UP)]
+
+
+def test_song_order_changes_between_calls(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Bun."))))
+    ex.random.seed(7)
+    orders = set()
+    for _ in range(4):
+        m.match(brief="pizza")
+        orders.add(tuple(s["song_id"] for s in _sent_songs(fake.calls[-1])))
+    assert len(orders) > 1
