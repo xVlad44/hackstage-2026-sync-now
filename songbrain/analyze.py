@@ -2,6 +2,8 @@
 
     python -m songbrain.analyze <audio> --song-id <id> [--title T --artist A --lyrics lyrics.txt]
     python -m songbrain.analyze --all        # every data/songs/*/master.* that has no analysis.json yet
+    python -m songbrain.analyze --all --force-real   # re-analyse every song except generated ground truth
+    (--all reads "tempo_hint" from each song's meta.json; a single file takes --tempo-hint <bpm>)
 
 Pipeline: decode -> spectra -> beats and tempo -> bar phase (downbeats) -> per-bar features -> section boundaries
 (novelty on bar lines) -> section labels -> 4-bar phrases inside sections -> energy, moods, words.
@@ -29,8 +31,12 @@ from songbrain import lyrics as L
 LABELS = ("intro", "verse", "chorus", "bridge", "outro", "unknown")
 
 
-def analyze(audio_path, song_id, title="", artist="", lyrics=None) -> dict:
-    """The SongAnalysis dict for one recording. `lyrics` is the lyric text (not a path), used only for alignment."""
+def analyze(audio_path, song_id, title="", artist="", lyrics=None, tempo_hint=None) -> dict:
+    """The SongAnalysis dict for one recording. `lyrics` is the lyric text (not a path), used only for alignment.
+
+    `tempo_hint` (bpm, e.g. the published tempo) picks the octave of the detected tempo (x0.5, x1 or x2, whichever
+    is nearest the hint); the tempo itself still comes from the audio.
+    """
     path = to_abs(audio_path)
     y = F.load_audio(str(path))
     sp = F.compute_spectra(y)
@@ -42,9 +48,16 @@ def analyze(audio_path, song_id, title="", artist="", lyrics=None) -> dict:
     if grid["steady_share"] >= 0.5:
         tempo = round(F.grid_tempo(beats, grid), 2)
     check = F.tempo_evidence(sp, beats, steady=grid.get("line_share", 0.0) >= 0.5)
-    if check["halve"]:  # snare on every fourth detected beat: the tracker counted eighth notes
+    hint = float(tempo_hint) if tempo_hint else None
+    factor, why = F.choose_octave(tempo, check["halve"], hint)
+    check.update(detected_bpm=tempo, tempo_hint=hint, octave=factor, reason=why,
+                 action={0.5: "halved", 1.0: "kept", 2.0: "doubled"}[factor])
+    if factor == 0.5:  # every other beat; the phase that carries the kick and snare stays
         beats = beats[check["parity"]::2]
         tempo = round(tempo / 2.0, 2)
+    elif factor == 2.0:  # midpoints between beats (on the fitted grid, they are its half-period grid)
+        beats = F.double_beats(beats)
+        tempo = round(tempo * 2.0, 2)
     phase = F.downbeat_phase(sp, beats)
     downbeats = beats[phase::4] if len(beats) else beats
 
@@ -250,14 +263,27 @@ def write_analysis(analysis: dict, out_path: Path, force: bool = False) -> Path:
     return out_path
 
 
-def _run_one(audio: Path, song_id: str, title: str, artist: str, lyrics: str | None, force: bool) -> None:
+def _run_one(audio: Path, song_id: str, title: str, artist: str, lyrics: str | None, force: bool,
+             tempo_hint: float | None = None) -> None:
     t0 = time.perf_counter()
-    a = analyze(audio, song_id, title=title, artist=artist, lyrics=lyrics)
+    a = analyze(audio, song_id, title=title, artist=artist, lyrics=lyrics, tempo_hint=tempo_hint)
     out = write_analysis(a, data_dir() / "songs" / song_id / "analysis.json", force=force)
     chorus = [f"{s['start']:.1f}-{s['end']:.1f}" for s in a["sections"] if s["label"] == "chorus"]
-    print(f"{song_id}: {a['tempo_bpm']} bpm, {len(a['beats'])} beats, {len(a['phrases'])} phrases, "
+    tc = a["features"].get("tempo_check", {})
+    print(f"{song_id}: {a['tempo_bpm']} bpm ({tc.get('action')} from {tc.get('detected_bpm')}: {tc.get('reason')}; "
+          f"snare test {'halve' if tc.get('halve') else 'keep'}: {tc.get('snare_test')}), "
+          f"{len(a['beats'])} beats, {len(a['phrases'])} phrases, "
           f"sections {[s['label'] for s in a['sections']]}, chorus {chorus}, {len(a['words'])} words, "
           f"{time.perf_counter() - t0:.1f} s -> {to_rel(out)}")
+
+
+def _hint(value) -> float | None:
+    """A usable tempo hint (a positive number, also as a string in meta.json), else None."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v if np.isfinite(v) and v > 0 else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -268,14 +294,29 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--artist", default="")
     p.add_argument("--lyrics", help="a text file with the lyrics (used for word timing when ELEVENLABS_API_KEY is set)")
     p.add_argument("--all", action="store_true", help="analyse every data/songs/*/master.* without analysis.json")
+    p.add_argument("--force-real", action="store_true",
+                   help="with --all: re-analyse every song whose analysis.json is not ground truth")
     p.add_argument("--force", action="store_true", help="overwrite even a ground-truth analysis.json")
+    p.add_argument("--tempo-hint", type=float, help="published tempo in bpm: picks the octave (x0.5, x1, x2)")
     args = p.parse_args(argv)
+    if args.force_real and not args.all:
+        p.error("--force-real goes with --all")
 
     if args.all:
         for song_dir in sorted((data_dir() / "songs").glob("*/")):
             masters = sorted(song_dir.glob("master.*"))
-            if not masters or (song_dir / "analysis.json").exists():
+            existing = song_dir / "analysis.json"
+            if not masters:
                 continue
+            if existing.exists():
+                if not args.force_real:
+                    continue
+                try:
+                    if json.loads(existing.read_text()).get("ground_truth"):
+                        continue  # generated ground truth: never re-analysed
+                except ValueError:
+                    print(f"{song_dir.name}: analysis.json unreadable, left alone")
+                    continue
             meta = {}
             if (song_dir / "meta.json").exists():
                 try:
@@ -284,13 +325,15 @@ def main(argv: list[str] | None = None) -> int:
                     meta = {}
             lyr = song_dir / "lyrics.txt"
             _run_one(masters[0], song_dir.name, meta.get("title", ""), meta.get("artist", ""),
-                     lyr.read_text() if lyr.exists() else None, args.force)
+                     lyr.read_text() if lyr.exists() else None, args.force and not args.force_real,
+                     _hint(meta.get("tempo_hint")))
         return 0
 
     if not args.audio or not args.song_id:
         p.error("give <audio> and --song-id, or --all")
     lyrics = Path(args.lyrics).read_text() if args.lyrics else None
-    _run_one(Path(args.audio).resolve(), args.song_id, args.title, args.artist, lyrics, args.force)
+    _run_one(Path(args.audio).resolve(), args.song_id, args.title, args.artist, lyrics, args.force,
+             _hint(args.tempo_hint))
     return 0
 
 

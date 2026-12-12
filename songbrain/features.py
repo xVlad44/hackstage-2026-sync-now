@@ -342,8 +342,9 @@ def _lag_corr(v: np.ndarray, k: int) -> float:
 
 def tempo_evidence(sp: Spectra, beats: np.ndarray, steady: bool = True) -> dict:
     """Backbeat evidence on whether `beats` run at double the musical tempo (see the comment above)."""
-    out = {"snare_lag2": 0.0, "snare_lag4": 0.0, "snare_by_phase": [], "top_lead": 0.0, "acf_p": 0.0,
-           "acf_2p": 0.0, "steady": bool(steady), "halve": False, "parity": 0}
+    out = {"snare_lag2": 0.0, "snare_lag4": 0.0, "snare_by_phase": [], "kick_by_phase": [], "top_lead": 0.0,
+           "acf_p": 0.0, "acf_2p": 0.0, "steady": bool(steady), "halve": False, "parity": 0,
+           "snare_test": "not run: fewer than 64 beats"}
     beats = np.asarray(beats, dtype=float)
     if len(beats) < 64:
         return out
@@ -372,10 +373,54 @@ def tempo_evidence(sp: Spectra, beats: np.ndarray, steady: bool = True) -> dict:
 
     parity = int(np.argmax([np.sum((sv / (sv.max() + 1e-9) + kv / (kv.max() + 1e-9))[q::2]) for q in (0, 1)]))
     top_lead = float(srt[-1] - srt[-2])
+    km = np.array([kv[p::4].mean() for p in range(4)])
+    out["kick_by_phase"] = [round(float(x), 2) for x in km / (km.max() + 1e-12)]
+    out["snare_test"] = (f"lag4-lag2 {lag4 - lag2:+.3f} (halve needs >= {HALVE_LAG}), top phase lead {top_lead:.3f} "
+                         f"(needs >= {HALVE_TOP}), steady {bool(steady)}")
     out.update(snare_lag2=round(lag2, 3), snare_lag4=round(lag4, 3), snare_by_phase=[round(float(x), 2) for x in m],
                top_lead=round(top_lead, 3), acf_p=round(acf(lag), 3), acf_2p=round(acf(2 * lag), 3), parity=parity,
                halve=bool(steady and lag4 - lag2 >= HALVE_LAG and top_lead >= HALVE_TOP))
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Octave: which of x0.5, x1, x2 of the detected tempo the song gets. A tempo hint (a published bpm) only picks the
+# octave; the tempo itself always comes from the audio. Without a hint the tempo is kept in [OCTAVE_MIN, OCTAVE_MAX):
+# at or above OCTAVE_MAX it is halved, below OCTAVE_MIN doubled, and the snare test may halve only when the result
+# stays at or above OCTAVE_MIN. (The snare test is weak evidence on four-on-the-floor dance tracks: there it read
+# 100-138 bpm songs as double tempo; the floor is what stops those.)
+OCTAVE_MIN = 70.0
+OCTAVE_MAX = 160.0
+
+
+def choose_octave(detected: float, halve_test: bool, hint: float | None = None) -> tuple[float, str]:
+    """(factor 0.5 | 1.0 | 2.0, what decided it) for the detected tempo."""
+    if hint is not None and hint > 0 and detected > 0:
+        factor = min((0.5, 1.0, 2.0), key=lambda f: abs(np.log2(detected * f / hint)))
+        return factor, f"hint {hint:g} bpm"
+    if detected >= OCTAVE_MAX:
+        return 0.5, f"at or above {OCTAVE_MAX:g} bpm"
+    if 0 < detected < OCTAVE_MIN:
+        return 2.0, f"below {OCTAVE_MIN:g} bpm"
+    if halve_test:
+        if detected / 2.0 >= OCTAVE_MIN:
+            return 0.5, "snare on every fourth beat"
+        return 1.0, f"snare test said halve, but that would be below {OCTAVE_MIN:g} bpm"
+    return 1.0, "detected"
+
+
+def double_beats(beats: np.ndarray) -> np.ndarray:
+    """A beat between every two beats (several where the tracker missed one), so steady grids stay steady."""
+    b = np.asarray(beats, dtype=float)
+    if len(b) < 2:
+        return b
+    d = np.diff(b)
+    med = float(np.median(d))
+    out = [b[:1]]
+    for a, gap in zip(b[:-1], d):
+        parts = max(2, int(round(2.0 * gap / med)))  # a missed beat leaves a gap of two periods: four halves
+        out.append(a + gap * np.arange(1, parts + 1) / parts)
+    return np.concatenate(out)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
