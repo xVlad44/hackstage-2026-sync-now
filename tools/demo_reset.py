@@ -73,6 +73,32 @@ def scene_brand_notes() -> list[str]:
     return out
 
 
+def drop_blank_waiting() -> list[str]:
+    """Remove the seeded requests that wait for approval and have no montage, with their trail. The consoles show
+    such a request as a card with an empty clip frame (Vlad, 12 Dec 19:42: "this is blank"). The seed itself is
+    unchanged; only the reset drops them."""
+    import json
+    import sqlite3
+
+    gone: list[str] = []
+    conn = sqlite3.connect(store.db_path(), timeout=15)
+    try:
+        rows = conn.execute("SELECT sale_id, data FROM sales WHERE status = 'pending_approval'").fetchall()
+        for sale_id, data in rows:
+            try:
+                d = json.loads(data or "{}")
+            except ValueError:
+                continue
+            if d.get("seed") and not d.get("video_path"):
+                conn.execute("DELETE FROM sale_events WHERE sale_id = ?", (sale_id,))
+                conn.execute("DELETE FROM sales WHERE sale_id = ?", (sale_id,))
+                gone.append(sale_id)
+        conn.commit()
+    finally:
+        conn.close()
+    return gone
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="tools/demo_reset.py", description=__doc__.splitlines()[0])
     ap.add_argument("--yes", action="store_true", help="really do it (required unless --dry-run)")
@@ -121,6 +147,9 @@ def main(argv: list[str] | None = None) -> int:
     for s in made:
         print(f"seeded {s['sale_id']}  {s['status']:<16} {s['licence_id'] or '-':<14} "
               f"{s['price']['amount']:>5} EUR (example)  {s['customer_name']} / {s['song_id']}")
+    for sale_id in drop_blank_waiting():
+        print(f"removed {sale_id}: a waiting request with no montage shows as an empty card in both consoles; "
+              "run the betting scene for a waiting request with its montage")
     if not args.rules:
         for line in scene_brand_notes():
             print(f"note: {line}")
