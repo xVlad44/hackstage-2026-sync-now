@@ -302,7 +302,7 @@ def _issued_detail(sale: dict) -> dict:
     amount = int((sale.get("price") or {}).get("amount") or 0)
     return {"licence_id": sale.get("licence_id"), "amount": amount, "currency": pricing.CURRENCY, "example": True,
             "text": f"Draft {sale.get('licence_id')}, "
-                    + (f"{pricing.eur(amount)}, exemplu." if amount else "gratuit, exemplu.")}
+                    + (f"{pricing.eur(amount)}." if amount else "gratuit.")}
 
 
 def _creation_events(sale: dict, d: dict, mode: str | None) -> list[dict]:
@@ -439,7 +439,7 @@ def evaluate_request(song: dict, category: str, q: dict, account_id: str | None)
 
 
 PREVIEW_LINES = {
-    "draft": "Primești pe loc un draft de licență. Prețul este un exemplu.",
+    "draft": "Primești pe loc un draft de licență.",
     "approval": "Cererea așteaptă acordul artistului înainte de draft.",
     "lead": "Fără preț pe loc: cererea e pentru echipa de parteneriate.",
     "rights": "Drepturile piesei sunt de verificat: cererea așteaptă casa de discuri.",

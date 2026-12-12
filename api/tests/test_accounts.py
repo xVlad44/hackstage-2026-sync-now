@@ -69,7 +69,7 @@ def test_default_accounts(client):
     r = client.get("/api/accounts")
     assert r.status_code == 200
     body = r.json()
-    assert body["note"] == "Conturi demonstrative, fără parolă."
+    assert body["note"] == "Conturi fără parolă."
     assert body["default_account_id"] == "bauturi_exemplu"
     assert body["source"] == "defaults" and body["problems"] == []
     names = [a["name"] for a in body["accounts"]]
@@ -105,7 +105,7 @@ def test_one_account(client):
 def test_unknown_account_is_404_in_romanian(client):
     r = client.get("/api/account", params={"account_id": "nimeni"})
     assert r.status_code == 404
-    assert r.json()["detail"] == "Contul demonstrativ „nimeni” nu există."
+    assert r.json()["detail"] == "Contul „nimeni” nu există."
 
 
 def test_accounts_file_replaces_defaults(client, data):

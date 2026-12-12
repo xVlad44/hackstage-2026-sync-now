@@ -116,7 +116,7 @@ def test_quote_range_and_breakdown(client):
     assert 80 <= low < 200
     assert 1000 < high < 5000
     r = client.post("/api/quote", json={"customer_kind": "agency", "song_id": "t-hit", "use": {}}).json()
-    assert r["currency"] == "EUR" and r["label"].endswith("exemplu")
+    assert r["currency"] == "EUR" and r["label"].endswith(" EUR") and "exemplu" not in r["label"]
     assert [s["key"] for s in r["breakdown"]][:3] == ["base", "tier", "paid"]
     assert r["credit_required"] is False and r["credit_text"] is None
 
@@ -180,7 +180,7 @@ def test_licence_ids_increase_and_shape(client):
     assert [x["sale_id"] for x in listed] == [b["sale_id"], listed[1]["sale_id"], a["sale_id"]]
 
 
-SPLIT_NOTE = "Artistul este plătit din partea de master, după contractul lui cu casa de discuri. Împărțire exemplu."
+SPLIT_NOTE = "Artistul este plătit din partea de master, după contractul lui cu casa de discuri."
 
 
 def test_split_is_master_and_composition_half_and_half_by_default(client):
@@ -295,7 +295,7 @@ def test_licence_page(client):
     assert r.status_code == 200
     html = r.text
     low = html.lower()
-    assert "draft" in low and "exemplu" in low
+    assert "draft" in low and "exemplu" not in low and "demo" not in low
     assert "Cafeneaua &lt;Test&gt;" in html  # escaped
     assert "Piesa de test 0" in html and "Ton de probă" in html
     assert "Împărțire" in html and "50%" in html and "20%" not in html

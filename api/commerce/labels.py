@@ -237,7 +237,7 @@ SPLIT_PARTS: dict[str, str] = {
 OLD_SPLIT_PARTS: dict[str, str] = {"artist": "Artist"}
 # The order a split's parts are listed in (GET /api/summary "split_amounts" with old and new sales mixed).
 SPLIT_ORDER = ("master", "composition", "artist")
-SPLIT_NOTE = "Artistul este plătit din partea de master, după contractul lui cu casa de discuri. Împărțire exemplu."
+SPLIT_NOTE = "Artistul este plătit din partea de master, după contractul lui cu casa de discuri."
 
 
 def split_part_label(part: str) -> str:

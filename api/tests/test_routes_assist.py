@@ -270,7 +270,7 @@ def test_caption_errors(client, model, monkeypatch):
 
 def priced_answer(call: dict) -> dict:
     """An answer that repeats the example price the prompt gave, invents another one and claims a send."""
-    amount = re.search(r"(\d[\d.]*) EUR \(exemplu\), pentru aceeași folosire", call["content"][-1]["text"]).group(1)
+    amount = re.search(r"(\d[\d.]*) EUR, pentru aceeași folosire", call["content"][-1]["text"]).group(1)
     return {"summary": f"Festival Exemplu vrea piesa pentru o campanie globală plătită! Prețul ar fi 9.999 EUR. "
                        f"Pentru o folosire mai mică, prețul este {amount} EUR. Cererea a fost trimisă.",
             "points": ["Teritoriu: Global", "8 clipuri", "Buget peste 5.000 EUR", "12 luni", "TikTok, Instagram",
@@ -286,9 +286,10 @@ def test_lead_brief_for_a_lead(client, model):
     assert r.status_code == 200, r.text
     body = r.json()
     text = model.text()
-    amount = re.search(r"(\d[\d.]*) EUR \(exemplu\), pentru aceeași folosire", text).group(1)
+    amount = re.search(r"(\d[\d.]*) EUR, pentru aceeași folosire", text).group(1)
+    assert "EUR (exemplu)" not in text
     assert body["brief"]["summary"] == ("Festival Exemplu vrea piesa pentru o campanie globală plătită. Pentru o "
-                                        f"folosire mai mică, prețul este {amount} EUR (exemplu).")
+                                        f"folosire mai mică, prețul este {amount} EUR.")
     assert len(body["brief"]["points"]) == 5 and len(body["brief"]["questions"]) == 4
     assert body["note"] == "Rezumat pregătit pentru echipa de parteneriate. Nimic nu a fost trimis."
     assert body["written_by"] == "Claude"

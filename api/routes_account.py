@@ -20,7 +20,7 @@ def list_accounts() -> dict:
 def get_account(account_id: str | None = None) -> dict:
     found = accounts.find_account(account_id)
     if found is None:
-        raise HTTPException(404, f"Contul demonstrativ „{accounts._short(account_id)}” nu există.")
+        raise HTTPException(404, f"Contul „{accounts._short(account_id)}” nu există.")
     return found
 
 

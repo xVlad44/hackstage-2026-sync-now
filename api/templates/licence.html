@@ -77,11 +77,11 @@
   .disclaimer { font-weight: 600; }
 {% endblock %}
 {% block content %}
-<span class="chip">Draft · exemplu din demo</span>
+<span class="chip">Draft</span>
 <h1>Draft de licență pentru sincronizare</h1>
 <p class="num">{{ s.licence_id }}</p>
 <p><span class="tag" id="licence-status" data-status="{{ licence_status.status }}" role="status" aria-live="polite">{{ licence_status.label }}</span></p>
-{% if revoked_line %}<p class="lead">Emis pe {{ issued }}. {{ revoked_line }} Acesta este un draft dintr-o demonstrație SYNC NOW, nu o licență.</p>{% else %}<p class="lead">Emis pe {{ issued }}. Acesta este un draft dintr-o demonstrație SYNC NOW, nu o licență. Nu dă dreptul de a folosi piesa.</p>{% endif %}
+{% if revoked_line %}<p class="lead">Emis pe {{ issued }}. {{ revoked_line }} Acesta este un draft SYNC NOW, nu o licență.</p>{% else %}<p class="lead">Emis pe {{ issued }}. Acesta este un draft SYNC NOW, nu o licență. Nu dă dreptul de a folosi piesa.</p>{% endif %}
 
 <section aria-labelledby="h-cine">
   <h2 id="h-cine">Cine</h2>
@@ -128,13 +128,12 @@
 
 <section aria-labelledby="h-pret">
   <h2 id="h-pret">Preț</h2>
-  <div class="price"><span class="num">{{ price }}</span><span class="tag">exemplu</span></div>
+  <div class="price"><span class="num">{{ price }}</span></div>
   <p class="muted small">{{ price_note }} Nu s-a plătit nimic.</p>
 </section>
 
 <section aria-labelledby="h-reguli">
   <h2 id="h-reguli">Regulile artistului aplicate</h2>
-  <p class="muted small">Reguli exemplu pentru demo, nu pozițiile reale ale artistului.</p>
   <ul>
     {% for row in rules_rows %}<li>{{ row }}</li>{% endfor %}
   </ul>
@@ -144,7 +143,7 @@
 <section aria-labelledby="h-impartire">
   <h2 id="h-impartire">Împărțire</h2>
   <table>
-    <thead><tr><th>Parte</th><th class="r">Cotă</th><th class="r">Sumă, exemplu</th></tr></thead>
+    <thead><tr><th>Parte</th><th class="r">Cotă</th><th class="r">Sumă</th></tr></thead>
     <tbody>
       {% for r in split_rows %}
       <tr><td>{{ r.label }}</td><td class="r num">{{ r.pct }}</td><td class="r num">{{ r.amount }}</td></tr>
@@ -163,7 +162,7 @@
 </section>
 
 <section>
-  <p class="disclaimer">Acest document este un draft generat într-o demonstrație. Nu este o licență și nu acordă niciun drept de folosire a piesei.</p>
+  <p class="disclaimer">Acest document este un draft. Nu este o licență și nu acordă niciun drept de folosire a piesei.</p>
 </section>
 <script>
   (function () {

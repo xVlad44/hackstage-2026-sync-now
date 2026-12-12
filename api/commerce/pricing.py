@@ -156,8 +156,8 @@ def check_artist_price(value) -> int | None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or not ARTIST_PRICE_MIN <= value <= ARTIST_PRICE_MAX:
         raise QuoteError(f"Prețul artistului trebuie să fie un număr întreg de euro, de la {eur(ARTIST_PRICE_MIN)} "
-                         f"la {eur(ARTIST_PRICE_MAX)} (exemplu). Lasă câmpul gol ca piesa să revină la prețul "
-                         f"din grila de exemplu.")
+                         f"la {eur(ARTIST_PRICE_MAX)}. Lasă câmpul gol ca piesa să revină la prețul "
+                         f"din grila de prețuri.")
     return value
 
 
@@ -247,7 +247,7 @@ def quote(customer_kind: str, song: dict, use: dict | None) -> dict:
     if not priced:
         label = HANDOFF_QUOTE_LABEL
     else:
-        label = f"{eur(amount)}, exemplu" if amount else "Gratuit, exemplu"
+        label = eur(amount) if amount else "Gratuit"
 
     return {
         "example": True,
@@ -266,6 +266,6 @@ def quote(customer_kind: str, song: dict, use: dict | None) -> dict:
         "credit_text": credit,
         "price_source": "artist" if artist else "grid",
         "handoff": hand,
-        "note": ("Preț exemplu, pornind de la prețul stabilit de artist." if artist
-                 else "Preț exemplu, din grila de demonstrație."),
+        "note": ("Preț calculat pornind de la prețul stabilit de artist." if artist
+                 else "Preț calculat din grila de prețuri."),
     }

@@ -249,7 +249,7 @@ def nearest_self_service(use: dict, policy: dict | None = None) -> tuple[dict, l
 
 
 def example_line(sale: dict, song: dict | None) -> str | None:
-    """"480 EUR (exemplu), pentru aceeași folosire cu ..." when pricing can price the nearest self-service use;
+    """"480 EUR, pentru aceeași folosire cu ..." when pricing can price the nearest self-service use;
     None otherwise."""
     if song is None:
         return None
@@ -262,7 +262,7 @@ def example_line(sale: dict, song: dict | None) -> str | None:
         return None
     if not q.get("priced") or not q.get("amount"):
         return None
-    return f"{pricing.eur(int(q['amount']))} (exemplu), pentru aceeași folosire cu {', '.join(changed)}"
+    return f"{pricing.eur(int(q['amount']))}, pentru aceeași folosire cu {', '.join(changed)}"
 
 
 def lead_facts(sale: dict) -> dict:

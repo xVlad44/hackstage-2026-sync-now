@@ -76,7 +76,7 @@ p{margin:0}
 </head>
 <body>
 <main>
-<h1>Pagina e deschisă doar echipei demo</h1>
+<h1>Pagina e deschisă doar echipei SYNC NOW</h1>
 <p>Scanează codul de la masa SYNC NOW ca să încerci aplicația.</p>
 </main>
 </body>
@@ -125,7 +125,7 @@ async def access_gate(request: Request, call_next):
     if path.startswith(("/api/", "/media/")):
         return JSONResponse(
             status_code=403,
-            content={"error": "access_key_required", "message": "Pagina e deschisă doar echipei demo."},
+            content={"error": "access_key_required", "message": "Pagina e deschisă doar echipei SYNC NOW."},
         )
     return HTMLResponse(ACCESS_DENIED_PAGE, status_code=403)
 

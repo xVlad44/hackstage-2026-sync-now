@@ -160,7 +160,7 @@ def quoted(text: Any, limit: int) -> str:
 
 WORDS_RULE = (
     "Write in Romanian with correct diacritics (ă, â, î, ș, ț; ș and ț with a comma below). No exclamation marks, "
-    "no emoji. Say \"categorie\", never \"industrie\". Every price is an example (\"exemplu\"); a licence is a "
+    "no emoji. Say \"categorie\", never \"industrie\". A licence is a "
     "\"draft de licență\", never a valid licence; never say that anything was sent. Use only the facts given here: "
     "never invent facts about a brand, a product, a price, rights or an artist.\n"
 )
@@ -176,6 +176,8 @@ _VALID_LICENCE = (  # (pattern, replacement), the article first
 _SENT = re.compile(r"\btrimi[sș](ă|a|e|i)?\b", re.IGNORECASE)
 _SENTENCES = re.compile(r"(?<=[.?;])\s+")
 _AMOUNT = re.compile(r"(\d[\d.\s]*\d|\d)(?:,\d+)?\s*(?:EUR|€|euro)", re.IGNORECASE)
+# An "exemplu" tag a model may still put after an amount: "480 EUR (exemplu)", "480 EUR, exemplu", "(limită exemplu)".
+_EXAMPLE_MARK = re.compile(r"((?:EUR|€|euro))\s*(?:\(\s*(?:limită\s+)?exemplu\s*\)|,\s*exemplu\b)", re.IGNORECASE)
 
 
 def _cap(text: str, limit: int) -> str:
@@ -196,8 +198,8 @@ def _drop_sentences(text: str, bad) -> str:
 def clean_out(value: Any, limit: int, *, allowed_amounts: set[int] | None = None) -> str | None:
     """A model text as a screen may show it: whitespace collapsed, comma-below ș and ț, no emoji, no exclamation
     mark, "categorie" for "industrie", "draft de licență" for a valid licence, sentences that say something was
-    sent dropped; with `allowed_amounts`, sentences naming an EUR amount not in the facts dropped and the others
-    marked "(exemplu)". Capped at `limit`. None when nothing is left."""
+    sent dropped, an "exemplu" tag after an amount removed; with `allowed_amounts`, sentences naming an EUR amount
+    not in the facts dropped. Capped at `limit`. None when nothing is left."""
     if not isinstance(value, str):
         return None
     text = " ".join(value.split()).translate(_CEDILLA)
@@ -208,10 +210,10 @@ def clean_out(value: Any, limit: int, *, allowed_amounts: set[int] | None = None
     for pattern, replacement in _VALID_LICENCE:
         text = pattern.sub(replacement, text)
     text = _drop_sentences(text, lambda s: bool(_SENT.search(s)))
+    text = _EXAMPLE_MARK.sub(r"\1", text)
     if allowed_amounts is not None:
         text = _drop_sentences(text, lambda s: any(amount_value(m) not in allowed_amounts
                                                    for m in _AMOUNT.findall(s)))
-        text = " ".join(_mark_example(s) for s in _SENTENCES.split(text) if s)
     text = " ".join(text.replace(" .", ".").replace(" ,", ",").split())
     return _cap(text, limit) or None
 
@@ -224,13 +226,6 @@ def amount_value(digits: str) -> int:
 def amounts_in(text: str) -> set[int]:
     """Every EUR amount written in `text` (the facts a model may repeat)."""
     return {amount_value(m) for m in _AMOUNT.findall(text or "")}
-
-
-def _mark_example(sentence: str) -> str:
-    if not _AMOUNT.search(sentence) or "exempl" in sentence.lower():
-        return sentence
-    end = sentence[-1] if sentence[-1] in ".?;" else ""
-    return f"{sentence[:-1] if end else sentence} (exemplu){end}"
 
 
 def _strings(value: Any, limit: int, count: int, **kw) -> list[str]:
@@ -527,7 +522,7 @@ LEAD_SYSTEM = (
     "questions: up to four questions the team should ask the brand before it quotes, at most 20 words each, about "
     "what the facts leave open (for example the exact media budget, the dates, the markets, how the artist would "
     "appear). Never answer them yourself.\n"
-    "Name a price only when the facts give an example price; then say it is an example and for which smaller use "
+    "Name a price only when the facts give one for a smaller use; then say for which smaller use "
     "it was computed. Never invent a price, a fee, a discount or a date. Never say that anything was sent, agreed "
     "or approved.\n" + QUOTED_RULE + WORDS_RULE
 )
@@ -559,8 +554,8 @@ def lead_prompt(facts: dict) -> str:
         + (f". Tier: {facts['tier']}" if facts.get("tier") else "") + ".",
         "Use: " + "; ".join(facts.get("use_lines") or []) + ".",
         "Why it came to the team: " + ("; ".join(facts.get("reasons") or []) or "not recorded") + ".",
-        (f"Example price of the nearest use the app licenses on its own (an example, not a quote): {facts['example']}."
-         if facts.get("example") else "No example price could be computed for a smaller use: name no price."),
+        (f"Price of the nearest use the app licenses on its own (not a quote for this request): {facts['example']}."
+         if facts.get("example") else "No price could be computed for a smaller use: name no price."),
     ]
     return "\n".join(lines)
 

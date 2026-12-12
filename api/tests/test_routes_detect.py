@@ -96,7 +96,9 @@ def test_detect_finds_the_song_and_no_draft(client, data, clip):
     offer = body["offer"]
     assert offer["song_id"] == "piesa-doi" and offer["customer_kind"] == "local_brand"
     assert offer["example"] is True and isinstance(offer["total"], int) and offer["currency"] == "EUR"
-    assert offer["label"].endswith(", exemplu")
+    from api.commerce.pricing import eur
+    assert offer["label"] == eur(offer["total"])
+    assert "exemplu" not in offer["label"]
     assert list((data / "detect").iterdir()) == []  # the upload is deleted
 
 

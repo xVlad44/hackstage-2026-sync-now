@@ -180,7 +180,7 @@ does not reorder the songs. Which way the model is reached is set by `SYNC_NOW_L
   "use": {"platforms": ["tiktok", "instagram"], "paid": false, "territory": "RO", "videos": 1, "months": 12},
   "price": {"amount": 149, "currency": "EUR", "example": true},
   "split": {"master": 0.5, "composition": 0.5},
-  "split_note": "Artistul este plătit din partea de master, după contractul lui cu casa de discuri. Împărțire exemplu.",
+  "split_note": "Artistul este plătit din partea de master, după contractul lui cu casa de discuri.",
   "status": "draft_issued",
   "refusal_reason": null,
   "video_path": "renders/r_001.mp4"
@@ -200,7 +200,8 @@ part that is zero or absent, so old and new sales still add up to the example to
 
 `customer_kind` is `local_brand`, `festival_sponsor`, `creator_brand_deal` or `agency`. `status` is `draft_issued`,
 `refused` or `pending_approval`. A refusal carries the artist's rule in `refusal_reason`. `price.example` is always
-`true`: every price on screen is an example, and every licence page says "draft".
+`true`: the prices come from an example grid. Since 12 Dec 18:50 no text field carries the word "exemplu" (the
+screens no longer label prices); every licence page still says "draft".
 
 Since 12 Dec 13:25 a Sale also carries `pending_reason` (text while it waits for the artist's agreement, else null)
 and `decision` `{"by": "rules" | "label", "rule": "auto" | "approval" | "refused" | "brand_approved" |

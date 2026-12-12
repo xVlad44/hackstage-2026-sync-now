@@ -105,7 +105,7 @@ def _account(account_id: str | None) -> dict | None:
     found = accounts.find_account(str(account_id).strip())
     if found is None:
         raise HTTPException(422, detail={"error": "unknown_account",
-                                         "message": f"Contul demonstrativ „{accounts._short(account_id)}” nu "
+                                         "message": f"Contul „{accounts._short(account_id)}” nu "
                                                     f"există. Alege un cont din listă."})
     return found
 
@@ -201,7 +201,7 @@ def create_sale(body: SaleIn) -> dict:
         new = err.quote
         raise HTTPException(409, detail={
             "error": "price_changed",
-            "message": f"Prețul s-a schimbat între timp. Prețul nou este {pricing.eur(new['amount'])}, exemplu. "
+            "message": f"Prețul s-a schimbat între timp. Prețul nou este {pricing.eur(new['amount'])}. "
                        f"Verifică-l și cere din nou draftul de licență.",
             "quote": new}) from None
     return _one(sale)
@@ -460,8 +460,8 @@ def _how_issued(sale: dict, category_label: str) -> str:
 # The rights of the song, as the licence page says them ("Drepturile piesei: verificate").
 RIGHTS_WORDS = {"clear": "verificate", "to_check": "de verificat", "excluded": "scoasă din catalog"}
 # The sentence under the price, from where the price comes from. Always followed by "Nu s-a plătit nimic."
-PRICE_NOTES = {"artist": "Preț exemplu, pornind de la prețul stabilit de artist.",
-               "grid": "Preț exemplu, din grila de demonstrație."}
+PRICE_NOTES = {"artist": "Preț calculat pornind de la prețul stabilit de artist.",
+               "grid": "Preț calculat din grila de prețuri."}
 
 
 # The draft's term and status live in the store, so /api/detect can tell an active draft from an expired one.
@@ -502,7 +502,7 @@ def _licence_context(sale: dict, request: Request) -> dict[str, Any]:
         rules_rows.append(f"Cota artistului: {_pct(float(sale['split']['artist']))}.")
     if sale.get("price_source") == "artist" and sale.get("artist_price"):
         rules_rows.append(f"Preț de pornire stabilit de artist: {pricing.eur(int(sale['artist_price']))} "
-                          f"pentru un brand local (exemplu).")
+                          f"pentru un brand local.")
     rights = applied.get("rights", "clear")
     rules_rows.append(f"Drepturile piesei: {RIGHTS_WORDS.get(rights, labels.RIGHTS.get(rights, rights).lower())}.")
     if sale.get("credit_text"):

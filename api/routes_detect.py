@@ -134,7 +134,7 @@ def offer_for(match: dict, song: dict | None) -> dict | None:
             return None
         return {"song_id": match["song_id"], "customer_kind": OFFER_KIND, "total": int(q["amount"]),
                 "currency": q.get("currency", "EUR"), "example": True,
-                "label": q.get("label") or f"{q['amount']} {q.get('currency', 'EUR')}, exemplu"}
+                "label": q.get("label") or f"{q['amount']} {q.get('currency', 'EUR')}"}
     except Exception:  # noqa: BLE001
         log.warning("pricing failed for %s; no offer", match["song_id"], exc_info=True)
         return None

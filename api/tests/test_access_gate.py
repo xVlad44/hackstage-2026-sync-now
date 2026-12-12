@@ -35,7 +35,7 @@ def test_outside_visitor_needs_the_key(app, monkeypatch):
     assert r.json()["error"] == "access_key_required"
     page = c.get("/console")
     assert page.status_code == 403
-    assert "echipei demo" in page.text
+    assert "echipei SYNC NOW" in page.text and "demo" not in page.text.lower()
     assert c.put("/api/rules", json={"categories": {"alcohol": "auto"}}).status_code == 403
     assert c.get("/?k=alta-cheie").status_code == 403
 

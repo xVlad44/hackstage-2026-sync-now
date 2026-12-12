@@ -185,7 +185,8 @@ def test_quoted_total_must_match(client):
                                         "song_id": "t-ana", "use": {}, "quoted_total": q["amount"]})
     assert r.status_code == 409
     body = r.json()["detail"]
-    assert body["error"] == "price_changed" and "exemplu" in body["message"] and body["quote"]["amount"] != q["amount"]
+    assert body["error"] == "price_changed" and "exemplu" not in body["message"] and body["quote"]["amount"] != q["amount"]
+    assert f"Prețul nou este {body['quote']['label']}. Verifică-l" in body["message"]
     assert len(client.get("/api/sales").json()) == before  # nothing created
     assert sale(client, quoted_total="mult", code=422)["detail"]["error"] == "bad_request"
 
@@ -299,7 +300,8 @@ def test_options_expose_the_policy(client):
                                  {"id": "1000_5000", "label": "1.000–5.000 EUR"},
                                  {"id": "over_5000", "label": "Peste 5.000 EUR"}]
     pol = o["handoff_policy"]
-    assert pol["version"] and pol["note"] == "prag exemplu"
+    assert pol["version"] and pol["note"] == "pragul unei cereri directe"
+    assert pol["notes"].startswith("Ca la serviciile de licențiere existente,") and "exemplu" not in pol["notes"]
     ids = [t["id"] for t in pol["triggers"]]
     assert ids[-1] == "amount_ceiling" and set(ids) == {"territory_worldwide", "paid_budget_over_limit",
                                                        "videos_over_max", "artist_appears", "amount_ceiling"}
@@ -353,8 +355,8 @@ def test_policy_file_overrides_limits_and_a_bad_file_falls_back(client, data):
     assert pol["source"] == "file" and pol["version"].endswith("+local")
     q = _quote(client, use={"paid": True, "paid_budget": "1000_5000"})
     assert q["handoff"]["reason_ids"] == ["paid_budget_over_limit", "amount_ceiling"]
-    assert q["handoff"]["reasons"] == ["Buget de promovare peste 1.000 EUR (limită exemplu)",
-                                       "Prețul standard trece de 100 EUR (limită exemplu)"]
+    assert q["handoff"]["reasons"] == ["Buget de promovare peste 1.000 EUR",
+                                       "Prețul standard trece de 100 EUR"]
     (data / "handoff_policy.json").write_text(json.dumps({"limits": {"paid_budget_over_limit": 1234}}))
     pol = client.get("/api/options").json()["handoff_policy"]
     assert pol["source"] == "defaults" and "handoff_policy.json" in pol["problems"][0]
@@ -386,7 +388,7 @@ def test_outcome_preview_matches_the_sale(client):
     for (cat, song, use, want), prev in zip(cases, previews):
         assert prev["status"] == want and prev["line"]
         assert sale(client, category=cat, song=song, use=use)["status"] == status_of[want]
-    assert previews[0]["line"] == "Primești pe loc un draft de licență. Prețul este un exemplu."
+    assert previews[0]["line"] == "Primești pe loc un draft de licență."
     assert previews[2]["line"] == "Refuzat: artistul nu acceptă mesaje politice"
     assert _quote(client)["outcome_preview"] is None
 
@@ -397,7 +399,8 @@ def test_price_rules_and_words(client):
     from api.commerce import labels, pricing, store
     r = client.put("/api/rules/t-ana", json={"price_base": 5})
     msg = r.json()["detail"]["message"]
-    assert "20 EUR" in msg and "20.000 EUR" in msg and "exemplu" in msg and "gol" in msg and "null" not in msg
+    assert "20 EUR" in msg and "20.000 EUR" in msg and "exemplu" not in msg and "gol" in msg and "null" not in msg
+    assert msg.endswith("la 20.000 EUR. Lasă câmpul gol ca piesa să revină la prețul din grila de prețuri.")
     # a lead in a category that needs the artist's agreement says so
     lead = sale(client, category="betting", use={"territory": "worldwide"})
     assert lead["lead_reasons"][-1] == "Categoria cere și acordul artistului"
@@ -422,11 +425,12 @@ def test_price_rules_and_words(client):
     assert int(sale(client)["licence_id"].rsplit("-", 1)[1]) == int(last.rsplit("-", 1)[1]) + 1
     # the licence page: the price sentence follows the price source, no raw song id, the agreed words
     html = client.get(f"/licence/{sale(client)['licence_id']}").text
-    assert "Preț exemplu, pornind de la prețul stabilit de artist. Nu s-a plătit nimic." in html
-    assert "grila de demonstrație" not in html and "Cod piesă" not in html and "Tip de preț" in html
+    assert "Preț calculat pornind de la prețul stabilit de artist. Nu s-a plătit nimic." in html
+    assert "grila de prețuri" not in html and "Cod piesă" not in html and "Tip de preț" in html
     client.put("/api/rules/t-ana", json={"price_base": None})
     html = client.get(f"/licence/{sale(client, use={'videos': 2})['licence_id']}").text
-    assert "Preț exemplu, din grila de demonstrație. Nu s-a plătit nimic." in html and "2 clipuri" in html
+    assert "Preț calculat din grila de prețuri. Nu s-a plătit nimic." in html and "2 clipuri" in html
+    assert html.lower().count("exemplu") == html.lower().count("brand tastat exemplu") and "demonstrație" not in html and "Acesta este un draft SYNC NOW, nu o licență." in html
     assert labels.count_ro(1, "clip", "clipuri") == "1 clip" and labels.count_ro(20, "clip", "clipuri") == \
         "20 de clipuri" and labels.count_ro(101, "clip", "clipuri") == "101 clipuri"
     assert labels.CATEGORIES["other"][0] == "Altele" and labels.RIGHTS["excluded"] == "Scoasă din catalog"

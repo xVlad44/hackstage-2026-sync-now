@@ -226,8 +226,8 @@ LEAD_FACTS = {"brand": "Festival Exemplu", "brand_kind": "Sponsor de festival", 
               "category": "Băuturi răcoritoare (soft_drinks)", "rule_now": "Automat", "rule_then": None,
               "title": "Piesa de test", "artists": ["Ana Exemplu", "Ion Exemplu"], "tier": "Lansare nouă",
               "use_lines": ["platforms: TikTok", "territory: Global"],
-              "reasons": ["Folosire în toată lumea", "Buget de promovare peste 5.000 EUR (limită exemplu)"],
-              "example": "1.405 EUR (exemplu), pentru aceeași folosire cu Europa Centrală și de Est în loc de Global"}
+              "reasons": ["Folosire în toată lumea", "Buget de promovare peste 5.000 EUR"],
+              "example": "1.405 EUR, pentru aceeași folosire cu Europa Centrală și de Est în loc de Global"}
 
 
 def test_lead_prompt_has_the_facts():
@@ -236,7 +236,8 @@ def test_lead_prompt_has_the_facts():
     assert "The artist's rule for this category on this song: Automat." in prompt
     assert "credited artists: Ana Exemplu, Ion Exemplu. Tier: Lansare nouă." in prompt
     assert "Why it came to the team: Folosire în toată lumea; Buget de promovare peste 5.000 EUR" in prompt
-    assert "1.405 EUR (exemplu), pentru aceeași folosire" in prompt
+    assert "1.405 EUR, pentru aceeași folosire" in prompt
+    assert "(exemplu)" not in prompt and "example" not in prompt.lower()
     assert assist.amounts_in(prompt) == {5000, 1405}
     none = assist.lead_prompt({**LEAD_FACTS, "example": None, "rule_then": "Doar cu acord"})
     assert "name no price" in none and "(when the request came in: Doar cu acord)" in none
@@ -245,14 +246,14 @@ def test_lead_prompt_has_the_facts():
 def test_parse_lead_caps_and_drops_invented_prices_and_sent_claims():
     answer = json.dumps({
         "summary": "Festival Exemplu cere piesa pentru o campanie globală! Prețul ar fi 9.999 EUR. "
-                   "Pentru o folosire mai mică, prețul este 1.405 EUR. Cererea a fost trimisă artistului.",
+                   "Pentru o folosire mai mică, prețul este 1.405 EUR (exemplu). Cererea a fost trimisă artistului.",
         "points": [f"Punctul {i}" for i in range(8)] + ["y" * 400],
         "questions": ["Care e bugetul exact?", "Care e bugetul exact?", "Ce piețe?", "Ce date?", "Cum apare artistul?",
                       "A cincea?"],
     })
     out = assist.parse_lead(answer, {5000, 1405})
     assert out["summary"] == ("Festival Exemplu cere piesa pentru o campanie globală. Pentru o folosire mai mică, "
-                              "prețul este 1.405 EUR (exemplu).")
+                              "prețul este 1.405 EUR.")
     assert len(out["points"]) == 5 and out["questions"] == ["Care e bugetul exact?", "Ce piețe?", "Ce date?",
                                                              "Cum apare artistul?"]
     long = assist.parse_lead(json.dumps({"summary": "z " * 400, "points": ["y" * 400], "questions": []}), set())

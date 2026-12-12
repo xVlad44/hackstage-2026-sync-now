@@ -100,7 +100,9 @@ def test_trail_auto_issue(client):
     assert rule["detail"]["rule"] == "auto" and rule["detail"]["mode"] == "auto"
     assert "Automat" in rule["detail"]["text"]
     assert issued["label"] == "Draft emis" and issued["detail"]["licence_id"] == s["licence_id"]
-    assert issued["detail"]["example"] is True and "exemplu" in issued["detail"]["text"]
+    assert issued["detail"]["example"] is True and "exemplu" not in issued["detail"]["text"]
+    from api.commerce.pricing import eur
+    assert issued["detail"]["text"] == f"Draft {s['licence_id']}, {eur(issued['detail']['amount'])}."
     for e in got["events"]:
         assert set(e) == {"at", "kind", "label", "by", "detail"}
         no_forbidden(json.dumps(e, ensure_ascii=False))
@@ -407,13 +409,13 @@ def test_quote_handoff(client):
         return r.json()
 
     small = quote()
-    assert small["handoff"] == {"required": False, "reasons": [], "reason_ids": [], "note": "prag exemplu",
+    assert small["handoff"] == {"required": False, "reasons": [], "reason_ids": [], "note": "pragul unei cereri directe",
                                 "team": "echipa de parteneriate a casei de discuri",
                                 "policy_version": small["handoff"]["policy_version"]}
     big = quote(**BIG)
     assert big["handoff"]["required"] is True and big["handoff"]["reasons"] == ["Folosire în toată lumea"]
     assert big["handoff"]["reason_ids"] == ["territory_worldwide"]
-    assert big["handoff"]["note"] == "prag exemplu"
+    assert big["handoff"]["note"] == "pragul unei cereri directe"
     # every other field is still there
     for key in ["example", "customer_kind", "song_id", "use", "amount", "currency", "price", "standard_amount",
                 "label", "breakdown", "mode", "credit_required", "credit_text", "price_source", "note"]:
@@ -422,7 +424,7 @@ def test_quote_handoff(client):
     # above the threshold: the numbers stay, the label is the hand-off text, priced is false
     assert big["priced"] is False and big["label"] == "Fără preț pe loc: cerere pentru echipa de parteneriate"
     assert "EUR" not in big["label"] and isinstance(big["amount"], int) and big["price"]["amount"] == big["amount"]
-    assert small["priced"] is True and small["label"].endswith(", exemplu") and "EUR" in small["label"]
+    assert small["priced"] is True and small["label"].endswith(" EUR") and "exemplu" not in small["label"]
     assert quote(videos=8)["priced"] is False and quote(videos=5)["priced"] is True
     assert quote(artist_appears=True)["handoff"]["required"] is True
     assert quote(artist_appears=True)["use"]["artist_appears"] is True
@@ -445,7 +447,7 @@ def test_sale_becomes_lead(client):
     lead = s["events"][-1]
     assert lead["label"] == "Pregătită pentru echipa de parteneriate"
     assert lead["detail"]["team"] == "echipa de parteneriate a casei de discuri"
-    assert lead["detail"]["reasons"] == s["lead_reasons"] and lead["detail"]["note"] == "prag exemplu"
+    assert lead["detail"]["reasons"] == s["lead_reasons"] and lead["detail"]["note"] == "pragul unei cereri directe"
     assert "pregătită" in lead["detail"]["text"].lower()
     no_forbidden(json.dumps(s, ensure_ascii=False))
     assert [x["sale_id"] for x in client.get("/api/sales", params={"status": "lead"}).json()] == [s["sale_id"]]

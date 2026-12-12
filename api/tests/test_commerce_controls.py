@@ -371,7 +371,7 @@ def test_approved_brand_skips_approval(client):
     html = client.get(f"/licence/{s['licence_id']}").text
     assert ("Cum a fost emis: pe loc, pentru că brandul Crama Validată e validat pentru piesele lui Ton de probă; "
             "categoria alcool cere altfel acordul artistului.") in html
-    assert "Reguli exemplu pentru demo" in html
+    assert "Reguli exemplu pentru demo" not in html
     assert s["events"][2]["detail"]["text"] == \
         "Casa de discuri a validat brandul Crama Validată pentru piesele lui Ton de probă."
     # validated for Ton de probă only: on Șerban Probă's song it waits
@@ -416,7 +416,7 @@ def test_approve_issues_next_licence_id(client):
     assert client.get("/api/rules").json()["brands"] == []  # no remember_brand
     html = client.get("/licence/SN-2026-0003").text
     assert "după acordul dat de casa de discuri în numele artistului" in html
-    assert "după acordul artistului" not in html and "Reguli exemplu pentru demo" in html
+    assert "după acordul artistului" not in html and "Reguli exemplu pentru demo" not in html
     assert ("Doar cu acordul artistului: suplimente alimentare, slăbit și diete, alcool, tutun și vape, pariuri și "
             "jocuri de noroc, religie, cauze sociale și ONG-uri, criptomonede și investiții.") in html
     for word in FORBIDDEN:
@@ -593,7 +593,7 @@ def test_quote_with_artist_price(client):
                                         "category": "coffee", "song_id": "t-hit", "use": BASE_USE}).json()
     assert s["price"] == {"amount": 650, "currency": "EUR", "example": True}
     html = client.get(f"/licence/{s['licence_id']}").text
-    assert "Preț de pornire stabilit de artist: 300 EUR" in html and "exemplu" in html.lower()
+    assert "Preț de pornire stabilit de artist: 300 EUR pentru un brand local." in html and "exemplu" not in html.lower()
     for word in FORBIDDEN:
         assert word not in html.lower()
 

@@ -28,8 +28,8 @@ from . import labels
 POLICY_VERSION = "2026-12-12.2"
 POLICY_FILE = "handoff_policy.json"
 TEAM_LABEL = "echipa de parteneriate a casei de discuri"
-NOTE = "prag exemplu"
-POLICY_NOTE = ("Limite exemplu pentru demo. Ca la serviciile de licențiere existente, limitele privesc folosirea "
+NOTE = "pragul unei cereri directe"
+POLICY_NOTE = ("Ca la serviciile de licențiere existente, limitele privesc folosirea "
                "(bugetul de promovare, teritoriul, numărul de clipuri, artistul în reclamă); plafonul de preț de "
                "la final doar păzește ce poate purta un draft emis pe loc.")
 
@@ -80,7 +80,7 @@ TRIGGERS: tuple[Trigger, ...] = (
             lambda c, lim: "Folosire în toată lumea"),
     Trigger("paid_budget_over_limit", "Buget de promovare peste limită", 5000, "EUR",
             lambda c, lim: bool(c.use.get("paid")) and budget_floor(c.use.get("paid_budget")) >= lim,
-            lambda c, lim: f"Buget de promovare peste {_eur(lim)} (limită exemplu)",
+            lambda c, lim: f"Buget de promovare peste {_eur(lim)}",
             allowed_limits=tuple(t[2] for t in BUDGET_TIERS[1:])),
     Trigger("videos_over_max", "Mai multe clipuri decât într-o cerere directă", 5, "clipuri",
             lambda c, lim: int(c.use.get("videos") or 1) > lim,
@@ -91,7 +91,7 @@ TRIGGERS: tuple[Trigger, ...] = (
             lambda c, lim: "Artistul apare în campanie"),
     Trigger("amount_ceiling", "Preț standard peste limită", 2000, "EUR",
             lambda c, lim: c.standard is not None and c.standard > lim,
-            lambda c, lim: f"Prețul standard trece de {_eur(lim)} (limită exemplu)"),
+            lambda c, lim: f"Prețul standard trece de {_eur(lim)}"),
 )
 BY_ID = {t.id: t for t in TRIGGERS}
 

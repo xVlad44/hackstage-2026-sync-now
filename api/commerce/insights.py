@@ -60,7 +60,7 @@ def parse_since(value: str) -> datetime:
         else:
             d = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
-        raise BadSince(f"Parametrul since nu este o dată ISO: {value}. Exemplu: 2026-12-12T15:00:00+02:00.") from None
+        raise BadSince(f"Parametrul since nu este o dată ISO: {value}. Forma corectă: 2026-12-12T15:00:00+02:00.") from None
     return d if d.tzinfo else d.replace(tzinfo=_local_now().tzinfo)
 
 
