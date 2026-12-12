@@ -6,6 +6,7 @@ missing seat answers 503 naming it instead of stopping the server.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -172,6 +173,7 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
               category: str | None = None) -> dict:
     """Call the matcher with the category list and the songs shown by the last calls (`recent`), then remember
     this call's songs. The result always holds "detected_category" and "category_used"."""
+    started = time.time()
     categories = all_categories()
     category = known_category(category, categories)
     kwargs: dict[str, Any] = {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind,
@@ -190,7 +192,33 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
     if not isinstance(result.get("detected_category"), dict):
         result["detected_category"] = dict(NO_DETECTION)
     result.setdefault("category_used", category or result["detected_category"].get("id"))
+    log_match(brief, clip_path, customer_kind, category, recent, result, time.time() - started)
     return result
+
+
+def log_match(brief: str | None, clip_path: str | None, customer_kind: str, category: str | None,
+              recent: list[str], result: dict, elapsed: float) -> None:
+    """One line per pick in data/logs/match.jsonl (local only, like everything under data/), so a pick someone
+    calls wrong can be traced: what was asked, who picked, what came back. Never fails a request."""
+    try:
+        explain = result.get("explain") if isinstance(result.get("explain"), dict) else {}
+        line = {
+            "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "elapsed_s": round(elapsed, 2),
+            "brief": brief, "clip_path": clip_path, "customer_kind": customer_kind, "category_sent": category,
+            "category_used": result.get("category_used"), "detected_category": result.get("detected_category"),
+            "picked_by": explain.get("source") or "features", "backend": explain.get("backend"),
+            "saw_frames": explain.get("saw_frames"), "clip_summary": explain.get("clip_summary"),
+            "note": explain.get("note"), "recent": recent,
+            "candidates": [{"song_id": c.get("song_id"), "score": c.get("score"),
+                            "reason": (c.get("reasons") or [None])[0]}
+                           for c in result["candidates"] if isinstance(c, dict)],
+        }
+        folder = data_dir() / "logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / "match.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001  a log line must never break a pick
+        logging.getLogger("sync_now.api").warning("could not write the match log", exc_info=True)
 
 
 # ---------------------------------------------------------------- clips
