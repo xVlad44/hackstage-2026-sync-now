@@ -1,6 +1,14 @@
 /* "Ce piesă e în acest clip?" Only DESIGN.md tokens. The section is the one glass surface (cn-section in glass.css);
-   nothing inside it is a glass card, only glass pills (cn-btn, cn-tag). Motion: transform and opacity only, and
-   theme.css stops all of it under prefers-reduced-motion. Rules that override a shared class start with .fs. */
+   nothing inside it is a glass card, only glass pills (cn-btn, cn-tag). The primary action is the shell's
+   cn-btn--go. Motion: entrances use transform and opacity, the busy dot the shared sn-ring; theme.css stops all of it
+   under prefers-reduced-motion. Rules that override a shared class start with .fs. */
+
+/* the system's small label: 13px, sentence case, no tracking */
+.fs .cn-label {
+  font-size: 13px;
+  text-transform: none;
+  letter-spacing: 0;
+}
 
 /* ---------- layout: drop zone left, answer right; stacked when the section is narrow ---------- */
 
@@ -139,10 +147,52 @@
   color: var(--muted);
 }
 
-.fs-mock,
-.fs-index {
+.fs-mock {
   padding-top: 12px;
   border-top: 1px solid var(--line);
+}
+
+/* "Pentru echipa tehnică": the recognition's status, closed by default */
+.fs-tech {
+  border-top: 1px solid var(--line);
+}
+.fs-tech__sum {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--touch);
+  font-size: 14px;
+  color: var(--muted);
+  list-style: none;
+  cursor: pointer;
+  border-radius: var(--radius-chip);
+}
+.fs-tech__sum::-webkit-details-marker {
+  display: none;
+}
+.fs-tech__sum::marker {
+  content: '';
+}
+.fs-tech__sum::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: translateY(-2px) rotate(45deg);
+}
+.fs-tech[open] .fs-tech__sum::after {
+  transform: translateY(2px) rotate(-135deg);
+}
+.fs-tech__sum:hover {
+  color: var(--ink);
+}
+.fs-tech__sum:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.fs-tech .fs-index {
+  padding-bottom: 4px;
 }
 
 .fs-mock {
@@ -182,16 +232,7 @@
   height: 8px;
   border-radius: 50%;
   background: var(--a);
-}
-
-.fs-busy::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 2px solid var(--a);
-  border-radius: inherit;
-  opacity: 0;
-  animation: fs-ring 1.4s var(--ease-out) infinite;
+  animation: sn-ring 1.4s ease-out infinite;
 }
 
 .fs-drop__icon .fs-busy {
@@ -364,9 +405,10 @@
   overflow-wrap: anywhere;
 }
 
+/* a neutral note: the ink rule, never the error tone */
 .fs-other {
   padding: 8px 0 8px 12px;
-  border-left: 2px solid var(--a);
+  border-left: 2px solid var(--ink);
   font-size: 14px;
 }
 
@@ -388,26 +430,12 @@
 }
 
 .fs-fact dt {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 13px;
   color: var(--muted);
 }
 
 .fs-fact dd {
   margin: 0;
-}
-
-.fs-span {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 8px;
-}
-
-.fs-w {
-  font-size: 15px;
-  color: var(--muted);
 }
 
 .fs-t {
@@ -502,16 +530,10 @@
   white-space: nowrap;
 }
 
-.fs .fs-primary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: auto;
-  min-height: var(--touch);
-  padding: 0 22px;
-  border: 1px solid transparent;
-  font: 600 15px/1.2 var(--body);
+.fs-whose {
+  margin-top: 2px;
+  padding-left: 16px;
+  font-size: 14px;
 }
 
 .fs-offer {
@@ -521,7 +543,7 @@
   align-self: stretch;
   gap: 8px;
   padding: 18px 20px;
-  border: 1px solid var(--a);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
   animation: sn-pop 0.6s var(--spring) backwards;
 }
@@ -547,11 +569,9 @@
   letter-spacing: -0.01em;
 }
 
-.fs .fs-linkbtn {
-  display: inline-flex;
-  align-items: center;
+.fs-offer__stay {
   margin-top: 4px;
-  text-decoration: none;
+  font-size: 14px;
 }
 
 /* ---------- narrow: the phone at 390 ---------- */
@@ -587,23 +607,12 @@
     grid-column: 1 / -1;
   }
 
-  .fs .fs-primary {
+  .fs-drafts .cn-btn--go {
     width: 100%;
   }
 }
 
 /* ---------- keyframes ---------- */
-
-@keyframes fs-ring {
-  from {
-    opacity: 0.6;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(3);
-  }
-}
 
 @keyframes fs-slide {
   from {

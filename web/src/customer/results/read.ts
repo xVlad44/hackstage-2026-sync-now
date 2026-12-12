@@ -39,6 +39,8 @@ export interface CategoryView {
   /** True while the customer has to choose before going on to the price. */
   needsChoice: boolean
   askReason: 'low_confidence' | 'no_signal' | null
+  /** What the doubt rests on: the customer's words, the clip, or nothing said. */
+  askBasis: 'words' | 'clip' | null
   suggestions: Choice[]
   all: Choice[]
   /** A saved rehearsal run: its words must not read as worked out now. */
@@ -98,8 +100,10 @@ export function readCategory(meta: MatchMeta | null, category: string | null, ca
   const nothingTold = inForce === 'other' && detectedId !== 'other'
   const needsChoice = who !== 'customer' && (confirm?.needed === true || !inForce || nothingTold)
   const reason = confirm ? confirm.reason : null
+  const basis = confirm ? confirm.basis : null
 
   return {
+    askBasis: basis === 'words' || basis === 'clip' ? basis : null,
     inForce,
     label: inForce ? labelOf(inForce) : null,
     who,

@@ -1,22 +1,34 @@
-// The rules of one song (or of the whole catalogue) as a kanban board: one lane per mode, one card per industry.
-// A card moves by dragging it with a mouse or pen to another lane (Pointer Events and lane rectangles, no HTML5
-// drag and drop, no library) or, since dragging must never be the only way (WCAG 2.5.7), by a click, a tap or
+// The rules of one song (or of all of one artist's songs) as a kanban board: one lane per mode, one card per
+// category. A card moves by dragging it with a mouse or pen to another lane (Pointer Events and lane rectangles, no
+// HTML5 drag and drop, no library) or, since dragging must never be the only way (WCAG 2.5.7), by a click, a tap or
 // Enter that opens the "Mută la" choices (arrow keys pick, Escape closes). A finger never starts a drag, so the
 // page still scrolls under it. Moves are optimistic: the card sits in its new lane at once and goes back if the
-// save fails (the page's message line says why). "Diferă pe piese" holds industries that differ from song to song;
-// it is not a drop target. Styles in artist.css (ac-lanes, ac-lane, ac-card, ac-move, ac-ghost).
+// save fails (the page's message line says why). A board for many songs asks first, inside the card, naming how
+// many songs change ("confirmMove"). "Diferă pe piese" holds categories that differ from song to song; it sits
+// under the three lanes (the board never jumps from three to four columns), each card says how the songs divide,
+// and it is not a drop target. On a phone a lane shows its first six cards and "Arată toate". Styles in
+// artist.css (ac-lanes, ac-lane, ac-card, ac-move, ac-ask, ac-ghost).
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { MODES } from "../artistData";
 import type { Category, Mode } from "../artistData";
-import { Dot } from "./parts";
+import { Mark } from "./parts";
 
 type LaneId = Mode | "mixed";
 
 /** How far (px) a pressed card must travel before it lifts: a shorter press is a click. */
 const DRAG_START = 6;
+/** On a phone a lane shows this many cards until "Arată toate" (CSS hides the rest at 900px and below). */
+export const LANE_PREVIEW = 6;
+
+/** What the board asks before a move that changes many songs. */
+export interface MoveQuestion {
+  title: string;
+  text: string | null;
+  yes: string;
+}
 
 interface Props {
   /** The song the board shows, or "all": a move still being saved belongs to it. */
@@ -26,6 +38,12 @@ interface Props {
   modeOf: (cat: string) => LaneId;
   /** Saves the move. Resolves false when the save failed; the page has already said why. */
   onMove: (cat: string, mode: Mode) => Promise<boolean>;
+  /** A question to answer before the move, or null to move at once. */
+  confirmMove?: (cat: Category, to: Mode, from: LaneId) => MoveQuestion | null;
+  /** Under a card in "Diferă pe piese": how the songs divide ("10 pe Doar cu acord, 2 pe Automat"). */
+  splitOf?: (cat: string) => string | null;
+  /** True while a drag, an open "Mută la" or a question is on the board: the page then waits to re-read the rules. */
+  onHold?: (held: boolean) => void;
 }
 
 interface Press {
@@ -46,6 +64,12 @@ interface Lifted {
   w: number;
 }
 
+interface Asking {
+  cat: Category;
+  to: Mode;
+  q: MoveQuestion;
+}
+
 interface FocusAsk {
   cat: string;
   n: number;
@@ -53,14 +77,14 @@ interface FocusAsk {
   ifLost?: boolean;
   /** where the lifted copy was let go: the card flies from there to its place */
   fly?: DOMRect | null;
-  /** the first "Mută la" choice instead of the card */
+  /** the first "Mută la" choice (or the question's first button) instead of the card */
   choice?: boolean;
 }
 
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 const cardSel = (cat: string) => `[data-cat="${CSS.escape(cat)}"]`;
 
-export function Board({ scope, label, cats, modeOf, onMove }: Props) {
+export function Board({ scope, label, cats, modeOf, onMove, confirmMove, splitOf, onHold }: Props) {
   const boardRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
@@ -72,17 +96,26 @@ export function Board({ scope, label, cats, modeOf, onMove }: Props) {
 
   const [saving, setSaving] = useState<Record<string, { mode: Mode; n: number }>>({});
   const [open, setOpen] = useState<string | null>(null);
+  const [asking, setAsking] = useState<Asking | null>(null);
   const [lifted, setLifted] = useState<Lifted | null>(null);
   const [over, setOver] = useState<Mode | null>(null);
   const [focusAsk, setFocusAsk] = useState<FocusAsk | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [recent, setRecent] = useState<string | null>(null);
 
   const keyOf = (cat: string) => `${scope}\u0000${cat}`;
   const modeNow = (cat: string): LaneId => saving[keyOf(cat)]?.mode ?? modeOf(cat);
   const ask = (a: Omit<FocusAsk, "n">) => setFocusAsk({ ...a, n: ++seq.current });
 
-  const lanes: { id: LaneId; label: string; cats: Category[] }[] = MODES.map((m) => ({ id: m.id, label: m.label, cats: cats.filter((c) => modeNow(c.id) === m.id) }));
+  const lanes: { id: Mode; label: string; cats: Category[] }[] = MODES.map((m) => ({ id: m.id, label: m.label, cats: cats.filter((c) => modeNow(c.id) === m.id) }));
   const mixed = cats.filter((c) => modeNow(c.id) === "mixed");
-  if (mixed.length) lanes.push({ id: "mixed", label: "Diferă pe piese", cats: mixed });
+
+  // the page waits to re-read the rules while something is open or lifted here
+  const held = open !== null || asking !== null || lifted !== null;
+  useEffect(() => {
+    onHold?.(held);
+  }, [held, onHold]);
+  useEffect(() => () => onHold?.(false), [onHold]);
 
   /* ---------- moving ---------- */
 
@@ -91,6 +124,8 @@ export function Board({ scope, label, cats, modeOf, onMove }: Props) {
     const n = ++seq.current;
     setSaving((s) => ({ ...s, [key]: { mode: to, n } }));
     setOpen(null);
+    setAsking(null);
+    setRecent(cat.id);
     ask({ cat: cat.id, fly });
     const ok = await onMove(cat.id, to);
     // the rules are read again by now: the card stays (saved) or goes back (refused); a later move of the same card wins
@@ -103,11 +138,29 @@ export function Board({ scope, label, cats, modeOf, onMove }: Props) {
     if (!ok) ask({ cat: cat.id, ifLost: true });
   };
 
+  /** A move from a click, a key or a drop: asks first when the page wants it to. */
+  const tryMove = (cat: Category, to: Mode, from: LaneId, fly: DOMRect | null) => {
+    const q = confirmMove?.(cat, to, from) ?? null;
+    if (!q) {
+      void move(cat, to, fly);
+      return;
+    }
+    setOpen(null);
+    setRecent(cat.id);
+    setAsking({ cat, to, q });
+    ask({ cat: cat.id, choice: true });
+  };
+
+  const cancelAsk = (cat: string) => {
+    setAsking(null);
+    ask({ cat });
+  };
+
   // focus follows the card into its new lane; after a drag the card flies from where it was let go
   useLayoutEffect(() => {
     if (!focusAsk) return;
     const li = boardRef.current?.querySelector<HTMLElement>(cardSel(focusAsk.cat));
-    const target = li?.querySelector<HTMLButtonElement>(focusAsk.choice ? ".ac-move-btn" : ".ac-card-main");
+    const target = li?.querySelector<HTMLButtonElement>(focusAsk.choice ? ".ac-move-btn, .ac-ask-yes" : ".ac-card-main");
     if (!li || !target) return;
     const active = document.activeElement;
     if (focusAsk.ifLost && active && active !== document.body) return;
@@ -125,6 +178,11 @@ export function Board({ scope, label, cats, modeOf, onMove }: Props) {
 
   const toggle = (cat: string) => {
     if (swallowClick.current) return;
+    if (asking?.cat.id === cat) {
+      cancelAsk(cat);
+      return;
+    }
+    setAsking(null);
     if (open === cat) {
       setOpen(null);
       return;
@@ -138,14 +196,14 @@ export function Board({ scope, label, cats, modeOf, onMove }: Props) {
     ask({ cat });
   };
 
-  const onChoicesKey = (e: ReactKeyboardEvent<HTMLDivElement>, cat: string) => {
+  const onChoicesKey = (e: ReactKeyboardEvent<HTMLDivElement>, cat: string, onEscape: (cat: string) => void) => {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      close(cat);
+      onEscape(cat);
       return;
     }
-    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>(".ac-move-btn"));
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>(".ac-move-btn, .ac-ask .btn"));
     if (!items.length) return;
     const i = items.findIndex((b) => b === document.activeElement);
     let next: number;
@@ -158,7 +216,7 @@ export function Board({ scope, label, cats, modeOf, onMove }: Props) {
     items[next]?.focus();
   };
 
-  // a press anywhere outside the open card closes its choices
+  // a press anywhere outside the open card closes its choices (a question stays until it is answered)
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
@@ -216,6 +274,7 @@ export function Board({ scope, label, cats, modeOf, onMove }: Props) {
         if (Math.hypot(ev.clientX - p.x0, ev.clientY - p.y0) < DRAG_START) return;
         p.started = true;
         setOpen(null);
+        setAsking(null);
         setLifted({ cat: p.cat, from: p.from, w: p.w });
         document.documentElement.classList.add("ac-grabbing");
         window.getSelection()?.removeAllRanges();
@@ -229,7 +288,7 @@ export function Board({ scope, label, cats, modeOf, onMove }: Props) {
       const to = p.started ? dropTarget(laneAt(ev.clientX, ev.clientY), p.from) : null;
       const at = p.started ? (ghostRef.current?.getBoundingClientRect() ?? null) : null;
       stop();
-      if (to) void move(p.cat, to, at);
+      if (to) tryMove(p.cat, to, p.from, at);
     };
 
     const onCancel = (ev: PointerEvent) => {
@@ -286,9 +345,11 @@ export function Board({ scope, label, cats, modeOf, onMove }: Props) {
     if (lifted) placeGhost();
   }, [lifted]);
 
-  // another song (or the catalogue) on the board: nothing stays open or lifted; leaving the page ends a drag
+  // another song (or all songs) on the board: nothing stays open, asked or lifted; leaving the page ends a drag
   useEffect(() => {
     setOpen(null);
+    setAsking(null);
+    setExpanded({});
     stopPress.current?.();
   }, [scope]);
   useEffect(() => () => stopPress.current?.(), []);
@@ -300,63 +361,115 @@ export function Board({ scope, label, cats, modeOf, onMove }: Props) {
     const c = ["ac-lane", `ac-lane--${id}`];
     if (lifted && id !== "mixed" && id !== lifted.from) c.push("is-target");
     if (over === id) c.push("is-over");
+    if (expanded[id]) c.push("is-all");
     return c.join(" ");
   };
 
+  const card = (c: Category, laneId: LaneId, laneLabel: string) => {
+    const isOpen = open === c.id;
+    const question = asking?.cat.id === c.id ? asking : null;
+    const split = laneId === "mixed" ? (splitOf?.(c.id) ?? null) : null;
+    const cls = ["ac-card"];
+    if (isOpen || question) cls.push("is-open");
+    if (lifted?.cat.id === c.id) cls.push("is-lifted");
+    if (recent === c.id) cls.push("is-kept");
+    const panelId = `ac-move-${scope}-${c.id}`;
+    return (
+      <li key={c.id} data-cat={c.id} className={cls.join(" ")}>
+        <button
+          type="button"
+          className="ac-card-main"
+          aria-label={`${c.label}, ${laneLabel}${split ? ` (${split})` : ""}. Mută`}
+          aria-expanded={isOpen || question !== null}
+          aria-controls={isOpen || question ? panelId : undefined}
+          onPointerDown={(e) => onCardPointerDown(e, c, laneId)}
+          onClick={() => toggle(c.id)}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            if (question) {
+              e.preventDefault();
+              cancelAsk(c.id);
+            } else if (isOpen) {
+              e.preventDefault();
+              setOpen(null);
+            }
+          }}
+        >
+          <span className="ac-grip" aria-hidden="true" />
+          <span className="ac-card-text">
+            <span className="ac-card-label">{c.label}</span>
+            {split && <span className="ac-card-sub">{split}</span>}
+          </span>
+        </button>
+        {isOpen && !question && (
+          <div id={panelId} className="ac-move" role="group" aria-label={`Mută ${c.label} la`} onKeyDown={(e) => onChoicesKey(e, c.id, close)}>
+            <div className="ac-move-head">
+              <span className="ac-move-title">Mută la</span>
+              <button type="button" className="ac-x" aria-label="Închide" onClick={() => close(c.id)}>
+                ×
+              </button>
+            </div>
+            {MODES.filter((m) => m.id !== laneId).map((m) => (
+              <button key={m.id} type="button" className="ac-move-btn" onClick={() => tryMove(c, m.id, laneId, null)}>
+                <Mark mode={m.id} /> {m.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {question && (
+          <div
+            id={panelId}
+            className="ac-ask"
+            role="group"
+            aria-label={question.q.title}
+            aria-describedby={question.q.text ? `${panelId}-text` : undefined}
+            onKeyDown={(e) => onChoicesKey(e, c.id, cancelAsk)}
+          >
+            <p className="ac-ask-title">{question.q.title}</p>
+            {question.q.text && (
+              <p id={`${panelId}-text`} className="ac-ask-text">
+                {question.q.text}
+              </p>
+            )}
+            <div className="ac-ask-btns">
+              <button type="button" className="btn btn-primary ac-ask-yes" onClick={() => void move(c, question.to, null)}>
+                {question.q.yes}
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => cancelAsk(c.id)}>
+                Renunță
+              </button>
+            </div>
+          </div>
+        )}
+      </li>
+    );
+  };
+
+  const more = (id: LaneId, n: number) =>
+    n > LANE_PREVIEW && (
+      <button
+        type="button"
+        className="ac-lane-more"
+        aria-expanded={expanded[id] === true}
+        onClick={() => setExpanded((x) => ({ ...x, [id]: !x[id] }))}
+      >
+        {expanded[id] ? `Arată doar primele ${LANE_PREVIEW}` : `Arată toate cele ${n}`}
+      </button>
+    );
+
   return (
     <div className="ac-board">
-      <div ref={boardRef} className={`${lanes.length > 3 ? "ac-lanes ac-lanes--4" : "ac-lanes"}${dragging ? " is-dragging" : ""}`} role="group" aria-label={`Industriile pentru ${label}`}>
+      <div ref={boardRef} className={`ac-lanes${dragging ? " is-dragging" : ""}`} role="group" aria-label={`Categoriile pentru ${label}`}>
         {lanes.map((lane) => (
           <div key={lane.id} data-lane={lane.id} className={laneClass(lane.id)}>
-            <h3 className="ac-h3 ac-lane-head" id={`ac-lane-${lane.id}`}>
-              <Dot mode={lane.id} /> {lane.label} <span className="ac-count">{lane.cats.length}</span>
+            <h3 className="ac-h3 ac-lane-head" id={`ac-lane-${scope}-${lane.id}`}>
+              <Mark mode={lane.id} /> {lane.label} <span className="ac-count">{lane.cats.length}</span>
             </h3>
-            <ul className="ac-lane-list" aria-labelledby={`ac-lane-${lane.id}`}>
-              {lane.cats.map((c) => {
-                const isOpen = open === c.id;
-                const cls = ["ac-card"];
-                if (isOpen) cls.push("is-open");
-                if (lifted?.cat.id === c.id) cls.push("is-lifted");
-                return (
-                  <li key={c.id} data-cat={c.id} className={cls.join(" ")}>
-                    <button
-                      type="button"
-                      className="ac-card-main"
-                      aria-label={`${c.label}, ${lane.label}. Mută`}
-                      aria-expanded={isOpen}
-                      aria-controls={isOpen ? `ac-move-${c.id}` : undefined}
-                      onPointerDown={(e) => onCardPointerDown(e, c, lane.id)}
-                      onClick={() => toggle(c.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape" && isOpen) {
-                          e.preventDefault();
-                          setOpen(null);
-                        }
-                      }}
-                    >
-                      <span className="ac-grip" aria-hidden="true" />
-                      <span className="ac-card-label">{c.label}</span>
-                    </button>
-                    {isOpen && (
-                      <div id={`ac-move-${c.id}`} className="ac-move" role="group" aria-label={`Mută ${c.label} la`} onKeyDown={(e) => onChoicesKey(e, c.id)}>
-                        <div className="ac-move-head">
-                          <span className="ac-move-title">Mută la</span>
-                          <button type="button" className="ac-x" aria-label="Închide" onClick={() => close(c.id)}>
-                            ×
-                          </button>
-                        </div>
-                        {MODES.filter((m) => m.id !== lane.id).map((m) => (
-                          <button key={m.id} type="button" className="ac-move-btn" onClick={() => void move(c, m.id, null)}>
-                            <Dot mode={m.id} /> {m.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-              {lane.cats.length === 0 && <li className="ac-empty ac-lane-empty">Nicio industrie.</li>}
+            <ul className="ac-lane-list" aria-labelledby={`ac-lane-${scope}-${lane.id}`}>
+              {lane.cats.map((c) => card(c, lane.id, lane.label))}
+              {lane.cats.length === 0 && <li className="ac-empty ac-lane-empty">Nicio categorie.</li>}
             </ul>
+            {more(lane.id, lane.cats.length)}
             {over === lane.id && (
               <span className="ac-lane-drop" aria-hidden="true">
                 Lasă aici
@@ -364,8 +477,23 @@ export function Board({ scope, label, cats, modeOf, onMove }: Props) {
             )}
           </div>
         ))}
+        {mixed.length > 0 && (
+          <div data-lane="mixed" className={laneClass("mixed")}>
+            <h3 className="ac-h3 ac-lane-head" id={`ac-lane-${scope}-mixed`}>
+              <Mark mode="mixed" /> Diferă pe piese <span className="ac-count">{mixed.length}</span>
+            </h3>
+            <p className="ac-lane-note">Categorii unde piesele tale au reguli diferite. Mutarea de aici le aduce pe toate la aceeași regulă.</p>
+            <ul className="ac-lane-list" aria-labelledby={`ac-lane-${scope}-mixed`}>
+              {mixed.map((c) => card(c, "mixed", "Diferă pe piese"))}
+            </ul>
+            {more("mixed", mixed.length)}
+          </div>
+        )}
       </div>
-      <p className="ac-muted ac-board-hint">Apasă pe un card ca să-l muți, sau trage-l cu mouse-ul în altă coloană.</p>
+      <p className="ac-muted ac-board-hint">
+        <span className="ac-hint-fine">Apasă pe un card ca să-l muți, sau trage-l cu mouse-ul în altă coloană.</span>
+        <span className="ac-hint-touch">Apasă pe un card ca să-l muți.</span>
+      </p>
       {lifted &&
         createPortal(
           <div ref={ghostRef} className="ac-ghost" style={{ width: lifted.w }} aria-hidden="true">

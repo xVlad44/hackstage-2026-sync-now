@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import importlib
+import logging
 import threading
 import time
 import uuid
@@ -18,6 +19,48 @@ from common.paths import to_abs
 
 DEFAULT_OUTPUT = {"width": 1080, "height": 1920, "fps": 30}
 MAX_WORKERS = 3
+
+log = logging.getLogger("sync_now.jobs")
+
+# ------------------------------------------------------------------------------------- errors a person may read
+#
+# Every failure that can reach a screen carries a stable "error" code, a Romanian "message" that says what to do
+# next, and "detail": the technical text (also written to the log), which is never put into "message".
+
+MESSAGES: dict[str, str] = {
+    "clip_too_short": "Clipul e prea scurt pentru această piesă. Filmează cel puțin 5 secunde sau alege un clip "
+                      "pregătit.",
+    "clip_missing": "Nu mai găsim clipul. Încarcă-l din nou sau alege un clip pregătit.",
+    "cut_failed": "Nu am putut tăia piesa pentru montaj. Alege altă piesă din listă.",
+    "render_failed": "Nu am putut face montajul cu această piesă. Încearcă altă piesă sau alege un clip pregătit.",
+    "explain_failed": "Explicațiile modelului nu au venit; rămân motivele din măsurători.",
+    "seat_match": "Nu am putut alege piesele acum. Încearcă din nou peste câteva secunde.",
+    "seat_render": "Nu putem face montajul acum. Încearcă din nou peste câteva secunde.",
+    "seat_other": "Serverul nu este gata acum. Încearcă din nou peste câteva secunde.",
+}
+
+
+def seat_message(seat: str) -> str:
+    """The Romanian message for a seat that is missing or failed (the 503 answer)."""
+    if seat.startswith("songbrain."):
+        return MESSAGES["seat_match"]
+    if seat.startswith(("sync.", "cutter.")):
+        return MESSAGES["seat_render"]
+    return MESSAGES["seat_other"]
+
+
+def render_failure(stage: str, technical: str) -> dict[str, str]:
+    """{"error", "message", "detail"} for a render job that failed at `stage` ("cut" or "render")."""
+    low = technical.lower()
+    if "shorter than one bar" in low or "not enough footage" in low:
+        code = "clip_too_short"
+    elif "clip not found" in low:
+        code = "clip_missing"
+    elif stage == "cut":
+        code = "cut_failed"
+    else:
+        code = "render_failed"
+    return {"error": code, "message": MESSAGES[code], "detail": technical[:600]}
 
 
 class SeatUnavailable(Exception):
@@ -90,7 +133,9 @@ class JobStore:
             "duration": None,
             "shots": [],
             "elapsed_s": None,
-            "error": None,
+            "error": None,  # on failure: a stable code (render_failure); "message" is what the phone shows
+            "message": None,
+            "detail": None,
             "clip_path": clip_path,
             "song_id": cut.get("song_id"),
             "submitted_at": time.time(),
@@ -108,12 +153,14 @@ class JobStore:
         job_id = request["job_id"]
         t0 = time.perf_counter()
         self._update(job_id, status="running", started_at=time.time())
+        stage = "cut"
         try:
             cut = request["cut"]
             audio = cut.get("audio_path")
             if not audio or not to_abs(audio).exists():
                 # Match returns CutSpecs from choose_cut, which carry no wav yet.
                 request["cut"] = call_seat("cutter.cut", "render_cut", cut)
+            stage = "render"
             result = call_seat("sync.render", "render", request)
             if not isinstance(result, dict):
                 raise SeatUnavailable("sync.render.render", f"returned {type(result).__name__}, not a dict")
@@ -121,18 +168,16 @@ class JobStore:
             fields = {k: v for k, v in result.items() if k != "job_id"}
             fields["status"] = status
             fields.setdefault("elapsed_s", round(time.perf_counter() - t0, 3))
-            if status == "failed" and not fields.get("error"):
-                fields["error"] = "sync.render.render reported failed without an error"
+            if status == "failed":
+                technical = str(fields.get("error") or "sync.render.render reported failed without an error")
+                log.warning("render %s failed: %s", job_id, technical)
+                fields.update(render_failure("render", technical))
             self._update(job_id, **fields)
-        except SeatUnavailable as exc:
-            self._update(job_id, status="failed", error=str(exc), elapsed_s=round(time.perf_counter() - t0, 3))
         except Exception as exc:  # noqa: BLE001 - a job never takes the server down
-            self._update(
-                job_id,
-                status="failed",
-                error=f"{type(exc).__name__}: {exc}",
-                elapsed_s=round(time.perf_counter() - t0, 3),
-            )
+            technical = str(exc) if isinstance(exc, SeatUnavailable) else f"{type(exc).__name__}: {exc}"
+            log.warning("render %s failed at the %s: %s", job_id, stage, technical)
+            self._update(job_id, status="failed", elapsed_s=round(time.perf_counter() - t0, 3),
+                         **render_failure(stage, technical))
         finally:
             self._update(job_id, finished_at=time.time())
 
@@ -219,7 +264,10 @@ class ExplainStore:
             fields = {k: v for k, v in result.items() if k not in ("explain_id", "status")}
             fields["status"] = "done"
         except Exception as exc:  # noqa: BLE001 - an explanation never takes the server down
-            fields = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"[:300]}
+            technical = f"{type(exc).__name__}: {exc}"[:300]
+            log.warning("explanation %s failed: %s", explain_id, technical)
+            fields = {"status": "failed", "error": "explain_failed", "message": MESSAGES["explain_failed"],
+                      "detail": technical}
         with self._lock:
             if explain_id in self._items:
                 self._items[explain_id].update(fields, finished_at=time.time())

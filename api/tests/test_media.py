@@ -289,7 +289,10 @@ def test_render_job_error_lands_in_job(client, seats):
                                               "cut": make_cut("demo-02")}).json()["job_id"]
     job = wait_job(client, job_id)
     assert job["status"] == "failed"
-    assert "sync.render.render" in job["error"] and "encoder exploded" in job["error"]
+    assert job["error"] == "render_failed"  # a stable code
+    assert job["message"] == ("Nu am putut face montajul cu această piesă. Încearcă altă piesă sau alege un clip "
+                              "pregătit.")
+    assert "sync.render.render" in job["detail"] and "encoder exploded" in job["detail"]  # technical: detail only
     assert job["video_url"] is None
 
 
@@ -381,7 +384,8 @@ def test_explain_failure_is_reported_not_raised(client, seats):
     seats.explain_hook = boom
     body = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": "agency"}).json()
     rec = wait_explain(client, body["explain_id"])
-    assert rec["status"] == "failed" and "model down" in rec["error"]
+    assert rec["status"] == "failed" and rec["error"] == "explain_failed" and "model down" in rec["detail"]
+    assert "model down" not in rec["message"] and "RuntimeError" not in rec["message"]
     for c in body["candidates"]:
         wait_job(client, c["job_id"])
 
@@ -463,11 +467,14 @@ def test_fields_exist_even_when_the_matcher_gives_none(client, seats):
     r = client.post("/api/match", json={"brief": "x", "customer_kind": "agency"}).json()
     assert r["detected_category"] == {"id": None, "label": None, "source": None, "confidence": None, "why": None}
     assert r["category_used"] == "other" and r["category_conflict"] is None  # never null: nothing told, ask
-    assert r["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": []}
-    assert r["picked_by"] == "features" and r["picked_by_label"] == "Ales după măsurători audio"
+    assert r["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": [], "basis": "none"}
+    assert r["picked_by"] == "features" and r["picked_by_label"] == "Piese alese după măsurători audio"
+    assert r["pinned_label"] is None and r["clip_trimmed_to_s"] is None
+    assert [(c["reason_main"], c["reasons_more"]) for c in r["candidates"]] == [("test", [])] * 3
     r = client.post("/api/match", json={"brief": "x", "customer_kind": "agency", "category": "tech"}).json()
     assert r["category_used"] == "tech"  # the request's category
-    assert r["category_confirm"] == {"needed": False, "reason": None, "suggestions": []}  # the customer chose it
+    assert r["category_confirm"] == {"needed": False, "reason": None, "suggestions": [],
+                                     "basis": "none"}  # the customer chose it
 
 
 @pytest.mark.parametrize("kind, passed", [("local_brand", "local_brand"), ("pirate", "pirate"),
@@ -623,3 +630,143 @@ def test_a_named_preloaded_clip_of_real_footage_is_shown_to_the_picker_and_a_tes
 
     assert "un_singur_cadru.mp4" in rm.STAND_IN_CLIPS and "trei_cadre.mp4" in rm.STAND_IN_CLIPS
     assert "doza_de_suc.mp4" not in rm.STAND_IN_CLIPS
+
+
+# ---------------------------------------------------------------- judges, 12 Dec: errors a person reads
+
+
+def _romanian_error(body: dict, code: str) -> None:
+    assert body["error"] == code and isinstance(body["message"], str) and body["message"].endswith(".")
+    for english in ("the ", " is ", "not ", "send ", "Error", "ffprobe", "Traceback", "!"):
+        assert english not in body["message"], body["message"]
+    assert "detail" in body
+
+
+def test_an_unreadable_upload_says_what_to_do_in_romanian(client, data, tmp_path):
+    junk = tmp_path / "junk.mp4"
+    junk.write_bytes(b"not a video at all")
+    r = upload(client, junk)
+    assert r.status_code == 422
+    body = r.json()
+    _romanian_error(body, "unreadable_video")
+    assert body["message"] == "Nu am putut citi fișierul. Filmează din nou sau alege un clip pregătit."
+    assert "ffprobe" in body["detail"]  # the technical text is kept, apart
+    body = client.post("/api/clips", files={"other": ("a.mp4", b"x", "video/mp4")}).json()
+    _romanian_error(body, "no_file")
+    empty = tmp_path / "empty.mp4"
+    empty.write_bytes(b"")
+    _romanian_error(upload(client, empty).json(), "empty_file")
+
+
+def test_every_media_error_carries_a_code_a_romanian_message_and_the_detail(client, seats):
+    cases = [
+        (client.post("/api/match", json={"customer_kind": "agency"}), 422, "nothing_to_match"),
+        (client.post("/api/match", json={"clip_id": "c_missing"}), 404, "clip_not_found"),
+        (client.post("/api/match", json={"clip_id": "../x"}), 400, "bad_clip_id"),
+        (client.post("/api/match", json={"clip_path": "../etc/passwd"}), 400, "bad_clip_path"),
+        (client.post("/api/match-and-render", json={"brief": "x", "preloaded": "nu-exista"}), 404,
+         "preloaded_not_found"),
+        (client.post("/api/render", json={"cut": make_cut("d")}), 422, "no_clip"),
+        (client.get("/api/jobs/r_nope"), 404, "job_not_found"),
+        (client.get("/api/explain/x_nope"), 404, "explain_not_found"),
+        (client.get("/media/renders/none.mp4"), 404, "not_found"),
+    ]
+    for r, status, code in cases:
+        assert r.status_code == status, (code, r.text)
+        _romanian_error(r.json(), code)
+
+
+def test_a_missing_seat_answers_in_romanian(client, seats, monkeypatch):
+    def broken(**kwargs):
+        raise ValueError("no songs analysed")
+
+    monkeypatch.setattr(sys.modules["songbrain.match"], "match", broken)
+    body = client.post("/api/match", json={"brief": "x"}).json()
+    _romanian_error(body, "seat_unavailable")
+    assert body["message"] == "Nu am putut alege piesele acum. Încearcă din nou peste câteva secunde."
+    assert "no songs analysed" in body["detail"] and body["seat"] == "songbrain.match.match"
+
+
+def test_render_failures_get_a_code_and_never_show_the_exception(client, seats):
+    import subprocess as sp
+
+    def short(job):
+        return {"job_id": job["job_id"], "status": "failed", "video_path": None, "duration": None, "shots": [],
+                "elapsed_s": 0.1, "error": "ValueError: clip is 1.00 s, shorter than one bar (2.40 s) of the cut"}
+
+    seats.render_hook = None
+    sys.modules["sync.render"].render = short
+    job = wait_job(client, client.post("/api/render", json={"clip_path": "clips/preloaded/a_first.mp4",
+                                                            "cut": make_cut("demo-01")}).json()["job_id"])
+    assert job["error"] == "clip_too_short" and "shorter than one bar" in job["detail"]
+    assert job["message"].startswith("Clipul e prea scurt")
+
+    def cut_breaks(cut):
+        raise sp.CalledProcessError(1, ["ffmpeg", "-i", "x"])
+
+    sys.modules["cutter.cut"].render_cut = cut_breaks
+    job = wait_job(client, client.post("/api/render", json={"clip_path": "clips/preloaded/a_first.mp4",
+                                                            "cut": make_cut("demo-02")}).json()["job_id"])
+    assert job["status"] == "failed" and job["error"] == "cut_failed"
+    assert "CalledProcessError" in job["detail"] and "CalledProcessError" not in job["message"]
+    assert job["message"] == "Nu am putut tăia piesa pentru montaj. Alege altă piesă din listă."
+
+
+# ---------------------------------------------------------------- pre-loaded clips: real footage first
+
+
+def test_preloaded_clips_say_which_are_stand_ins_and_list_real_footage_first(client, data, tiny_video):
+    shutil.copy(tiny_video, data / "clips/preloaded/trei_cadre.mp4")  # named as the generator names it
+    shutil.copy(tiny_video, data / "clips/preloaded/0_copie.mp4")  # same bytes as a generated test clip
+    shutil.copy(tiny_video, data / "clips/test_short_portrait.mp4")
+    real = data / "clips/preloaded/doza.mp4"
+    subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x288:rate=30:duration=1",
+                    "-pix_fmt", "yuv420p", "-y", str(real)], check=True)  # other bytes: counts as footage
+    clips = client.get("/api/preloaded-clips").json()["clips"]
+    # a_first and b_second hold the same bytes as data/clips/test_short_portrait.mp4 here: stand-ins too
+    assert [(c["file"], c["stand_in"]) for c in clips] == [
+        ("doza.mp4", False), ("0_copie.mp4", True), ("a_first.mp4", True), ("b_second.mp4", True),
+        ("trei_cadre.mp4", True)]
+
+
+def test_a_named_stand_in_is_not_shown_to_the_picker(client, seats, data, tiny_video):
+    shutil.copy(tiny_video, data / "clips/preloaded/un_singur_cadru.mp4")
+    body = client.post("/api/match-and-render", json={"brief": "x", "preloaded": "un_singur_cadru"}).json()
+    assert seats.calls["match"][-1]["clip_path"] is None and body["clip_path"].endswith("un_singur_cadru.mp4")
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+# ---------------------------------------------------------------- the first 15 s of a long clip
+
+
+@pytest.fixture(scope="session")
+def long_video(tmp_path_factory) -> Path:
+    out = tmp_path_factory.mktemp("long") / "long.mp4"
+    subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=96x160:rate=10:duration=22",
+                    "-pix_fmt", "yuv420p", "-g", "10", "-y", str(out)], check=True)
+    return out
+
+
+def test_a_long_clip_is_cut_to_its_first_15_seconds_and_says_so(client, seats, data, long_video):
+    from api import routes_media as rm
+
+    assert rm.MAX_CLIP_S == 15.0
+    up = upload(client, long_video).json()
+    assert up["duration"] > 20 and up["clip_trimmed_to_s"] == 15.0
+    body = client.post("/api/match", json={"clip_id": up["clip_id"]}).json()
+    assert body["clip_trimmed_to_s"] == 15.0
+    call = seats.calls["match"][-1]
+    assert call["clip_path"].startswith("clips/trimmed/") and call["clip_length"] <= 15.05
+    assert rm.probe_duration(data / call["clip_path"]) <= 15.5
+    body = client.post("/api/match-and-render", json={"clip_id": up["clip_id"]}).json()
+    assert body["clip_trimmed_to_s"] == 15.0 and body["clip_path"] == up["clip_path"]  # the clip as sent
+    jobs = [wait_job(client, c["job_id"]) for c in body["candidates"]]
+    assert {j["clip_path"] for j in jobs} == {call["clip_path"]}  # the renders use the first 15 s
+    assert len(list((data / "clips/trimmed").iterdir())) == 1  # made once, reused
+    r = client.post("/api/render", json={"clip_id": up["clip_id"], "cut": make_cut("demo-01")}).json()
+    assert r["clip_trimmed_to_s"] == 15.0
+    wait_job(client, r["job_id"])
+    short = upload(client, data / "clips/preloaded/a_first.mp4").json()
+    assert short["clip_trimmed_to_s"] is None
+    assert client.post("/api/match", json={"clip_id": short["clip_id"]}).json()["clip_trimmed_to_s"] is None

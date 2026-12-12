@@ -81,7 +81,7 @@
 <h1>Draft de licență pentru sincronizare</h1>
 <p class="num">{{ s.licence_id }}</p>
 <p><span class="tag" id="licence-status" data-status="{{ licence_status.status }}" role="status" aria-live="polite">{{ licence_status.label }}</span></p>
-<p class="lead">Emis pe {{ issued }}. Acesta este un draft dintr-o demonstrație SYNC NOW, nu o licență. Nu dă dreptul de a folosi piesa.</p>
+{% if revoked_line %}<p class="lead">Emis pe {{ issued }}. {{ revoked_line }} Acesta este un draft dintr-o demonstrație SYNC NOW, nu o licență.</p>{% else %}<p class="lead">Emis pe {{ issued }}. Acesta este un draft dintr-o demonstrație SYNC NOW, nu o licență. Nu dă dreptul de a folosi piesa.</p>{% endif %}
 
 <section aria-labelledby="h-cine">
   <h2 id="h-cine">Cine</h2>
@@ -97,7 +97,6 @@
   <dl>
     <dt>Titlu</dt><dd>{{ s.song_title }}</dd>
     <dt>Artist</dt><dd>{{ s.artist or "—" }}</dd>
-    <dt>Cod piesă</dt><dd class="num">{{ s.song_id }}</dd>
   </dl>
 </section>
 
@@ -108,7 +107,7 @@
     <dt>Difuzare</dt><dd>{{ paid_label }}</dd>
     <dt>Teritoriu</dt><dd>{{ territory }}</dd>
     <dt>Clipuri</dt><dd>{{ videos_label }}</dd>
-    <dt>Ofertă</dt><dd>{{ mode_label }}</dd>
+    <dt>Tip de preț</dt><dd>{{ mode_label }}</dd>
   </dl>
 </section>
 
@@ -120,7 +119,7 @@
 <section aria-labelledby="h-pret">
   <h2 id="h-pret">Preț</h2>
   <div class="price"><span class="num">{{ price }}</span><span class="tag">exemplu</span></div>
-  <p class="muted small">Preț de exemplu, calculat dintr-o grilă de demonstrație. Nu s-a plătit nimic.</p>
+  <p class="muted small">{{ price_note }} Nu s-a plătit nimic.</p>
 </section>
 
 <section aria-labelledby="h-reguli">

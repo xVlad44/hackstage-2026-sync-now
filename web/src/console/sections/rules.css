@@ -1,6 +1,6 @@
 /* Artists' rules and brands (console). Tokens from theme.css only. The section itself is the glass surface
    (cn-section, glass.css); inside it only pills are glass (segments, inputs, buttons), never a card. Motion: the
-   segments lift and recoil like every pill, a saving dot sends out a ring. Transform and opacity only; theme.css
+   segments lift and recoil like every pill, a saving dot sends out the shared ring (glass.css sn-ring); theme.css
    stops all of it under prefers-reduced-motion. */
 
 .ru-section {
@@ -14,6 +14,13 @@
 .ru-section h2:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 4px;
+}
+
+/* the system's small label: 13px, sentence case, no tracking */
+.ru-section .cn-label {
+  font-size: 13px;
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 /* ---------- shapes: the modes told apart without colour ---------- */
@@ -65,25 +72,7 @@
   border-radius: 50%;
   background: var(--a);
   vertical-align: middle;
-}
-.ru-busy::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 2px solid var(--a);
-  animation: ru-ring 1.4s var(--ease-out) infinite;
-}
-
-@keyframes ru-ring {
-  from {
-    transform: scale(1);
-    opacity: 0.8;
-  }
-  to {
-    transform: scale(2.8);
-    opacity: 0;
-  }
+  animation: sn-ring 1.4s ease-out infinite;
 }
 
 .ru-loading {
@@ -112,7 +101,8 @@
   max-width: 72ch;
 }
 
-/* a message that says something did not work: words first, a cobalt rule beside them */
+/* a message that says something did not work: the system's error tone (cobalt, as the customer's error notice),
+   words first. A neutral note never uses it. */
 .ru-msg {
   display: block;
   margin-top: 6px;
@@ -207,7 +197,7 @@
 }
 
 /* sizes here because the customer's flow.css (which sizes .input) is not always loaded in the console;
-   glass.css gives .input its glass */
+   glass.css gives .input its glass. Every input here carries .input: search and price alike. */
 .ru-input {
   width: 100%;
   min-height: var(--touch);
@@ -223,51 +213,10 @@
   color: var(--muted);
 }
 
-.ru-select-wrap {
-  position: relative;
-  display: block;
-}
-.ru-select {
-  -webkit-appearance: none;
-  appearance: none;
-  padding-right: 40px;
-  cursor: pointer;
-  text-overflow: ellipsis;
-}
-.ru-select-wrap::after {
-  content: '';
-  position: absolute;
-  right: 18px;
-  top: 50%;
-  width: 8px;
-  height: 8px;
-  margin-top: -6px;
-  border-right: 2px solid var(--ink);
-  border-bottom: 2px solid var(--ink);
-  transform: rotate(45deg);
-  pointer-events: none;
-}
-.ru-select:disabled {
+/* the select is the shell's (console.css .cn-select: glass pill, ink chevron) */
+.ru-select select:disabled {
   color: var(--muted);
   cursor: default;
-}
-
-/* the main action of a row: cobalt (DESIGN.md: the primary action) */
-:root .cn-btn.ru-primary {
-  background: var(--a);
-  border-color: var(--a);
-  color: var(--btn-ink);
-}
-:root .cn-btn.ru-primary::before {
-  display: none;
-}
-:root .cn-btn.ru-primary:disabled {
-  background: var(--panel);
-  border-color: var(--line);
-  color: var(--muted);
-}
-.ru-primary .ru-busy {
-  margin-right: 6px;
 }
 
 /* ---------- legend, tools, bulk row ---------- */
@@ -318,18 +267,28 @@
 .ru-bulk__intro {
   flex: 1 1 100%;
 }
-.ru-bulk .ru-select {
+.ru-bulk .ru-select select {
   min-width: 240px;
 }
 .ru-confirm {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 8px 16px;
   max-width: 100%;
 }
-.ru-confirm p {
-  font-weight: 600;
+.ru-confirm__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 60ch;
+}
+.ru-confirm__lose {
+  font-size: 14px;
+}
+.ru-apply .ru-busy {
+  margin-right: 6px;
 }
 .ru-confirm__btns {
   display: flex;
@@ -370,11 +329,9 @@
 }
 
 .ru-grid thead th {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.3;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--muted);
   vertical-align: bottom;
 }
@@ -390,9 +347,8 @@
 .ru-th-sub {
   display: block;
   margin-top: 2px;
-  font-size: 12px;
-  letter-spacing: 0;
-  text-transform: none;
+  font-size: 13px;
+  font-weight: 400;
 }
 
 .ru-grid tbody th {
@@ -541,7 +497,9 @@
   .ru-field--grow {
     flex: 1 1 100%;
   }
-  .ru-bulk .ru-select {
+  .ru-bulk .ru-select,
+  .ru-bulk .ru-select select {
+    width: 100%;
     min-width: 0;
   }
   .ru-tools .cn-btn,
@@ -576,5 +534,76 @@
   .ru-grid .ru-song {
     width: 124px;
     min-width: 112px;
+  }
+}
+
+/* ---------- the undo toast: one glass notice at the foot of the screen (it sits on body, not in a section) ---------- */
+
+.ru-toast {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 24px;
+  margin: 0 auto;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  width: max-content;
+  max-width: min(640px, calc(100vw - 32px));
+  padding: 12px 12px 12px 20px;
+  color: var(--ink);
+  background: linear-gradient(135deg, var(--glass-1), var(--glass-2)), var(--panel);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: 22px;
+  box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
+  animation: sn-pop 0.5s var(--spring) backwards;
+}
+.ru-toast:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.ru-toast__text {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.35;
+}
+.ru-toast__act {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.ru-toast__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ru-toast__btn[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+.ru-toast__hint {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .ru-toast {
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+    width: auto;
+    max-width: none;
+    padding: 12px 12px 12px 16px;
+  }
+  .ru-toast__act {
+    width: 100%;
+    justify-content: space-between;
   }
 }

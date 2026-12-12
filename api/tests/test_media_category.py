@@ -29,9 +29,16 @@ pytestmark = pytest.mark.skipif(FFMPEG is None, reason="ffmpeg not on PATH")
 SONGS = [("s-warm", 90.0, 0.45, ["warm", "easy"]), ("s-calm", 80.0, 0.3, ["calm", "soft"]),
          ("s-fast", 140.0, 0.85, ["energetic"]), ("s-mid", 110.0, 0.6, ["bright", "happy"])]
 NOT_NEEDED = {"needed": False, "reason": None, "suggestions": []}
-NO_SIGNAL = {"needed": True, "reason": "no_signal", "suggestions": []}
-PICKED_BY = {"model": "Ales de model", "features": "Ales după măsurători audio",
-             "pin": "O rulare salvată din repetiție"}
+NO_SIGNAL = {"needed": True, "reason": "no_signal", "suggestions": [], "basis": "none"}
+PICKED_BY = {"model": "Piese alese de Claude, din cuvintele tale",
+             "model_clip": "Piese alese de Claude, din cadrele clipului",
+             "model_both": "Piese alese de Claude, din cuvintele tale și din cadrele clipului",
+             "features": "Piese alese după măsurători audio",
+             "pin": "Piese alese de Claude la repetiție. Tăierea și montajul se fac acum."}
+
+
+def not_needed(basis: str) -> dict:
+    return {**NOT_NEEDED, "basis": basis}
 
 
 @pytest.fixture(scope="session")
@@ -194,7 +201,7 @@ def both(client: TestClient, ask: dict) -> list[dict]:
 def test_no_category_works_with_a_brief_and_with_a_clip(client, seats, extra):
     for body in both(client, {"brief": "ofertă la espresso și cappuccino", "customer_kind": "local_brand", **extra}):
         assert body["category_used"] == "coffee" and body["detected_category"]["source"] == "words"
-        assert body["category_confirm"] == NOT_NEEDED and body["category_conflict"] is None
+        assert body["category_confirm"] == not_needed("words") and body["category_conflict"] is None
     for body in both(client, {"clip_path": "clips/own.mp4", "customer_kind": "local_brand", **extra}):
         assert body["category_used"] == "other" and body["category_confirm"] == NO_SIGNAL
         assert body["detected_category"]["id"] is None and len(body["candidates"]) == 3
@@ -204,28 +211,35 @@ def test_no_category_works_with_a_brief_and_with_a_clip(client, seats, extra):
 def test_the_old_phone_sending_a_category_is_unchanged(client, seats):
     for body in both(client, {"brief": "ofertă la espresso", "category": "tech", "customer_kind": "agency"}):
         assert body["category_used"] == "tech" and body["detected_category"]["id"] == "coffee"
-        assert body["category_confirm"] == NOT_NEEDED  # the customer chose it on the start screen
+        assert body["category_confirm"] == not_needed("words")  # the customer chose it on the start screen
     assert seats.live_calls[-1]["category"] == "tech" and "category_confirmed" not in seats.live_calls[-1]
 
 
 # ---------------------------------------------------------------------------------------- 2. when the phone asks
 
 
-def test_a_one_word_guess_asks_with_the_guess_first(client, seats):
+def test_a_weak_word_asks_and_a_sure_one_does_not(client, seats):
+    for body in both(client, {"brief": "un meniu nou", "customer_kind": "local_brand"}):
+        # one weak word: a guess to confirm, "not sure from your words"
+        assert body["detected_category"]["id"] == "food" and body["detected_category"]["confidence"] == 0.5
+        assert body["category_used"] == "food" and body["detected_category"]["source"] == "words"
+        confirm = body["category_confirm"]
+        assert confirm["needed"] is True and confirm["reason"] == "low_confidence" and confirm["basis"] == "words"
+        assert [s["id"] for s in confirm["suggestions"]] == ["food"]
+        assert all(set(s) == {"id", "label"} and s["label"] for s in confirm["suggestions"])
     for body in both(client, {"brief": "o bere rece", "customer_kind": "local_brand"}):
-        # one word: a guess to confirm; a detected restricted industry is still the first suggestion
-        assert body["detected_category"]["id"] == "alcohol" and body["detected_category"]["confidence"] == 0.5
-        assert body["category_used"] == "alcohol"
-        assert body["category_confirm"]["needed"] is True and body["category_confirm"]["reason"] == "low_confidence"
-        assert [s["id"] for s in body["category_confirm"]["suggestions"]] == ["alcohol"]
-        assert all(set(s) == {"id", "label"} and s["label"] for s in body["category_confirm"]["suggestions"])
+        assert body["detected_category"]["id"] == "alcohol" and body["detected_category"]["confidence"] == 0.7
+        assert body["category_confirm"] == not_needed("words")  # "bere" names alcohol outright
     for body in both(client, {"brief": "bere rece și pizza", "customer_kind": "local_brand"}):
-        # a tie: food is listed before alcohol in the word list, so food is the guess
-        assert body["category_used"] == "food" and body["category_confirm"]["reason"] == "low_confidence"
-        assert [s["id"] for s in body["category_confirm"]["suggestions"]] == ["food", "alcohol"]
+        # two categories named: the restricted one wins, so an alcohol brand never passes as food
+        assert body["category_used"] == "alcohol" and body["category_confirm"]["needed"] is False
+    for body in both(client, {"brief": "pun pariu că îți place cafeaua", "customer_kind": "local_brand"}):
+        # a weak betting word does not take the category, but the customer is asked, betting first
+        assert body["category_used"] == "coffee" and body["category_confirm"]["reason"] == "low_confidence"
+        assert [s["id"] for s in body["category_confirm"]["suggestions"]] == ["betting", "coffee"]
 
 
-def test_a_weak_look_asks_and_never_pushes_a_restricted_industry_forward(client, seats):
+def test_a_weak_look_asks_with_the_restricted_industry_first(client, seats):
     seats.explainer = FakeExplainer(look=look_reads("snacks", 0.45, product="o ciocolată", why="o ciocolată",
                                                     summary="O bucată pe o masă."))
     for body in both(client, {"brief": "bere, whisky și pizza", "clip_path": "clips/own.mp4",
@@ -233,15 +247,17 @@ def test_a_weak_look_asks_and_never_pushes_a_restricted_industry_forward(client,
         assert body["category_used"] == "snacks" and body["detected_category"]["source"] == "model"
         confirm = body["category_confirm"]
         assert confirm["needed"] is True and confirm["reason"] == "low_confidence"
-        assert [s["id"] for s in confirm["suggestions"]] == ["snacks", "food", "alcohol"]  # alcohol has more words
-        assert body["picked_by"] == "model" and body["picked_by_label"] == PICKED_BY["model"]
+        assert confirm["basis"] == "clip"  # not sure from the clip
+        assert [s["id"] for s in confirm["suggestions"]] == ["alcohol", "snacks", "food"]  # restricted first
+        assert body["picked_by"] == "model" and body["picked_by_label"] == PICKED_BY["model_both"]
     assert len(seats.explainer.look_calls) == 2 and len(seats.explainer.pick_calls) == 2  # one of each per call
 
 
 def test_a_sure_look_does_not_ask(client, seats):
     seats.explainer = FakeExplainer(look=look_reads("soft_drinks", 0.9))
     body = client.post("/api/match", json={"clip_path": "clips/own.mp4", "customer_kind": "local_brand"}).json()
-    assert body["category_used"] == "soft_drinks" and body["category_confirm"] == NOT_NEEDED
+    assert body["category_used"] == "soft_drinks" and body["category_confirm"] == not_needed("clip")
+    assert body["picked_by_label"] == PICKED_BY["model_clip"] and body["pinned_label"] is None
 
 
 # -------------------------------------------------------------------------------- 3. the customer's correction wins
@@ -253,7 +269,7 @@ def test_a_confirmed_category_beats_the_clip(client, seats, data):
            "customer_kind": "local_brand"}
     for body in both(client, ask):
         assert body["category_used"] == "coffee" and body["category_conflict"] is None
-        assert body["category_confirm"] == NOT_NEEDED
+        assert body["category_confirm"] == not_needed("clip")
         assert body["detected_category"]["id"] == "soft_drinks" and body["detected_category"]["confidence"] == 0.9
     assert seats.live_calls[-1]["category_confirmed"] is True
     assert seats.explainer.pick_calls[-1]["category"] == "Cafea (coffee)"  # the pick is for the customer's one
@@ -341,7 +357,7 @@ def test_a_pin_for_the_category_sent_replays_for_a_confirmed_one(client, seats, 
     body = client.post("/api/match", json={"clip_path": "clips/own.mp4", "category": "coffee",
                                            "category_confirmed": True}).json()
     assert body["pinned"] is True and body["category_used"] == "coffee"
-    assert body["category_conflict"] is None and body["category_confirm"] == NOT_NEEDED
+    assert body["category_conflict"] is None and body["category_confirm"] == not_needed("clip")
 
 
 def test_a_pin_its_clip_picked_for_another_category_is_not_replayed_for_a_confirmed_one(client, seats, data):
@@ -351,3 +367,71 @@ def test_a_pin_its_clip_picked_for_another_category_is_not_replayed_for_a_confir
     body = client.post("/api/match", json={**ask, "category_confirmed": True}).json()
     assert body["pinned"] is False and len(seats.live_calls) == 1 and body["category_used"] == "coffee"
     assert body["picked_by"] == "features"
+
+
+# ------------------------------------------------------------------- judges, 12 Dec: who picked, and a saved run
+
+
+def _texts(body: dict) -> list[str]:
+    """Every text of an answer a screen may show."""
+    out = [body.get("picked_by_label"), body.get("pinned_label"), (body.get("detected_category") or {}).get("why")]
+    for c in body.get("candidates") or []:
+        out += [*c.get("reasons", []), c.get("reason_main"), *c.get("reasons_more", [])]
+    explain = body.get("explain") or {}
+    out += [explain.get("note"), explain.get("clip_summary")] + [s.get("reason") for s in explain.get("songs") or []]
+    return [t for t in out if isinstance(t, str)]
+
+
+COMPUTED_NOW = ("ales acum", "alese acum", "calculat", "în timp real", "chiar acum", "live")
+
+
+def test_a_saved_run_says_so_and_never_that_it_was_picked_now(client, seats, data):
+    save_pin(data, "Cafenea de cartier", "clips/own.mp4", None, WEAK_COFFEE)
+    for body in both(client, {"brief": "cafenea de cartier", "clip_path": "clips/own.mp4"}):
+        assert body["pinned"] is True
+        assert body["pinned_label"] == "Piese alese de Claude la repetiție. Tăierea și montajul se fac acum."
+        assert body["picked_by_label"] == body["pinned_label"] == PICKED_BY["pin"]
+        assert body["category_confirm"]["basis"] == "clip"  # the rehearsal's look read the cup
+        for c in body["candidates"]:
+            assert c["reason_main"] == c["reasons"][0] and c["reasons_more"] == c["reasons"][1:]
+        texts = _texts(body)
+        assert not any(w in t.lower() for t in texts for w in COMPUTED_NOW), texts
+        assert not any("brief" in t.lower() for t in texts), texts
+    rec = client.get(f"/api/explain/{body['explain_id']}").json()
+    assert rec["source"] == "pin" and rec["note"] == PICKED_BY["pin"]  # the explanation says it too
+
+
+def test_a_saved_feature_run_does_not_claim_a_model(client, seats, data):
+    pin = save_pin(data, "Ceva frumos", None, None, None)
+    pin["picked_by"] = "features"
+    pins.save(pin)
+    body = client.post("/api/match", json={"brief": "ceva frumos"}).json()
+    assert body["pinned"] is True and "Claude" not in body["pinned_label"]
+    assert body["pinned_label"] == body["picked_by_label"] == \
+        "Piese alese la repetiție, după măsurători audio. Tăierea și montajul se fac acum."
+
+
+def test_a_live_answer_has_no_pinned_label_and_names_what_was_read(client, seats):
+    body = client.post("/api/match", json={"brief": "cafea"}).json()
+    assert body["pinned"] is False and body["pinned_label"] is None
+    assert body["picked_by_label"] == "Piese alese după măsurători audio"
+    seats.explainer = FakeExplainer()
+    assert client.post("/api/match", json={"brief": "cafea"}).json()["picked_by_label"] == PICKED_BY["model"]
+    seats.explainer = FakeExplainer(look=look_reads("coffee", 0.9))
+    body = client.post("/api/match", json={"clip_path": "clips/own.mp4"}).json()
+    assert body["picked_by_label"] == PICKED_BY["model_clip"]
+    body = client.post("/api/match", json={"clip_path": "clips/own.mp4", "brief": "cafea"}).json()
+    assert body["picked_by_label"] == PICKED_BY["model_both"]
+    seats.explainer = FakeExplainer(look={"status": "skipped_face", "elapsed_s": 0.0})  # no frames, no words
+    body = client.post("/api/match", json={"clip_path": "clips/own.mp4"}).json()
+    assert body["picked_by_label"] == "Piese alese de Claude, din măsurătorile clipului"
+    assert body["category_confirm"]["basis"] == "none"
+
+
+def test_the_model_reason_leads_and_the_measured_one_follows(client, seats):
+    seats.explainer = FakeExplainer()
+    body = client.post("/api/match", json={"brief": "o doză rece"}).json()
+    first = body["candidates"][0]
+    assert first["song_id"] == "s-mid" and first["reason_main"] == "Veselă, pentru o doză rece."
+    assert first["reasons"][0] == first["reason_main"] and first["reasons_more"] == first["reasons"][1:]
+    assert first["reasons_more"][0].startswith("Tempo 110")

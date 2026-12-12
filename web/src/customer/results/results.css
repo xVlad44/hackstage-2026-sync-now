@@ -48,6 +48,42 @@
   display: none;
 }
 
+/* "Schimbă" opens a compact glass panel (one layer, holding chips) that scrolls inside itself: it sits under the
+   video, so the video stays in view */
+:root .rs-cat-list.rs-cat-panel {
+  max-height: min(36dvh, 260px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: calc(var(--space) * 3);
+  margin-top: var(--space);
+}
+
+/* in the question card the list of all categories is short too */
+.rs-ask .rs-cat-list {
+  max-height: min(36dvh, 260px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* the artist's rule on the chosen song's card: one quiet line, with a mark that is a shape, not only a colour */
+.rs-rule {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--space) * 1.5);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.rs-rule::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--a);
+  flex: none;
+}
+
 /* the question when the engine is not sure: a glass card holding chips (two layers, no more) */
 .panel.rs-ask {
   gap: calc(var(--space) * 3);
@@ -87,10 +123,12 @@
   padding-inline: calc(var(--space) * 4);
 }
 
-/* the player and the dots share one width, so a dot sits under the moment it marks */
+/* the player and the dots share one width, so a dot sits under the moment it marks. On the phone the height is
+   what is left between the video's top and the docked bar (measured: --rs-video-h), so the video's bottom edge and
+   its play button stay above "Alege piesa", also in the 390 x 700 frame on the stage */
 .rs-frame {
-  width: min(100%, calc(62dvh * 9 / 16));
-  min-width: 200px;
+  width: min(100%, calc(var(--rs-video-h, 62dvh) * 9 / 16));
+  min-width: 124px;
   display: grid;
   gap: calc(var(--space) * 2.5);
 }
@@ -98,6 +136,14 @@
 .showcase .rs-frame .player {
   width: 100%;
   min-width: 0;
+}
+
+/* the play button fits a narrow video */
+.showcase .rs-frame .player-play {
+  max-width: calc(100% - var(--space) * 4);
+  padding-inline: calc(var(--space) * 4);
+  white-space: normal;
+  text-align: center;
 }
 
 .rs-beats {

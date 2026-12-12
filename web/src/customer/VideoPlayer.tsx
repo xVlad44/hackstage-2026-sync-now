@@ -19,7 +19,7 @@ export default function VideoPlayer({
   title: string
   autoTry: number
   placeholder?: ReactNode
-  /** Replaces the default label "Videoclip cu <title>", e.g. for the customer's own clip. */
+  /** Replaces the default label "Montaj cu <title>", e.g. for the customer's own clip. */
   ariaLabel?: string
   /** The playback time, once per frame while playing and after a seek, an end or a new source (then 0). */
   onTime?: (time: number, duration: number) => void
@@ -95,7 +95,7 @@ export default function VideoPlayer({
         src={src}
         playsInline
         preload="auto"
-        aria-label={ariaLabel ?? `Videoclip cu ${title}`}
+        aria-label={ariaLabel ?? `Montaj cu ${title}`}
         onClick={toggle}
         onPlay={() => setPlaying(true)}
         onPause={(e) => {
@@ -116,21 +116,17 @@ export default function VideoPlayer({
       />
       {failed && (
         <div className="player-placeholder">
-          <p>Videoclipul nu se poate reda în acest browser.</p>
+          <p>Browserul nu poate reda acest fișier.</p>
           <a className="btn btn-secondary" href={src} target="_blank" rel="noopener">
-            Deschide fișierul video
+            Deschide fișierul
           </a>
         </div>
       )}
-      {!playing && !failed && (
-        <button type="button" className="player-play" onClick={play}>
-          <PlayIcon />
-          {progress > 0 ? 'Continuă cu sunet' : 'Redă cu sunet'}
-        </button>
-      )}
-      {playing && (
-        <button type="button" className="player-pause" onClick={toggle} aria-label="Pauză">
-          Pauză
+      {/* One button that changes its words and place, so the keyboard stays on it between play and pause. */}
+      {!failed && (
+        <button type="button" className={playing ? 'player-pause' : 'player-play'} onClick={toggle}>
+          {!playing && <PlayIcon />}
+          {playing ? 'Pauză' : progress > 0 ? 'Continuă cu sunet' : 'Redă cu sunet'}
         </button>
       )}
       <div className="player-progress" aria-hidden="true">

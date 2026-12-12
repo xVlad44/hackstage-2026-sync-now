@@ -31,6 +31,7 @@ BIG = {"paid": True, "territory": "worldwide"}
 @pytest.fixture()
 def data(tmp_path, monkeypatch):
     monkeypatch.setenv("SYNC_NOW_DATA", str(tmp_path))
+    monkeypatch.delenv("SYNC_NOW_PUBLIC_BASE", raising=False)
     (tmp_path / "catalogue.json").write_text(json.dumps(CATALOGUE), encoding="utf-8")
     for i, song in enumerate(CATALOGUE["songs"]):
         d = tmp_path / "songs" / song["song_id"]
@@ -94,8 +95,8 @@ def test_trail_auto_issue(client):
     got = client.get(f"/api/sales/{s['sale_id']}").json()
     assert got["events"] == s["events"]
     req, rule, issued = got["events"]
-    assert req["label"] == "Cerere primită" and req["by"] == "brand" and req["at"] == s["created_at"]
-    assert rule["label"] == "Regula artistului aplicată" and rule["by"] == "rules"
+    assert req["label"] == "Cerere de la brand" and req["by"] == "brand" and req["at"] == s["created_at"]
+    assert rule["label"] == "Regula artistului" and rule["by"] == "rules"
     assert rule["detail"]["rule"] == "auto" and rule["detail"]["mode"] == "auto"
     assert "Automat" in rule["detail"]["text"]
     assert issued["label"] == "Draft emis" and issued["detail"]["licence_id"] == s["licence_id"]
@@ -112,13 +113,17 @@ def test_lists_stay_light(client):
 
 
 def test_trail_wait_then_approve_with_brand(client):
-    p = sale(client, name="Crama Exemplu", category="alcohol")
+    p = sale(client, category="alcohol", account_id="festival_exemplu")
+    assert p["customer_name"] == "Festival Exemplu" and p["identity"] == "account"
     assert kinds(p) == ["requested", "rule_applied", "waiting"]
-    assert p["events"][2]["label"] == "Așteaptă acord"
+    assert p["events"][2]["label"] == "Așteaptă acordul"
     assert p["events"][2]["detail"]["text"].startswith("Așteaptă acordul artistului")
     out = decide(client, p["sale_id"], "approve", remember=True)
     assert kinds(out) == ["requested", "rule_applied", "waiting", "approved", "brand_validated", "draft_issued"]
     assert [e["by"] for e in out["events"][3:]] == ["label", "label", "label"]
+    assert out["events"][3]["detail"]["text"] == "Aprobată de casa de discuri, în numele artistului."
+    assert out["events"][4]["detail"]["text"] == \
+        "Casa de discuri a validat brandul Festival Exemplu pentru piesele lui Ton de probă."
     assert out["events"][5]["detail"]["licence_id"] == out["licence_id"]
     assert client.get(f"/api/sales/{p['sale_id']}").json() == out
 
@@ -128,47 +133,49 @@ def test_trail_wait_then_refuse(client):
     out = decide(client, p["sale_id"], "refuse")
     assert kinds(out) == ["requested", "rule_applied", "waiting", "refused"]
     assert out["events"][-1]["by"] == "label" and out["events"][-1]["label"] == "Refuzată"
-    assert out["events"][-1]["detail"]["reason"] == "Refuzat de artist la aprobare"
+    assert out["events"][-1]["detail"]["reason"] == "Refuzată de casa de discuri la acord"
+    assert out["events"][-1]["detail"]["text"] == "Refuzată de casa de discuri, în numele artistului."
 
 
 def test_refuse_with_remember_brand_blocks_it_and_says_so(client):
     from api.commerce import controls
-    p = sale(client, name="Tutun Blocat Exemplu", category="tobacco")
+    p = sale(client, category="tobacco", account_id="pariuri_exemplu")
     out = decide(client, p["sale_id"], "refuse", remember=True)
     assert kinds(out) == ["requested", "rule_applied", "waiting", "refused", "brand_blocked"]
     blocked = out["events"][-1]
-    assert blocked["label"] == "Brand blocat pentru această piesă" and blocked["by"] == "label"
-    assert blocked["detail"]["brand"] == "Tutun Blocat Exemplu" and blocked["detail"]["scope"] == "t-new"
-    assert blocked["detail"]["text"] == "Brandul Tutun Blocat Exemplu este blocat pentru această piesă."
+    assert blocked["label"] == "Brand blocat" and blocked["by"] == "label"
+    assert blocked["detail"]["brand"] == "Pariuri Exemplu" and blocked["detail"]["artist"] == "Ton de probă"
+    assert blocked["detail"]["text"] == "Casa de discuri a blocat brandul Pariuri Exemplu pentru piesele lui Ton de probă."
     no_forbidden(json.dumps(blocked, ensure_ascii=False))
-    assert controls.brand_status("Tutun Blocat Exemplu", "t-new") == controls.BLOCKED
+    assert controls.brand_for_song("pariuri_exemplu", "Ton de probă")["status"] == controls.BLOCKED
     assert client.get(f"/api/sales/{p['sale_id']}").json() == out
-    # the block holds: the next request from that brand for that song is refused by the rules
-    assert sale(client, name="Tutun Blocat Exemplu", category="tobacco")["status"] == "refused"
+    # the block holds: the next request from that account for that artist is refused by the rules
+    again = sale(client, category="coffee", account_id="pariuri_exemplu")
+    assert again["status"] == "refused" and again["decision"]["rule"] == "brand_blocked"
 
 
 def test_remember_brand_is_stored_with_the_decision(client, monkeypatch):
     """The brand and its trail step are written in the decision's own transaction: when the brand cannot be stored,
     nothing is (no decision, no event, no licence number)."""
     from api.commerce import controls, store
-    p = sale(client, name="Crama Atomică Exemplu", category="alcohol")
+    p = sale(client, category="alcohol", account_id="bauturi_exemplu")
     before = client.get(f"/api/sales/{p['sale_id']}").json()
 
-    def broken(conn, brand, status, scope=controls.SCOPE_ALL):
+    def broken(conn, *a, **kw):
         raise controls.ControlError("Scrie numele brandului.")
 
-    real = controls.write_brand
-    monkeypatch.setattr(controls, "write_brand", broken)
+    real = controls.write_brand_row
+    monkeypatch.setattr(controls, "write_brand_row", broken)
     r = client.post(f"/api/sales/{p['sale_id']}/decision", json={"decision": "approve", "remember_brand": True})
     assert r.status_code == 422 and r.json()["detail"]["error"] == "bad_request"
     assert client.get(f"/api/sales/{p['sale_id']}").json() == before
-    assert controls.brand_status("Crama Atomică Exemplu", "t-new") is None
+    assert controls.brand_for_song("bauturi_exemplu", "Ton de probă") is None
     # put it back by hand: monkeypatch.undo() would also drop the fixture's SYNC_NOW_DATA (the temporary folder)
-    monkeypatch.setattr(controls, "write_brand", real)
+    monkeypatch.setattr(controls, "write_brand_row", real)
     out = decide(client, p["sale_id"], "approve", remember=True)
     assert out["licence_id"].endswith("-0001")
-    assert controls.brand_status("Crama Atomică Exemplu", "t-new") == controls.APPROVED
-    assert [b["brand"] for b in controls.list_brands()] == ["Crama Atomică Exemplu"]
+    assert controls.brand_for_song("bauturi_exemplu", "Ton de probă")["status"] == controls.APPROVED
+    assert [b["brand"] for b in controls.list_brands()] == ["Băuturi Exemplu"]
     assert store.get_sale(p["sale_id"])["status"] == "draft_issued"
 
 
@@ -176,11 +183,15 @@ def test_trail_refused_by_rules_and_validated_brand(client):
     r = sale(client, category="politics")
     assert kinds(r) == ["requested", "rule_applied", "refused"]
     assert r["events"][2]["detail"]["reason"] == r["refusal_reason"]
-    client.put("/api/brands", json={"brand": "Crama Validată Exemplu", "status": "approved", "scope": "all"})
-    v = sale(client, name="Crama Validată Exemplu", category="alcohol")
+    r = client.put("/api/brands", json={"account_id": "bauturi_exemplu", "artist": "Ton de probă",
+                                        "status": "approved"})
+    assert r.status_code == 200, r.text
+    v = sale(client, category="alcohol", account_id="bauturi_exemplu")
     assert v["status"] == "draft_issued"
     assert kinds(v) == ["requested", "rule_applied", "brand_validated", "draft_issued"]
     assert v["events"][2]["label"] == "Brand validat"
+    assert v["events"][2]["detail"]["text"] == \
+        "Casa de discuri a validat brandul Băuturi Exemplu pentru piesele lui Ton de probă."
 
 
 def test_old_rows_get_a_short_trail(client, data):
@@ -309,7 +320,7 @@ def test_revoke_errors(client):
     r = revoke(client, p["sale_id"], code=409)
     assert r["detail"]["error"] == "not_revocable"
     assert r["detail"]["message"] == f"Doar un draft emis se poate retrage. Cererea {p['sale_id']} are starea: " \
-                                     f"Așteaptă acord."
+                                     f"Așteaptă acordul."
     refused = sale(client, category="politics")
     assert revoke(client, refused["sale_id"], code=409)["detail"]["error"] == "not_revocable"
     lead = sale(client, use=BIG)
@@ -336,10 +347,10 @@ def test_licence_status_active_revoked(client):
     assert 360 <= (end - start).days <= 366  # 12 months, the default use
     revoke(client, s["sale_id"])
     st = client.get(f"/api/licences/{s['licence_id']}/status").json()
-    assert st["status"] == "revoked" and st["label"] == "Draft retras de casa de discuri"
+    assert st["status"] == "revoked" and st["label"] == "Casa de discuri a retras acest draft."
     a = sale(client)
     revoke(client, a["sale_id"], {"by": "artist"})
-    assert client.get(f"/api/licences/{a['licence_id']}/status").json()["label"] == "Draft retras de artist"
+    assert client.get(f"/api/licences/{a['licence_id']}/status").json()["label"] == "Artistul a retras acest draft."
     r = client.get("/api/licences/SN-2026-9999/status")
     assert r.status_code == 404 and r.json()["detail"]["error"] == "unknown_licence"
 
@@ -366,8 +377,9 @@ def test_licence_page_status_line(client):
     assert f'"/api/licences/" + encodeURIComponent("{s["licence_id"]}") + "/status"' in html
     assert "3000" in html and "setAttribute(\"data-status\"" in html
     revoke(client, s["sale_id"])
+    assert "Nu dă dreptul de a folosi piesa." in html  # an active draft
     html = client.get(f"/licence/{s['licence_id']}").text
-    assert 'data-status="revoked"' in html and "Draft retras de casa de discuri" in html
+    assert 'data-status="revoked"' in html and "Casa de discuri a retras acest draft." in html
     low = html.lower()
     assert "draft" in low and "licență validă" not in low and "licenta valida" not in low
 
@@ -379,8 +391,8 @@ def test_handoff_reasons_unit():
     assert pricing.HANDOFF_TEAM_LABEL == "echipa de parteneriate a casei de discuri"
     assert pricing.handoff_reasons({}) == []
     assert pricing.handoff_reasons({"paid": True, "territory": "CEE"}) == []
-    assert pricing.handoff_reasons({"paid": False, "territory": "worldwide"}) == []
-    assert pricing.handoff_reasons(BIG) == ["Promovare plătită la nivel global"]
+    assert pricing.handoff_reasons({"paid": False, "territory": "worldwide"}) == ["Folosire în toată lumea"]
+    assert pricing.handoff_reasons(BIG) == ["Folosire în toată lumea"]
     assert pricing.handoff_reasons({"videos": pricing.VIDEOS_MAX}) == []
     assert pricing.handoff_reasons({"videos": pricing.VIDEOS_MAX + 1}) == [
         f"{pricing.VIDEOS_MAX + 1} clipuri, peste maximul de {pricing.VIDEOS_MAX} pentru o cerere directă"]
@@ -395,10 +407,12 @@ def test_quote_handoff(client):
         return r.json()
 
     small = quote()
-    assert small["handoff"] == {"required": False, "reasons": [], "note": "prag exemplu",
-                                "team": "echipa de parteneriate a casei de discuri"}
+    assert small["handoff"] == {"required": False, "reasons": [], "reason_ids": [], "note": "prag exemplu",
+                                "team": "echipa de parteneriate a casei de discuri",
+                                "policy_version": small["handoff"]["policy_version"]}
     big = quote(**BIG)
-    assert big["handoff"]["required"] is True and big["handoff"]["reasons"] == ["Promovare plătită la nivel global"]
+    assert big["handoff"]["required"] is True and big["handoff"]["reasons"] == ["Folosire în toată lumea"]
+    assert big["handoff"]["reason_ids"] == ["territory_worldwide"]
     assert big["handoff"]["note"] == "prag exemplu"
     # every other field is still there
     for key in ["example", "customer_kind", "song_id", "use", "amount", "currency", "price", "standard_amount",
@@ -423,7 +437,7 @@ def test_sale_becomes_lead(client):
     assert s["status"] == "lead" and s["status_label"] == "Pregătită pentru echipa de parteneriate"
     assert s["licence_id"] is None and s["licence_url"] is None
     assert s["price"] == {"amount": 0, "currency": "EUR", "example": True}
-    assert s["lead_reasons"] == ["Promovare plătită la nivel global", "Artistul apare în campanie"]
+    assert s["lead_reasons"] == ["Folosire în toată lumea", "Artistul apare în campanie"]
     assert s["refusal_reason"] is None and s["pending_reason"] is None
     assert s["decision"]["by"] == "rules" and s["decision"]["rule"] == "handoff"
     assert s["issued_at"] is None and s["decided_at"] is None and s["seconds_to_draft"] is None
@@ -446,15 +460,17 @@ def test_order_of_outcomes(client):
     assert r["status"] == "refused" and r["lead_reasons"] == []
     # an excluded song or a blocked brand stays refused too
     assert sale(client, song="t-out", use=BIG)["status"] == "refused"
-    client.put("/api/brands", json={"brand": "Brand Blocat Exemplu", "status": "blocked", "scope": "all"})
-    assert sale(client, name="Brand Blocat Exemplu", use=BIG)["status"] == "refused"
+    client.put("/api/brands", json={"account_id": "festival_exemplu", "artist": "Ton de probă", "status": "blocked"})
+    assert sale(client, account_id="festival_exemplu", use=BIG)["status"] == "refused"
     # an industry that needs agreement, or a song whose rights are to check: the hand-off wins over the wait
     a = sale(client, category="alcohol", use=BIG)
     assert a["status"] == "lead" and a["events"][1]["detail"]["rule"] == "approval"
     assert sale(client, song="t-cat", use=BIG)["status"] == "lead"
     # below the threshold the existing logic is unchanged
     assert sale(client, category="alcohol", use={"paid": True, "territory": "CEE"})["status"] == "pending_approval"
-    assert sale(client, use={"paid": False, "territory": "worldwide"})["status"] == "draft_issued"
+    assert sale(client, use={"paid": False, "territory": "CEE"})["status"] == "draft_issued"
+    # any worldwide use is handed off now, paid or organic (the hand-off policy)
+    assert sale(client, use={"paid": False, "territory": "worldwide"})["status"] == "lead"
 
 
 # ---------- 5. statuses and the summary ----------

@@ -1,69 +1,106 @@
-// The first screen: the demo account the phone opens as, an optional line about the product, and the camera.
-// Who the customer is comes from the account; what they promote is worked out by the engine from the clip and the
-// words, so the screen asks for neither.
+// The first screen: the account the phone opens as, an optional line about the product, and the camera.
+// Who the customer is comes from the account (it is the brand); what they promote is worked out by the engine from
+// the clip and the words, so the screen asks for neither.
 
-import { useId, useRef, useState, type ChangeEvent } from 'react'
-import type { Account } from './contracts'
-import { MAX_UPLOAD_BYTES, initialsOf, type AccountsState } from './model'
-import { CheckIcon, Notice } from './ui'
+import { useId, useMemo, useState, type ChangeEvent } from 'react'
+import { MAX_UPLOAD_BYTES, MIN_CLIP_SECONDS, initialsOf, type AccountState } from './model'
+import { Notice } from './ui'
 
 const MAX_WORDS = 140
 
+/** A phone or a tablet films; a laptop picks a file. */
+function hasTouch(): boolean {
+  try {
+    return window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0
+  } catch {
+    return true
+  }
+}
+
+/** The clip's length read on the device before upload; null when the browser cannot tell (the server decides). */
+function readSeconds(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    let url: string
+    try {
+      url = URL.createObjectURL(file)
+    } catch {
+      resolve(null)
+      return
+    }
+    const v = document.createElement('video')
+    let settled = false
+    const done = (s: number | null) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      v.removeAttribute('src')
+      URL.revokeObjectURL(url)
+      resolve(s)
+    }
+    const timer = setTimeout(() => done(null), 4000)
+    v.preload = 'metadata'
+    v.muted = true
+    v.onloadedmetadata = () => done(Number.isFinite(v.duration) && v.duration > 0 ? v.duration : null)
+    v.onerror = () => done(null)
+    v.src = url
+  })
+}
+
 export default function StartScreen({
   account,
-  accounts,
-  onAccount,
-  onRetryAccounts,
   words,
   onWords,
   notice,
   onFile,
   onPreloaded,
 }: {
-  /** The account in force; null only while the first answer is on its way. */
-  account: Account | null
-  accounts: AccountsState
-  onAccount: (a: Account) => void
-  onRetryAccounts: () => void
+  account: AccountState
   words: string
   onWords: (v: string) => void
   /** A short line from the flow, e.g. a scene that could not start. */
   notice: string | null
-  onFile: (file: File) => void
+  /** A clip that passed the checks, with its length when the browser could read it. */
+  onFile: (file: File, seconds: number | null) => void
   onPreloaded: () => void
 }) {
   const [error, setError] = useState<string | null>(null)
-  const [switching, setSwitching] = useState(false)
-  const switchRef = useRef<HTMLButtonElement>(null)
+  const [checking, setChecking] = useState(false)
+  const touch = useMemo(hasTouch, [])
   const headId = useId()
-  const listId = useId()
   const wordsId = useId()
   const helpId = useId()
+  const fileHelpId = useId()
+  const who = account.account
 
-  const picked = (e: ChangeEvent<HTMLInputElement>) => {
+  const picked = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
-    if (!file) return
+    if (!file || checking) return
     if (file.type && !file.type.startsWith('video/')) {
-      setError('Fișierul ales nu este un video. Filmează din nou sau alege un clip video.')
+      setError(touch ? 'Fișierul ales nu este un clip. Filmează din nou.' : 'Fișierul ales nu este un clip. Alege un fișier filmat.')
       return
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      setError('Clipul are peste 200 MB. Filmează unul mai scurt, de circa 10 secunde.')
+      setError('Clipul are peste 200 MB. Alege unul mai scurt, de circa 10 secunde.')
       return
     }
     if (file.size === 0) {
-      setError('Clipul este gol. Filmează din nou.')
+      setError(touch ? 'Clipul este gol. Filmează din nou.' : 'Clipul este gol. Alege alt fișier.')
       return
     }
     setError(null)
-    onFile(file)
-  }
-
-  const choose = (a: Account) => {
-    onAccount(a)
-    setSwitching(false)
-    switchRef.current?.focus({ preventScroll: true })
+    setChecking(true)
+    const seconds = await readSeconds(file)
+    setChecking(false)
+    if (seconds !== null && seconds < MIN_CLIP_SECONDS) {
+      setError(
+        touch
+          ? `Clipul are sub ${MIN_CLIP_SECONDS} secunde. Filmează cel puțin ${MIN_CLIP_SECONDS} secunde.`
+          : `Clipul are sub ${MIN_CLIP_SECONDS} secunde. Alege unul de cel puțin ${MIN_CLIP_SECONDS} secunde.`,
+      )
+      return
+    }
+    onFile(file, seconds)
   }
 
   return (
@@ -72,7 +109,7 @@ export default function StartScreen({
         <h1>Un hit pe clipul produsului tău</h1>
         <p className="lead">
           Filmezi 10 secunde. Primești o piesă din catalogul casei de discuri, tăiată pe frază și montată pe bătăi, cu
-          un preț exemplu și o licență draft.
+          un preț exemplu și, dacă regulile artistului permit, un draft de licență.
         </p>
         <ol className="how">
           <li>
@@ -82,7 +119,7 @@ export default function StartScreen({
             <span className="how-n num">2</span>Recunoaștem ce promovezi și alegem piesa din catalog
           </li>
           <li>
-            <span className="how-n num">3</span>Primești montajul pe bătăi și licența draft
+            <span className="how-n num">3</span>Primești montajul pe bătăi și, dacă regulile permit, draftul de licență
           </li>
         </ol>
       </header>
@@ -90,90 +127,31 @@ export default function StartScreen({
       <div className="pane">
         {notice && <Notice tone="accent" title={notice} />}
 
-        <section className="panel account" aria-labelledby={headId} aria-busy={account === null}>
-          <div className="account-head">
-            <p className="label" id={headId}>
-              Contul tău
-            </p>
-            <button
-              ref={switchRef}
-              type="button"
-              className="btn btn-quiet account-switch"
-              aria-expanded={switching}
-              aria-controls={switching ? listId : undefined}
-              onClick={() => setSwitching((v) => !v)}
-            >
-              {switching ? 'Închide lista' : 'Schimbă contul'}
-            </button>
-          </div>
-          {account ? (
+        <section className="panel account" aria-labelledby={headId} aria-busy={account.state === 'loading'}>
+          <p className="label" id={headId}>
+            Contul tău
+          </p>
+          {who && account.state !== 'loading' ? (
             <div className="account-who">
               <span className="account-mark" aria-hidden="true">
-                {initialsOf(account.name)}
+                {initialsOf(who.name)}
               </span>
               <span className="account-text">
-                <span className="account-name">{account.name}</span>
-                <span className="label">
-                  {account.kind_label} · Cont demonstrativ
-                </span>
+                <span className="account-name">{who.name}</span>
+                <span className="label">{who.kind_label}</span>
               </span>
             </div>
           ) : (
             <p className="label" role="status">
-              Deschidem contul demonstrativ
+              Deschidem contul
+            </p>
+          )}
+          {account.state === 'error' && who && (
+            <p className="label" role="status">
+              Contul nu s-a încărcat. Continuăm ca {who.name}.
             </p>
           )}
         </section>
-
-        {switching && (
-          <fieldset className="field" id={listId}>
-            <legend className="label">Alege contul</legend>
-            <p className="label">Conturi demonstrative, fără parolă.</p>
-            {accounts.state === 'loading' && (
-              <p className="label" role="status">
-                Încărcăm conturile demonstrative
-              </p>
-            )}
-            {accounts.state === 'error' && (
-              <Notice tone="accent" title="Nu am putut încărca toate conturile.">
-                <p className="label">
-                  Lucrăm cu contul de rezervă.{accounts.error ? ` ${accounts.error}` : ''}
-                </p>
-                <button type="button" className="btn btn-quiet account-retry" onClick={onRetryAccounts}>
-                  Încearcă din nou
-                </button>
-              </Notice>
-            )}
-            {accounts.list.length > 0 && (
-              <div className="list" role="radiogroup" aria-label="Conturi demonstrative">
-                {accounts.list.map((a) => {
-                  const on = a.account_id === account?.account_id
-                  return (
-                    <button
-                      key={a.account_id}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      className={on ? 'option account-option is-on' : 'option account-option'}
-                      onClick={() => choose(a)}
-                    >
-                      <span className="account-option-text">
-                        <span className="option-title">
-                          {on && <CheckIcon />}
-                          {a.name}
-                        </span>
-                        <span className="label">
-                          {a.kind_label}
-                          {a.about && a.about !== 'Cont demonstrativ' ? `. ${a.about}` : ''}
-                        </span>
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-          </fieldset>
-        )}
 
         <div className="field">
           <label className="label" htmlFor={wordsId}>
@@ -199,10 +177,23 @@ export default function StartScreen({
         {error && <Notice tone="accent" title={error} />}
 
         <div className="actions">
-          <label className="btn btn-primary file-btn">
-            <input className="visually-hidden" type="file" accept="video/*" capture="environment" onChange={picked} />
-            Filmează 10 secunde
+          <label className={checking ? 'btn btn-primary file-btn is-waiting' : 'btn btn-primary file-btn'}>
+            <input
+              className="visually-hidden"
+              type="file"
+              accept="video/*"
+              capture="environment"
+              aria-describedby={touch ? undefined : fileHelpId}
+              disabled={checking}
+              onChange={(e) => void picked(e)}
+            />
+            {checking ? 'Citim clipul' : touch ? 'Filmează 10 secunde' : 'Alege un clip de pe laptop'}
           </label>
+          {!touch && (
+            <p className="label hint" id={fileHelpId}>
+              Se deschide lista de fișiere a laptopului.
+            </p>
+          )}
           <button type="button" className="btn btn-secondary" onClick={onPreloaded}>
             Alege un clip pregătit
           </button>

@@ -126,8 +126,10 @@ def test_quote_promo(client):
     assert free["credit_text"] == "Muzica: Ton de probă – „Piesa de test 1”"
     paid_promo = q(client, **{**base, "paid": True, "mode": "promo"})
     assert 0 < paid_promo <= 0.3 * q(client, **{**base, "paid": True})
-    hit_promo = q(client, song="t-hit", **{**base, "mode": "promo"})
-    assert 0 < hit_promo < q(client, song="t-hit", **base)
+    # the launch offer exists for new releases only, as on the phone
+    r = client.post("/api/quote", json={"customer_kind": "festival_sponsor", "song_id": "t-hit",
+                                        "use": {**base, "mode": "promo"}})
+    assert r.status_code == 422 and "lansare" in r.json()["detail"]["message"]
 
 
 def test_quote_rejects_bad_input(client):

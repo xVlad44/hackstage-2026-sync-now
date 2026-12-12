@@ -338,9 +338,16 @@
   line-height: 1;
 }
 
-.step-btn:disabled {
+.step-btn:disabled,
+.step-btn[aria-disabled='true'] {
   color: var(--muted);
   cursor: default;
+}
+
+/* at an end the button keeps focus but does not lift or recoil */
+:root .stepper .step-btn[aria-disabled='true']:hover,
+:root .stepper .step-btn[aria-disabled='true']:active {
+  transform: none;
 }
 
 .stepper-value {
@@ -576,7 +583,8 @@
   color: var(--muted);
 }
 
-.stage.is-now .stage-label {
+.stage.is-now .stage-label,
+.stage.is-failed .stage-label {
   font-weight: 600;
 }
 
@@ -892,15 +900,20 @@
     grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
     grid-template-areas:
       'intro showcase'
+      'about showcase'
       'list showcase'
       'actions showcase';
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto auto auto 1fr;
     row-gap: 24px;
   }
 
   .screen--results > .intro {
     grid-area: intro;
     position: static;
+  }
+
+  .screen--results > .rs-about {
+    grid-area: about;
   }
 
   .screen--results > .showcase {
@@ -1020,6 +1033,44 @@
 .price-amount,
 .licence-id {
   font-variant-numeric: proportional-nums;
+}
+
+/* Every step moves the keyboard to its heading; the heading takes focus without a ring (it is not a control). */
+.flow main h1:focus,
+.flow main h1:focus-visible {
+  outline: none;
+}
+
+/* Below 1024 the actions are docked at the bottom: a focused control scrolls clear of the bar. The bar's real
+   height is measured (dock.ts) into --sn-dock. */
+@media (max-width: 1023px) {
+  html:has(.flow) {
+    scroll-padding-bottom: calc(var(--sn-dock, 120px) + var(--space) * 4);
+  }
+}
+
+/* The results' notes under the video: the category in force and who picked the songs. */
+.rs-about {
+  display: grid;
+  gap: calc(var(--space) * 2);
+}
+
+/* a song card's description: the artist, the rule line, the one reason */
+.song-desc {
+  display: grid;
+  gap: var(--space);
+  min-width: 0;
+}
+
+/* the opened card shows its reason whole */
+.song-reason.is-open {
+  white-space: normal;
+  overflow: visible;
+}
+
+/* the file button while the clip's length is read */
+.file-btn.is-waiting {
+  cursor: progress;
 }
 
 /* The example price sits in the sticky bar so it stays in view while the options change. */

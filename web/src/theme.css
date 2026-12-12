@@ -9,7 +9,8 @@
   --panel: rgba(255, 255, 255, 0.62);
   --line: rgba(18, 18, 18, 0.12);
   --ink: #121212;
-  --muted: rgba(18, 18, 18, 0.62);
+  /* 0.72: muted text stays above 4.5:1 on glass over the coloured lights too (0.62 only passed on the plain page) */
+  --muted: rgba(18, 18, 18, 0.72);
   --btn-ink: #ffffff;
   --a: #2f5bff;
   --b: #ff3d7f;
@@ -39,6 +40,8 @@
   --gutter: 20px;
   --gutter-console: 24px;
   --radius: 16px;
+  --radius-card: 22px;
+  --radius-video: 28px;
   --radius-chip: 999px;
   --touch: 44px;
   --btn-h: 52px;
@@ -124,6 +127,11 @@ button {
 :focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
+}
+
+/* A heading that only receives focus from script (after a screen or a card changes) is announced, not outlined. */
+[tabindex='-1']:focus-visible {
+  outline: none;
 }
 
 .label {

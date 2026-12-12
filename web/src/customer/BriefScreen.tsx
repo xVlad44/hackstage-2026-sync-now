@@ -1,9 +1,10 @@
 // The path for a device with no camera (and the way out after a failed render): a pre-loaded clip, plus the
 // customer's optional words. The engine works out what is promoted from the clip and the words.
 
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import type { PreloadedClip } from '../api'
 import { secs } from './format'
+import { isDevMode } from './model'
 import { BackButton, CheckIcon, Notice } from './ui'
 
 const MAX_BRIEF = 400
@@ -29,7 +30,13 @@ export default function BriefScreen({
   const [clipId, setClipId] = useState<string | null>(null)
   const [tried, setTried] = useState(false)
   const briefId = useId()
+  const listLabelId = useId()
   const ok = clipId !== null
+  // The engineers' test patterns stand in for real clips: only an address with ?dev=1 shows them.
+  const clips = useMemo(() => {
+    const dev = isDevMode()
+    return preloaded.clips.filter((c) => dev || c.stand_in !== true)
+  }, [preloaded.clips])
 
   return (
     <main className="screen">
@@ -44,8 +51,10 @@ export default function BriefScreen({
       </header>
 
       <div className="pane">
-        <fieldset className="field">
-          <legend className="label">Clip pregătit</legend>
+        <div className="field">
+          <span className="label" id={listLabelId}>
+            Clip pregătit
+          </span>
           {preloaded.state === 'loading' && (
             <p className="label" role="status">
               Încărcăm clipurile pregătite
@@ -53,7 +62,7 @@ export default function BriefScreen({
           )}
           {preloaded.state === 'error' && (
             <>
-              <Notice tone="accent" title="Nu am putut încărca clipurile pregătite.">
+              <Notice tone="accent" title="Nu am putut încărca clipurile pregătite">
                 {preloaded.error && <p className="label">{preloaded.error}</p>}
               </Notice>
               <button type="button" className="btn btn-secondary" onClick={onRetryClips}>
@@ -61,14 +70,14 @@ export default function BriefScreen({
               </button>
             </>
           )}
-          {preloaded.state === 'ready' && preloaded.clips.length === 0 && (
-            <Notice title="Nu există clipuri pregătite pe server.">
+          {preloaded.state === 'ready' && clips.length === 0 && (
+            <Notice title="Nu există clipuri pregătite pe server">
               <p className="label">Întoarce-te și filmează 10 secunde.</p>
             </Notice>
           )}
-          {preloaded.state === 'ready' && preloaded.clips.length > 0 && (
-            <div className="list" role="radiogroup" aria-label="Clip pregătit">
-              {preloaded.clips.map((c) => {
+          {preloaded.state === 'ready' && clips.length > 0 && (
+            <div className="list" role="radiogroup" aria-labelledby={listLabelId}>
+              {clips.map((c) => {
                 const on = c.clip_id === clipId
                 return (
                   <button
@@ -89,12 +98,12 @@ export default function BriefScreen({
               })}
             </div>
           )}
-          {tried && clipId === null && preloaded.clips.length > 0 && (
+          {tried && clipId === null && clips.length > 0 && (
             <p className="label" role="alert">
               Alege un clip.
             </p>
           )}
-        </fieldset>
+        </div>
 
         <div className="field">
           <label className="label" htmlFor={briefId}>

@@ -3,10 +3,13 @@
 // A real phone is another device and sends nothing here; the stage page then reads the newest sale from the API.
 
 export type StageEvent =
-  | { type: 'flow_started'; at: string }
-  | { type: 'results_shown'; at: string }
+  | { type: 'flow_started'; at: string; source?: 'filmed' | 'prepared' | 'words' }
+  // `pinned`: the songs come from a saved rehearsal pick (the cut and the render are still made now).
+  | { type: 'results_shown'; at: string; pinned?: boolean }
   | { type: 'sale_created'; at: string; sale_id: string; status: string }
   | { type: 'draft_issued'; at: string; sale_id: string; seconds: number | null }
+  // Every later change of that request's status the phone learns about: refused after waiting, withdrawn, a lead.
+  | { type: 'sale_status'; at: string; sale_id: string; status: string }
   | { type: 'reset'; at: string }
 
 const NAME = 'sync-now-stage'

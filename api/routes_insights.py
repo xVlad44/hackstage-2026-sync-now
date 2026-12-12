@@ -15,14 +15,15 @@ def demand(include_seed: bool = Query(False)) -> dict:
 
 
 @router.get("/api/insights/today")
-def today(include_seed: bool = Query(False), since: str | None = None) -> dict:
+def today(include_seed: bool = Query(False), since: str | None = None, artist: str | None = None) -> dict:
+    """Today's counters; `artist` keeps the requests for songs credited to that artist (whole names)."""
     start = None
     if since is not None and since.strip():
         try:
             start = insights.parse_since(since)
         except insights.BadSince as err:
             raise HTTPException(422, detail={"error": "bad_request", "message": str(err)}) from None
-    return insights.today(include_seed=include_seed, since=start)
+    return insights.today(include_seed=include_seed, since=start, artist=artist)
 
 
 @router.get("/api/insights/artists")

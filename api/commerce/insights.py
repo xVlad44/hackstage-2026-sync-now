@@ -9,7 +9,7 @@ import re
 import statistics
 from datetime import datetime, time, timezone
 
-from . import controls, labels, pricing, store
+from . import controls, credits, labels, pricing, store
 from .catalogue import load_catalogue
 
 SALES_LIMIT = 1000
@@ -124,8 +124,12 @@ def seconds_to_draft(sale: dict) -> float | None:
 
 
 def approved_by_label(sale: dict) -> bool:
-    """The label approved it by hand in the console: its time to draft includes a person's wait."""
-    return (sale.get("decision") or {}).get("by") == "label"
+    """A person approved it by hand in a console (the label, or the artist): its time to draft includes a wait."""
+    return (sale.get("decision") or {}).get("by") in labels.DECIDERS
+
+
+def decided_by_person(sale: dict) -> bool:
+    return (sale.get("decision") or {}).get("by") in labels.DECIDERS
 
 
 def _median(values: list[float]) -> float | None:
@@ -154,17 +158,39 @@ def demand(include_seed: bool = False) -> dict:
 
 # ---------- 2. today's counters ----------
 
-def today(include_seed: bool = False, since: datetime | None = None) -> dict:
+def _song_credits() -> dict[str, str]:
+    return {s["song_id"]: s.get("artist") or "" for s in load_catalogue()}
+
+
+def credited_to(sale: dict, artist: str, song_credit: dict[str, str]) -> bool:
+    """The request is for a song whose credit names this artist (whole names, credits.py). A song no longer in the
+    catalogue falls back to the artist stored on the sale."""
+    credit = song_credit.get(sale.get("song_id") or "")
+    return credits.credit_matches(artist, credit if credit is not None else sale.get("artist"))
+
+
+def today(include_seed: bool = False, since: datetime | None = None, artist: str | None = None) -> dict:
+    """Counters since local midnight (or `since`). The buckets add up to `requests`: issued + waiting +
+    refused_by_rules + refused_by_decision + revoked + leads."""
     now = _local_now()
     start = since if since is not None else datetime.combine(now.date(), time(), tzinfo=now.tzinfo)
+    artist = artist.strip() if artist and artist.strip() else None
+    song_credit = _song_credits() if artist else {}
     rows = []
     for s in _sales(include_seed):
         created = _parse(s.get("created_at"))
-        if created is not None and created >= start:
-            rows.append(s)
+        if created is None or created < start:
+            continue
+        if artist and not credited_to(s, artist, song_credit):
+            continue
+        if _bucket(s) is None:  # a status the counters do not know is not a request they can place
+            continue
+        rows.append(s)
 
     counts = {k: 0 for k in COUNTERS}
     refused_by_rules = 0
+    refused_by_decision = 0
+    issued_total = 0
     measured: list[float] = []   # drafts issued by the rules, from the phone's flow start
     by_label: list[float] = []   # drafts the label approved by hand: kept out of the median
     promo: dict[str, dict] = {}
@@ -172,8 +198,13 @@ def today(include_seed: bool = False, since: datetime | None = None) -> dict:
         b = _bucket(s)
         if b:
             counts[b] += 1
-        if s.get("status") == "refused" and ((s.get("decision") or {}).get("by") or "rules") == "rules":
-            refused_by_rules += 1
+        if s.get("status") == "refused":
+            if decided_by_person(s):
+                refused_by_decision += 1
+            else:
+                refused_by_rules += 1
+        if s.get("status") == "draft_issued":
+            issued_total += _amount(s)
         took = seconds_to_draft(s)
         if took is not None:
             (by_label if approved_by_label(s) else measured).append(took)
@@ -186,10 +217,13 @@ def today(include_seed: bool = False, since: datetime | None = None) -> dict:
         "date": start.astimezone(now.tzinfo).date().isoformat(),
         "since": start.isoformat(),
         "include_seed": include_seed,
+        "artist": artist,
         "requests": len(rows),
         "issued": counts["issued"],
+        "issued_total": {"amount": issued_total, "currency": pricing.CURRENCY, "example": True},
         "waiting": counts["waiting"],
         "refused_by_rules": refused_by_rules,
+        "refused_by_decision": refused_by_decision,
         "revoked": counts["revoked"],
         "leads": counts["lead"],
         "median_seconds_to_draft": _median(measured),
@@ -295,17 +329,19 @@ def _request_row(sale: dict, titles: dict[str, str]) -> dict:
 
 
 def artist_detail(name: str, include_seed: bool = True) -> dict | None:
-    """That artist's songs with their rules and price, requests newest first, and totals; None when unknown."""
-    key = artist_key(name)
-    groups, sales = _artist_index(include_seed)
-    group = groups.get(key) if key else None
-    if group is None:
+    """That artist's songs with their rules and price, requests newest first, and totals; None when unknown. The
+    artist is found by whole names in each song's credit (credits.py): "Ana Exemplu" finds the songs credited to
+    "Ana Exemplu" and to "Ana Exemplu & Ion Exemplu", never "Diana Exemplu"."""
+    songs = [s for s in load_catalogue() if credits.credit_matches(name, s.get("artist"))]
+    if not songs:
         return None
-    song_ids = {s["song_id"] for s in group["songs"]}
-    song_artist = {s["song_id"]: k for k, g in groups.items() for s in g["songs"]}
+    sales = _sales(include_seed)
+    song_ids = {s["song_id"] for s in songs}
+    in_catalogue = set(_song_credits())
     mine = [s for s in sales if (s.get("song_id") in song_ids) or
-            (s.get("song_id") not in song_artist and artist_key(s.get("artist") or "") == key)]
-    titles = {s["song_id"]: s["title"] for s in group["songs"]}
+            (s.get("song_id") not in in_catalogue and credits.credit_matches(name, s.get("artist")))]
+    titles = {s["song_id"]: s["title"] for s in songs}
+    group = {"artist": credits.display_name(name, [s.get("artist") or "" for s in songs]), "songs": songs}
     return {
         "artist": group["artist"],
         "example": True,

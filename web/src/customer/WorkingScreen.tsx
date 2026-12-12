@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { megabytes, percent } from './format'
-import type { Run, SongView } from './model'
+import { MAX_CLIP_SECONDS, type Run, type SongView } from './model'
 import { Notice, StatusChip, type Tone } from './ui'
 
-type StepState = 'done' | 'now' | 'next'
+type StepState = 'done' | 'now' | 'next' | 'failed'
 
-const STATE_WORD: Record<StepState, string> = { done: 'gata', now: 'acum', next: 'urmează' }
-const STATE_TONE: Record<StepState, Tone> = { done: 'ok', now: 'busy', next: 'idle' }
+const STATE_WORD: Record<StepState, string> = { done: 'gata', now: 'acum', next: 'urmează', failed: 'a eșuat' }
+const STATE_TONE: Record<StepState, Tone> = { done: 'ok', now: 'busy', next: 'idle', failed: 'accent' }
 
 function useElapsed(since: number, running: boolean): number {
   const [now, setNow] = useState(() => Date.now())
@@ -16,6 +16,12 @@ function useElapsed(since: number, running: boolean): number {
     return () => clearInterval(t)
   }, [running])
   return Math.max(0, Math.floor((now - since) / 1000))
+}
+
+interface Stage {
+  label: string
+  state: StepState
+  detail?: string
 }
 
 export default function WorkingScreen({
@@ -35,38 +41,41 @@ export default function WorkingScreen({
   const elapsed = useElapsed(run.startedAt, !failed)
   const doneCount = songs.filter((s) => s.job?.status === 'done').length
   const total = run.candidates.length
+  const filmed = run.source.type === 'clip'
 
   // Stages are marked by what the API has actually answered: the match call reads the clip, picks the songs and
-  // chooses each cut; the render jobs do the montage.
+  // chooses each cut; the render jobs do the montage. A saved run loads the songs picked at the rehearsal (no
+  // analysis is pretended), then cuts and edits for real.
   const matched = run.phase === 'rendering'
-  const matching = run.phase === 'matching'
-  const pinned = run.meta?.pinned === true
+  // Where the run stood when it failed: the upload, or the match (a failed render never comes back here).
+  const failedAt: 'upload' | 'match' | null = failed ? (run.failedAt ?? 'match') : null
+  const reached = matched || failedAt === 'match' || (!failed && run.phase === 'matching')
+  // A saved run: the match says so; before it answers, a rehearsed scene that replays one says so.
+  const pinned = run.meta ? run.meta.pinned === true : run.source.type === 'preloaded' && run.source.pinned === true
   const detected = matched ? (run.meta?.detected?.label ?? null) : null
-  const stages: { label: string; state: StepState; detail?: string }[] = [
-    { label: 'Citim clipul', state: matched ? 'done' : matching ? 'now' : 'next', detail: detected ?? undefined },
-    {
-      label: pinned ? 'Piesele din repetiție' : 'Alegem piesele',
-      state: matched ? 'done' : matching ? 'now' : 'next',
-      detail: matched ? `${total} ${total === 1 ? 'piesă' : 'piese'}` : undefined,
-    },
-    { label: 'Tăiem pe frază', state: matched ? 'done' : 'next', detail: matched ? `${total} ${total === 1 ? 'tăietură' : 'tăieturi'}` : undefined },
-    {
-      label: 'Montăm pe bătăi',
-      state: matched ? 'now' : 'next',
-      detail: matched ? `${doneCount} din ${total} gata` : undefined,
-    },
-  ]
-  if (failed) {
-    // Freeze the stage that broke as "now" so the error reads against it.
-    for (const s of stages) if (s.state === 'now') s.state = 'next'
-  }
+  const matchState: StepState = matched ? 'done' : failedAt === 'match' ? 'failed' : reached ? 'now' : 'next'
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  const stages: Stage[] = pinned
+    ? [{ label: 'Încărcăm piesele alese la repetiție', state: matchState, detail: matched ? count(total, 'piesă', 'piese') : undefined }]
+    : [
+        { label: 'Citim clipul', state: matchState, detail: detected ?? undefined },
+        { label: 'Alegem piesele', state: matchState, detail: matched ? count(total, 'piesă', 'piese') : undefined },
+      ]
+  stages.push(
+    { label: 'Tăiem pe frază', state: matched ? 'done' : 'next', detail: matched ? count(total, 'tăietură', 'tăieturi') : undefined },
+    { label: 'Montăm pe bătăi', state: matched ? 'now' : 'next', detail: matched ? `${doneCount} din ${total} gata` : undefined },
+  )
+  // After a failure, only what was done and the step that failed are shown: nothing reads as still coming.
+  const shown = failed ? stages.filter((s) => s.state === 'done' || s.state === 'failed') : stages
 
   const up = run.upload
   const uploading = run.phase === 'uploading'
-  const uploadDone = up !== null && !uploading
+  const uploadDone = up !== null && !uploading && failedAt !== 'upload'
+  const seconds = run.source.type === 'clip' ? (run.source.seconds ?? null) : null
+  const longClip = seconds !== null && seconds > MAX_CLIP_SECONDS + 0.5
 
   return (
-    <main className="screen" aria-busy={!failed}>
+    <main className="screen">
       <header className="intro">
         <h1>{failed ? 'Nu am putut termina' : 'Lucrăm la clipul tău'}</h1>
         {!failed && (
@@ -80,8 +89,8 @@ export default function WorkingScreen({
         {up && (
           <section className="panel" aria-label="Încărcarea clipului">
             <p className="row-between">
-              <span>{uploading ? 'Încărcăm clipul' : 'Clip încărcat'}</span>
-              <span className="num">{uploadDone ? '100 %' : percent(up.loaded, up.total)}</span>
+              <span>{failedAt === 'upload' ? 'Încărcarea s-a oprit' : uploading ? 'Încărcăm clipul' : 'Clip încărcat'}</span>
+              <span className="num">{uploadDone ? '100%' : percent(up.loaded, up.total)}</span>
             </p>
             <div
               className="bar"
@@ -96,28 +105,27 @@ export default function WorkingScreen({
             <p className="label num">
               {megabytes(uploadDone ? up.total : up.loaded)} din {megabytes(up.total)}
             </p>
+            {filmed && longClip && <p className="label">Folosim primele {MAX_CLIP_SECONDS} secunde</p>}
           </section>
         )}
 
-        <ol className="stages" aria-live="polite">
-          {stages.map((s) => (
-            <li key={s.label} className={`stage is-${s.state}`}>
-              <span className="stage-label">{s.label}</span>
-              <span className="stage-side">
-                {s.detail && <span className="label num">{s.detail}</span>}
-                <StatusChip tone={STATE_TONE[s.state]}>{STATE_WORD[s.state]}</StatusChip>
-              </span>
-            </li>
-          ))}
-        </ol>
-
-        {pinned && matched && (
-          <p className="label">Rulare salvată din repetiție: piesele și motivele vin dintr-o rulare de dinainte.</p>
+        {shown.length > 0 && (
+          <ol className="stages" aria-live="polite">
+            {shown.map((s) => (
+              <li key={s.label} className={`stage is-${s.state}`}>
+                <span className="stage-label">{s.label}</span>
+                <span className="stage-side">
+                  {s.detail && <span className="label num">{s.detail}</span>}
+                  <StatusChip tone={STATE_TONE[s.state]}>{STATE_WORD[s.state]}</StatusChip>
+                </span>
+              </li>
+            ))}
+          </ol>
         )}
 
         {failed && (
-          <Notice tone="accent" title="Ce nu a mers">
-            <p>{run.error ?? 'Eroare necunoscută.'}</p>
+          <Notice tone="accent" title={failedAt === 'upload' ? 'Clipul nu s-a încărcat' : 'Nu am putut alege piesele'}>
+            <p>{run.error ?? 'Serverul a răspuns cu o eroare. Încearcă din nou.'}</p>
           </Notice>
         )}
 
@@ -127,12 +135,11 @@ export default function WorkingScreen({
               <button type="button" className="btn btn-primary" onClick={onRetry}>
                 Încearcă din nou
               </button>
-              <button type="button" className="btn btn-secondary" onClick={onPreloaded}>
-                Folosește un clip pregătit
-              </button>
-              <button type="button" className="btn btn-quiet" onClick={onCancel}>
-                Înapoi la început
-              </button>
+              {filmed && (
+                <button type="button" className="btn btn-secondary" onClick={onPreloaded}>
+                  Alege un clip pregătit
+                </button>
+              )}
             </>
           ) : (
             <button type="button" className="btn btn-secondary" onClick={onCancel}>

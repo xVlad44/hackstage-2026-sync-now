@@ -3,7 +3,7 @@
 
 import { useId, useState } from 'react'
 import { money } from '../format'
-import { CheckIcon, Notice } from '../ui'
+import { CheckIcon } from '../ui'
 import { times, type FullQuote, type Handoff } from './commerceApi'
 
 /** One on/off option as a glass card: a tick that fills (shape, not only colour), a title and one line. */
@@ -90,24 +90,24 @@ export function PriceReceipt({ quote, busy }: { quote: FullQuote; busy: boolean 
   )
 }
 
-/** In place of the price when the request is above the self-service limit (an example limit). */
+/** In place of the price when the request is above the limit of a direct request (an example limit). Kept short:
+ *  it sits in the bottom bar, over the form. */
 export function HandoffPanel({ handoff }: { handoff: Handoff }) {
   return (
-    <div className="cm-handoff">
-      <Notice tone="idle" title="Peste limita pentru o cerere directă">
-        {handoff.reasons.length > 0 && (
-          <ul className="reasons cm-list" aria-label="De ce">
-            {handoff.reasons.map((r) => (
-              <li key={r} className="reason">
-                {r}
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="cm-handoff-text">
-          Nu afișăm un preț. Cererea va fi pregătită pentru {handoff.team}. Limita este un exemplu.
-        </p>
-      </Notice>
+    <div className="cm-handoff" role="status">
+      <p className="cm-handoff-title">
+        <span className="dot" aria-hidden="true" />
+        Peste limita unei cereri directe, fără preț
+      </p>
+      {handoff.reasons.length > 0 && (
+        <ul className="cm-list cm-handoff-why" aria-label="De ce">
+          {handoff.reasons.map((r) => (
+            <li key={r} className="label">
+              {r}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

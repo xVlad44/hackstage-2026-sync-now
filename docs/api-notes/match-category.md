@@ -24,10 +24,13 @@ phone that still sends `category` works as before.
 | `detected_category` | Unchanged: `{"id", "label", "source": "model" \| "words" \| null, "confidence", "why"}`. What was detected, also when the customer's category is used |
 | `category_used` | The category the songs were picked for. **Never null any more**: the category sent (and confirmed), else the clip's when it beats the form, else the detected one (a guess when `category_confirm.needed`), else `"other"` (label "Alt domeniu") |
 | `category_conflict` | Unchanged: `{"sent", "detected"}` when the clip beat the category sent, else null. Always null with `category_confirmed` |
-| `category_confirm` | New: `{"needed": bool, "reason": "low_confidence" \| "no_signal" \| null, "suggestions": [{"id", "label"}]}` (at most three) |
-| `picked_by` | New: `"model"`, `"features"` or `"pin"` |
-| `picked_by_label` | New: `"Ales de model"`, `"Ales după măsurători audio"` or `"O rulare salvată din repetiție"` |
+| `category_confirm` | `{"needed": bool, "reason": "low_confidence" \| "no_signal" \| null, "suggestions": [{"id", "label"}], "basis": "words" \| "clip" \| "none"}` (at most three suggestions) |
+| `picked_by` | `"model"`, `"features"` or `"pin"` |
+| `picked_by_label` | The sentence for who picked (see "Who picked" below) |
 | `pinned` | Unchanged: true for a replayed rehearsal run (then `picked_by` is `"pin"`) |
+| `pinned_label` | New: `"Piese alese de Claude la repetiție. Tăierea și montajul se fac acum."` for a replayed run, null otherwise |
+| `clip_trimmed_to_s` | New: `15.0` when the clip was longer than 15 s and only its first 15 s were used; null otherwise |
+| per candidate `reason_main`, `reasons_more` | New: the main reason (the model's or the saved run's own) and the measured ones, secondary. `reasons` is unchanged for older readers |
 
 ### When to ask (`category_confirm`)
 
@@ -39,32 +42,94 @@ phone that still sends `category` works as before.
 - `needed: false`: the detection is sure (0.6 or more), or the customer sent the category and it is the one used,
   or sent it with `category_confirmed`. `reason` is null and `suggestions` is `[]`. The screen can still show
   "Categorie detectată: …" with a way to change it (full list from `GET /api/options`).
-- `suggestions`: the detected industry first when there is one, then the industries the brief's words (and the
-  look's description of the product) point to. Restricted industries (alcohol, tobacco, betting, politics, and any
-  the catalogue's rules hold back) come after the others; a restricted one is first only when it is the one
-  detected. Never more than three.
+- `suggestions` (since the judges' review, 12 Dec): restricted categories first (alcohol, tobacco, betting,
+  politics, and any the catalogue's rules hold back), so a betting or alcohol brand cannot slip through under a
+  lenient category; then the detected category; then the others the brief's words (and the look's description of
+  the product) point to. Never more than three.
+- `basis`: what the detected category rests on, so the phone can word the question: `"words"` ("not sure from
+  your words": the word list, or the model reading the words only), `"clip"` ("not sure from the clip": the look
+  at the frames), `"none"` (nothing was detected). Present in every answer, also when `needed` is false.
 
 With a conflict (`category_conflict` not null) the clip read the product with confidence 0.6 or more, so
 `needed` is false; show the conflict as before and let the customer correct it.
 
+### Words only (no model, or the model's time ran out)
+
+`detected_category.source` is `"words"`. One word that names a category outright is sure (confidence 0.7, plus 0.1
+per further word, at most 0.9): "cafenea", "espresso", "cappuccino", "bere", "pariuri", "laptop" and the rest of
+the lists in `songbrain/match.py` (`CATEGORY_WORDS`), Romanian with or without diacritics, and English. Words that
+name a category only now and then (`CATEGORY_WEAK`: "meniu", "sală", "abonament", "pun pariu", "alegeri", ...)
+alone give 0.5, so the phone asks (`basis: "words"`). When the words name two categories: a restricted one
+named outright wins ("Pariuri sportive pentru derby, cote live", "sala de pariuri", "aplicație de pariuri" are
+betting); otherwise the more specific one (coffee before food, a soft drink before sport). A restricted category
+named only by a weak word ("pun pariu că îți place cafeaua") does not take the category, but the answer is then a
+guess (0.55) with the restricted one first in `suggestions`. Two restricted ones named equally ("bere și
+pariuri") are a guess too. `why` reads `în cuvintele tale: „espresso”`.
+
+### Who picked (`picked_by_label`)
+
+| `picked_by` | `picked_by_label` |
+|---|---|
+| `model` | `"Piese alese de Claude, din cuvintele tale și din cadrele clipului"`; only the part that applies: `"…, din cuvintele tale"` (a brief, no frames seen), `"…, din cadrele clipului"` (frames, no brief), `"…, din măsurătorile clipului"` (a clip whose frames were not sent, no brief) |
+| `features` | `"Piese alese după măsurători audio"` |
+| `pin` | `"Piese alese de Claude la repetiție. Tăierea și montajul se fac acum."` (the same as `pinned_label`); a run saved from the feature ranking: `"Piese alese la repetiție, după măsurători audio. Tăierea și montajul se fac acum."` |
+
+### Reasons (`reason_main`, `reasons_more`)
+
+Show `reason_main` as the reason and `reasons_more` as secondary detail. For a model pick or a saved run,
+`reason_main` is the picker's own sentence and `reasons_more` holds the measured tempo line. For a feature pick,
+`reason_main` is the mood line when it answers the customer's words (else the tempo line). A measured line never
+calls a tempo "cerut" unless the customer's words named one ("lent", "energic", ...), and never reads as a drawback:
+"Tempo 125, ritm alert, peste un singur cadru de 10 s cu mișcare lentă."
+
+### Long clips (`clip_trimmed_to_s`)
+
+The server uses at most the first 15 s of a clip (`MAX_CLIP_S` in `api/routes_media.py`): a longer clip is copied
+to its first 15 s under `data/clips/trimmed/` and that copy is matched and rendered, so the cut is at most 15 s.
+`POST /api/clips`, `POST /api/match`, `POST /api/match-and-render` and `POST /api/render` carry
+`clip_trimmed_to_s: 15.0` then (null otherwise). `clip_path` and `clip_url` stay the clip as sent. Suggested
+line: "Am folosit primele 15 secunde din clip."
+
+### Errors
+
+Every error from the media routes (clips, match, render, jobs, explain, media) is
+`{"error": "<code>", "message": "<Romanian, says what to do next>", "detail": "<technical text>"}` (a 503 also
+has `seat`). Show `message`; never show `detail` or `error`. Codes: `file_too_large`, `no_file`, `empty_file`,
+`unreadable_video`, `bad_clip_id`, `bad_clip_path`, `clip_not_found`, `no_preloaded_clips`, `preloaded_not_found`,
+`nothing_to_match`, `no_clip`, `job_not_found`, `explain_not_found`, `not_found`, `seat_unavailable`.
+
+A failed render job (`GET /api/jobs/{id}`, `status: "failed"`) has the same three fields: `error` is now a code
+(`clip_too_short`, `clip_missing`, `cut_failed`, `render_failed`), `message` the Romanian sentence to show, and
+`detail` the technical text. A failed explanation (`GET /api/explain/{id}`) has `error: "explain_failed"`, or
+`"pick_fallback"` when the model's pick fell back to the audio measurements, with `message` and `detail`.
+
+### Pre-loaded clips
+
+`GET /api/preloaded-clips` items carry `stand_in`: true for the generated test patterns ("Trei cadre", "Un singur
+cadru": the generator's file names, a `test_*` name, or the same bytes as a `data/clips/test_*` file), false for
+real footage. Real footage comes first.
+
 ## Examples
 
-Brief only, one telling word (no model):
+Brief only, one word that names the category outright (no model): sure, nothing to ask:
 
 ```json
 POST /api/match
 {"brief": "o bere rece pentru terasă", "customer_kind": "local_brand"}
 
-{"candidates": [{"song_id": "s-01", "score": 0.78, "reasons": ["…"], "cut": {"…": "a CutSpec"}}],
- "detected_category": {"id": "alcohol", "label": "Alcool", "source": "words", "confidence": 0.5,
-                       "why": "în brief: „bere”"},
+{"candidates": [{"song_id": "s-01", "score": 0.78, "reasons": ["…", "…"], "reason_main": "…",
+                 "reasons_more": ["…"], "cut": {"…": "a CutSpec"}}],
+ "detected_category": {"id": "alcohol", "label": "Alcool", "source": "words", "confidence": 0.7,
+                       "why": "în cuvintele tale: „bere”"},
  "category_used": "alcohol",
  "category_conflict": null,
- "category_confirm": {"needed": true, "reason": "low_confidence",
-                      "suggestions": [{"id": "alcohol", "label": "Alcool"}]},
- "picked_by": "features", "picked_by_label": "Ales după măsurători audio",
- "pinned": false, "elapsed_s": 0.41}
+ "category_confirm": {"needed": false, "reason": null, "suggestions": [], "basis": "words"},
+ "picked_by": "features", "picked_by_label": "Piese alese după măsurători audio",
+ "pinned": false, "pinned_label": null, "clip_trimmed_to_s": null, "elapsed_s": 0.41}
 ```
+
+One weak word ("un meniu nou"): `detected_category` food at 0.5, `category_confirm` `{"needed": true, "reason":
+"low_confidence", "suggestions": [{"id": "food", "label": "Mâncare și restaurante"}], "basis": "words"}`.
 
 A clip whose look hesitates, with a brief:
 
@@ -79,8 +144,8 @@ POST /api/match-and-render
  "category_conflict": null,
  "category_confirm": {"needed": true, "reason": "low_confidence",
                       "suggestions": [{"id": "snacks", "label": "Dulciuri și snacks"},
-                                      {"id": "food", "label": "Mâncare și restaurante"}]},
- "picked_by": "model", "picked_by_label": "Ales de model",
+                                      {"id": "food", "label": "Mâncare și restaurante"}], "basis": "clip"},
+ "picked_by": "model", "picked_by_label": "Piese alese de Claude, din cuvintele tale și din cadrele clipului",
  "pinned": false, "explain_id": "e_…", "clip_path": "clips/c_1a2b3c4d5e.mp4", "clip_url": "/media/clips/…",
  "preloaded": false, "match_elapsed_s": 7.9}
 ```
@@ -92,8 +157,8 @@ Nothing to go on (a clip, no brief, the look skipped because of a face; when the
 {"detected_category": {"id": null, "label": null, "source": null, "confidence": null, "why": null},
  "category_used": "other",
  "category_conflict": null,
- "category_confirm": {"needed": true, "reason": "no_signal", "suggestions": []},
- "picked_by": "model", "picked_by_label": "Ales de model", "pinned": false}
+ "category_confirm": {"needed": true, "reason": "no_signal", "suggestions": [], "basis": "none"},
+ "picked_by": "model", "picked_by_label": "Piese alese de Claude, din măsurătorile clipului", "pinned": false}
 ```
 
 The customer corrected it (clip shows a soft drink at 0.9, the customer says coffee):
@@ -106,8 +171,8 @@ POST /api/match-and-render
                        "why": "o doză de suc"},
  "category_used": "coffee",
  "category_conflict": null,
- "category_confirm": {"needed": false, "reason": null, "suggestions": []},
- "picked_by": "model", "picked_by_label": "Ales de model", "pinned": false}
+ "category_confirm": {"needed": false, "reason": null, "suggestions": [], "basis": "clip"},
+ "picked_by": "model", "picked_by_label": "Piese alese de Claude, din cadrele clipului", "pinned": false}
 ```
 
 The same request without `category_confirmed` keeps the old rule: `category_used` `"soft_drinks"` and
@@ -119,12 +184,17 @@ A replayed rehearsal (pin):
 {"detected_category": {"id": "coffee", "label": "Cafea", "source": "model", "confidence": 0.5, "why": "o ceașcă"},
  "category_used": "coffee", "category_conflict": null,
  "category_confirm": {"needed": true, "reason": "low_confidence",
-                      "suggestions": [{"id": "coffee", "label": "Cafea"}]},
- "picked_by": "pin", "picked_by_label": "O rulare salvată din repetiție", "pinned": true}
+                      "suggestions": [{"id": "coffee", "label": "Cafea"}], "basis": "clip"},
+ "picked_by": "pin",
+ "picked_by_label": "Piese alese de Claude la repetiție. Tăierea și montajul se fac acum.",
+ "pinned": true,
+ "pinned_label": "Piese alese de Claude la repetiție. Tăierea și montajul se fac acum."}
 ```
 
-A pin is a saved earlier run: show `picked_by_label` as it is and never say it was computed now. Pins saved before
-these fields existed get them filled when they replay.
+A pin is a saved earlier run: show `pinned_label` (or `picked_by_label`, the same sentence) as it is and never say
+the songs were picked now (the cut and the montage are made now, which the label says). The pin's explanation
+(`GET /api/explain/{id}`) carries the same sentence as `note`. Pins saved before these fields existed get them
+filled when they replay.
 
 ## A correction does not need a new pick
 

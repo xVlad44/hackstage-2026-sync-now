@@ -1,20 +1,19 @@
 // Shared flow types and helpers (kept apart from CustomerFlow to avoid import cycles).
 
-import type { ExplainResult, MatchAndRenderRequest, RenderResult, RenderedCandidate, UploadProgress } from '../api'
+import type { CatalogueSong, ExplainResult, MatchAndRenderRequest, RenderResult, RenderedCandidate, UploadProgress } from '../api'
 import type { Account, MatchMeta } from './contracts'
 
-/** The demo accounts the start screen can switch between. When they cannot be loaded the list holds the
- *  built-in account (FALLBACK_ACCOUNT) and `state` is 'error', so the flow never waits on them. */
-export interface AccountsState {
+/** The account the phone opens as. When the accounts cannot be read it is the built-in account
+ *  (FALLBACK_ACCOUNT) and `state` is 'error', so the flow never waits on them. */
+export interface AccountState {
   state: 'loading' | 'ready' | 'error'
-  list: Account[]
-  error?: string
+  account: Account | null
 }
 
 /** What a run plays the songs over. A filmed clip may carry the customer's optional words. A rehearsed scene is a
  *  pre-loaded clip that carries the exact request body the engine built for it (`request`), sent unchanged. */
 export type Source =
-  | { type: 'clip'; file: File; brief?: string }
+  | { type: 'clip'; file: File; brief?: string; /** length read on the phone before upload; null when unknown */ seconds?: number | null }
   | {
       type: 'preloaded'
       clipId: string
@@ -22,6 +21,8 @@ export type Source =
       request?: MatchAndRenderRequest | null
       sceneId?: string
       sceneLabel?: string
+      /** The scene replays a saved rehearsal pick. */
+      pinned?: boolean
     }
 
 export type RunPhase = 'uploading' | 'matching' | 'rendering' | 'failed'
@@ -31,6 +32,8 @@ export interface Run {
   phase: RunPhase
   upload: UploadProgress | null
   error: string | null
+  /** Where a failed run stopped: while uploading the clip, or while picking the songs. */
+  failedAt?: 'upload' | 'match' | null
   candidates: RenderedCandidate[]
   jobs: Record<string, RenderResult>
   startedAt: number
@@ -48,25 +51,90 @@ export function briefOf(source: Source): string {
   return (source.brief ?? '').trim()
 }
 
-// ---- The demo account the phone opens as (kept on this device only) ----
+/** Where a run's clip came from: filmed on this device, a prepared clip, or words only (a scene with no clip). */
+export type Origin = 'filmed' | 'prepared' | 'words'
 
-const ACCOUNT_KEY = 'sync-now.account'
+export function originOf(source: Source): Origin {
+  if (source.type === 'clip') return 'filmed'
+  const req = source.request as Record<string, unknown> | null | undefined
+  const fromReq = req && (req.preloaded || req.clip_id || req.clip_path)
+  return source.clipId || fromReq ? 'prepared' : 'words'
+}
 
-export function readStoredAccountId(): string | null {
+/** Below this the phone refuses a clip; above MAX the server uses the first seconds only. */
+export const MIN_CLIP_SECONDS = 3
+export const MAX_CLIP_SECONDS = 15
+
+// ---- The artist's rule for a song in a category (GET /api/catalogue) ----
+
+export type SongRule = 'auto' | 'approval' | 'refused'
+
+/** The setting for this category, from the song's `rules.categories`, else its two lists; null when unknown. */
+export function ruleFor(song: CatalogueSong | null | undefined, category: string | null): SongRule | null {
+  if (!song || !category || typeof song !== 'object') return null
+  const rules = (song as { rules?: unknown }).rules
+  if (!rules || typeof rules !== 'object') return null
+  const r = rules as Record<string, unknown>
+  const map = r.categories && typeof r.categories === 'object' ? (r.categories as Record<string, unknown>) : null
+  const mode = map ? map[category] : undefined
+  if (mode === 'auto' || mode === 'approval' || mode === 'refused') return mode
+  const has = (v: unknown) => Array.isArray(v) && v.includes(category)
+  if (has(r.refused_categories)) return 'refused'
+  if (has(r.approval_categories)) return 'approval'
+  return map || Array.isArray(r.refused_categories) ? 'auto' : null
+}
+
+// ---- A request that waits, kept for this browser tab so a reload finds it again ----
+
+const SALE_KEY = 'sync-now.waiting-sale'
+
+export interface StoredSale {
+  saleId: string
+  origin: Origin | null
+}
+
+export function readStoredSale(): StoredSale | null {
   try {
-    const v = window.localStorage.getItem(ACCOUNT_KEY)
-    return v && v.trim() ? v.trim() : null
+    const raw = window.sessionStorage.getItem(SALE_KEY)
+    if (!raw) return null
+    const v: unknown = JSON.parse(raw)
+    if (!v || typeof v !== 'object') return null
+    const o = v as Record<string, unknown>
+    if (typeof o.saleId !== 'string' || !o.saleId.trim()) return null
+    const origin = o.origin === 'filmed' || o.origin === 'prepared' || o.origin === 'words' ? o.origin : null
+    return { saleId: o.saleId, origin }
   } catch {
     return null
   }
 }
 
-export function storeAccountId(id: string | null): void {
+export function storeSale(s: StoredSale | null): void {
   try {
-    if (id) window.localStorage.setItem(ACCOUNT_KEY, id)
-    else window.localStorage.removeItem(ACCOUNT_KEY)
+    if (s) window.sessionStorage.setItem(SALE_KEY, JSON.stringify(s))
+    else window.sessionStorage.removeItem(SALE_KEY)
   } catch {
-    // private window or blocked storage: the account is kept for this visit only
+    // private window or blocked storage: the request is kept for this page only
+  }
+}
+
+/** ?dev=1 shows the engineers' stand-in clips. */
+export function isDevMode(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('dev') === '1'
+  } catch {
+    return false
+  }
+}
+
+// ---- The account the phone opens as: a scene's, else ?account=<id> in the address, else the server's default.
+// Nothing is remembered in the browser. ----
+
+export function accountIdFromUrl(): string | null {
+  try {
+    const v = new URLSearchParams(window.location.search).get('account')
+    return v && v.trim() ? v.trim() : null
+  } catch {
+    return null
   }
 }
 
@@ -96,6 +164,8 @@ export interface SongView {
   job: RenderResult | null
   /** The model's one reason, once it has arrived; replaces the feature reasons. */
   modelReason: string | null
+  /** The artist's rule for this song in the category in force; null when the catalogue does not say. */
+  rule?: SongRule | null
   /** From the catalogue: 'hit', 'new_release' (the launch offer applies) or 'catalogue'. */
   tier?: string | null
   /** Length of the whole song in seconds, for the song map. */

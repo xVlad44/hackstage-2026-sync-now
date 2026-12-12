@@ -29,6 +29,8 @@ export interface CategoryConfirm {
   needed: boolean
   reason: 'low_confidence' | 'no_signal' | null
   suggestions: CategoryChoice[]
+  /** What the doubt rests on (added 12 Dec): the customer's words, the clip, or nothing; null on older answers. */
+  basis?: 'words' | 'clip' | 'none' | null
 }
 
 export type PickedBy = 'model' | 'features' | 'pin'
@@ -43,6 +45,10 @@ export interface MatchMeta {
   pickedByLabel: string | null
   /** A saved rehearsal run was replayed: never describe it as computed now. */
   pinned: boolean
+  /** The engine's own words for a saved run (added 12 Dec); null when it sends none. */
+  pinnedLabel?: string | null
+  /** The filmed clip was longer and the server used its first N seconds (added 12 Dec); null otherwise. */
+  clipTrimmedTo?: number | null
 }
 
 const PICKED_LABEL: Record<PickedBy, string> = {
@@ -80,6 +86,8 @@ export function readMatchMeta(raw: unknown): MatchMeta {
   const pinned = o.pinned === true
   const by = str(o.picked_by)
   const pickedBy: PickedBy | null = pinned ? 'pin' : by === 'model' || by === 'features' || by === 'pin' ? by : null
+  const basis = c ? str(c.basis) : null
+  const trimmed = num(o.clip_trimmed_to_s)
   return {
     detected,
     categoryUsed: str(o.category_used),
@@ -88,10 +96,13 @@ export function readMatchMeta(raw: unknown): MatchMeta {
       needed: c ? c.needed === true : false,
       reason: reason === 'low_confidence' || reason === 'no_signal' ? reason : null,
       suggestions,
+      basis: basis === 'words' || basis === 'clip' || basis === 'none' ? basis : null,
     },
     pickedBy,
     pickedByLabel: pickedBy ? (pinned ? PICKED_LABEL.pin : (str(o.picked_by_label) ?? PICKED_LABEL[pickedBy])) : null,
     pinned,
+    pinnedLabel: pinned ? (str(o.pinned_label)?.trim() ?? null) : null,
+    clipTrimmedTo: trimmed !== null && trimmed > 0 ? trimmed : null,
   }
 }
 

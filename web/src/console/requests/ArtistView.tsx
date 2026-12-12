@@ -1,4 +1,4 @@
-// The header control: see the console as the label or as one artist. A view, not a sign-in.
+// The header control: filter the label's console to the songs of one artist.
 
 export function ArtistPicker({
   artists,
@@ -16,16 +16,11 @@ export function ArtistPicker({
   return (
     <div className="cn-view">
       <label htmlFor="cn-artist" className="cn-label">
-        Vezi consola ca
+        Filtrează după artist
       </label>
       <span className="cn-select">
-        <select
-          id="cn-artist"
-          value={value ?? ""}
-          onChange={(e) => onChange(e.target.value || null)}
-          aria-describedby="cn-artist-note"
-        >
-          <option value="">Casă de discuri</option>
+        <select id="cn-artist" value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+          <option value="">Toți artiștii</option>
           {options.length > 0 && (
             <optgroup label="Artiști">
               {options.map((a) => (
@@ -37,9 +32,11 @@ export function ArtistPicker({
           )}
         </select>
       </span>
-      <p id="cn-artist-note" className="cn-small">
-        {loading && !artists.length ? "Încărcăm artiștii din catalog. " : ""}O vedere filtrată, nu o autentificare.
-      </p>
+      {loading && !artists.length && (
+        <p className="cn-small" role="status">
+          Încărcăm artiștii din catalog.
+        </p>
+      )}
     </div>
   );
 }

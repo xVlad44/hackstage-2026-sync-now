@@ -1,4 +1,4 @@
-/* Three console sections: Cerere pe industrii, Azi măsurat, Catalog etichetat automat.
+/* Three console sections: Cerere pe categorii, Azi măsurat, Catalog etichetat automat.
    Tokens from theme.css only. Each section is one glass surface (.cn-section, glass.css); inside it only glass pills
    (.cn-chip, .cn-tag, .cn-btn, inputs) and flat content. Every class here starts with in-. */
 
@@ -10,6 +10,14 @@
   list-style: none;
   margin: 0;
   padding: 0;
+}
+
+/* the system's small label: 13px, sentence case, no tracking */
+.in-sec .cn-label,
+.in-sec .in-table th {
+  font-size: 13px;
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 /* ---------- states ---------- */
@@ -50,7 +58,9 @@
   align-self: flex-start;
 }
 
-/* ---------- the four parts of a request bar (legend swatch, segment, tooltip key) ---------- */
+/* ---------- the four parts of a request bar (legend swatch, segment, tooltip key) ----------
+   By meaning, as on the other screens: issued --ok, waiting a neutral, refused the artist console's refusal colour
+   (--b, "Niciodată"). Cobalt stays the action colour and "master" in the split bars. */
 
 .in-sw--issued {
   background: var(--ok);
@@ -59,13 +69,15 @@
   background: var(--muted);
 }
 .in-sw--refused {
-  background: var(--a);
+  background: var(--b);
+  /* a second cue besides the hue: refused segments are striped (fuchsia and green can look alike to some eyes) */
+  background-image: repeating-linear-gradient(-45deg, transparent 0 4px, var(--glass-1) 4px 6px);
 }
 .in-sw--other {
   background: var(--line);
 }
 
-/* ---------- Cerere pe industrii: horizontal stacked bars ---------- */
+/* ---------- Cerere pe categorii: horizontal stacked bars ---------- */
 
 .in-chart {
   position: relative;
@@ -205,8 +217,8 @@
 
 .in-figs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  row-gap: 20px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  row-gap: 24px;
 }
 .in-fig {
   display: flex;
@@ -216,9 +228,11 @@
   padding: 4px 20px;
   border-left: 1px solid var(--line);
 }
-.in-fig:first-child {
-  padding-left: 0;
-  border-left: 0;
+@container in (min-width: 761px) {
+  .in-fig:nth-child(3n + 1) {
+    padding-left: 0;
+    border-left: 0;
+  }
 }
 .in-fig__none {
   padding: 8px 0 6px;
@@ -226,6 +240,37 @@
   font-size: 22px;
   font-weight: 600;
   line-height: 1.2;
+}
+.in-fig__money {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.in-fig__extra {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
+/* two counts in one figure: refused by the rules, refused by a person */
+.in-split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  margin: 0;
+}
+.in-split > div {
+  display: flex;
+  flex-direction: column-reverse;
+  min-width: 0;
+}
+.in-split dd {
+  margin: 0;
+}
+.in-split .in-fig__none {
+  padding: 8px 0 4px;
 }
 .in-offers {
   display: flex;
@@ -243,6 +288,24 @@
   .in-fig:nth-child(odd) {
     padding-left: 0;
     border-left: 0;
+  }
+}
+
+/* the phone: one figure per row, a hairline between them */
+@container in (max-width: 420px) {
+  .in-figs {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .in-fig,
+  .in-fig:nth-child(odd) {
+    padding: 12px 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .in-fig:first-child {
+    border-top: 0;
+    padding-top: 0;
   }
 }
 
@@ -272,27 +335,10 @@
   font-size: 15px;
   line-height: 1.2;
 }
-.in-select {
-  position: relative;
-  display: block;
-}
-.in-sec .in-select .in-input {
-  -webkit-appearance: none;
-  appearance: none;
-  padding-right: 40px;
-  cursor: pointer;
-}
-.in-select::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  right: 18px;
-  width: 8px;
-  height: 8px;
-  border-right: 2px solid var(--muted);
-  border-bottom: 2px solid var(--muted);
-  transform: translateY(-75%) rotate(45deg);
-  pointer-events: none;
+/* the shell's select (console.css .cn-select: glass pill, ink chevron), only stretched to its field */
+.in-filter .cn-select,
+.in-filter .cn-select select {
+  width: 100%;
 }
 
 .in-songs {
@@ -323,6 +369,18 @@
 }
 .in-k {
   color: var(--muted);
+}
+/* "Sunet" and "Versuri": two sources, each with its own label, so they never read as one claim */
+.in-taggroup {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.in-taggroup__k {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
 }
 .in-none,
 .in-theme {

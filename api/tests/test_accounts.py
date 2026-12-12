@@ -29,6 +29,11 @@ def data(tmp_path, monkeypatch) -> Path:
     (pre / "trei_cadre.mp4").write_bytes(b"three shots")
     (pre / "un_singur_cadru.mp4").write_bytes(b"one shot")
     (d / "pins").mkdir()
+    # the song every test pin points at: its first credited artist is the betting scenes' artist
+    (d / "songs" / "s-x").mkdir(parents=True)
+    (d / "songs" / "s-x" / "analysis.json").write_text(json.dumps({"song_id": "s-x", "title": "Piesa X",
+                                                                    "artist": "Artist Probă x Alt Artist"}),
+                                                        encoding="utf-8")
     monkeypatch.setenv("SYNC_NOW_DATA", str(d))
     monkeypatch.delenv(pins.PINS_ENV, raising=False)
     return d
@@ -68,29 +73,33 @@ def test_default_accounts(client):
     assert body["default_account_id"] == "bauturi_exemplu"
     assert body["source"] == "defaults" and body["problems"] == []
     names = [a["name"] for a in body["accounts"]]
-    assert names == ["Băuturi Exemplu", "Cafeneaua Exemplu", "Cote Exemplu", "Pariuri Exemplu", "Agenția Exemplu",
-                     "Festival Exemplu", "Creator Exemplu"]
+    assert names == ["Băuturi Exemplu", "Pariuri Exemplu", "Festival Exemplu"]
+    abouts = {a["account_id"]: a["about"] for a in body["accounts"]}
+    assert abouts == {"bauturi_exemplu": "Băuturi răcoritoare", "pariuri_exemplu": "Casă de pariuri sportive",
+                      "festival_exemplu": "Festival de muzică"}
     for a in body["accounts"]:
         assert set(a) == {"account_id", "name", "customer_kind", "kind_label", "about", "demo"}
         assert a["customer_kind"] in CUSTOMER_KINDS
         assert a["kind_label"] == CUSTOMER_KINDS[a["customer_kind"]]["label"]
         assert a["demo"] is True and a["about"] and "!" not in a["about"]
+        assert "valid" not in a["about"] and "demonstrativ" not in a["about"]
     kinds = {a["account_id"]: a["customer_kind"] for a in body["accounts"]}
-    assert kinds["agentia_exemplu"] == "agency"
-    assert kinds["festival_exemplu"] == "festival_sponsor"
-    assert kinds["creator_exemplu"] == "creator_brand_deal"
-    assert kinds["cote_exemplu"] == kinds["pariuri_exemplu"] == "local_brand"
+    assert kinds == {"bauturi_exemplu": "local_brand", "pariuri_exemplu": "local_brand",
+                     "festival_exemplu": "festival_sponsor"}
 
 
 def test_one_account(client):
     r = client.get("/api/account")
     assert r.status_code == 200 and r.json()["account_id"] == "bauturi_exemplu"
     assert client.get("/api/account", params={"account_id": ""}).json()["account_id"] == "bauturi_exemplu"
-    r = client.get("/api/account", params={"account_id": "agentia_exemplu"})
+    r = client.get("/api/account", params={"account_id": "festival_exemplu"})
     assert r.status_code == 200
-    assert r.json() == {"account_id": "agentia_exemplu", "name": "Agenția Exemplu", "customer_kind": "agency",
-                        "kind_label": CUSTOMER_KINDS["agency"]["label"],
-                        "about": "Agenție care face campanii plătite pentru clienți mari.", "demo": True}
+    assert r.json() == {"account_id": "festival_exemplu", "name": "Festival Exemplu",
+                        "customer_kind": "festival_sponsor",
+                        "kind_label": CUSTOMER_KINDS["festival_sponsor"]["label"],
+                        "about": "Festival de muzică", "demo": True}
+    for removed in ("agentia_exemplu", "cote_exemplu", "creator_exemplu", "cafeneaua_exemplu"):
+        assert client.get("/api/account", params={"account_id": removed}).status_code == 404
 
 
 def test_unknown_account_is_404_in_romanian(client):
@@ -140,7 +149,7 @@ def test_broken_accounts_file_falls_back(client, data, content, words):
     (data / "accounts.json").write_text(content, encoding="utf-8")
     body = client.get("/api/accounts").json()
     assert body["source"] == "defaults"
-    assert len(body["accounts"]) == 7 and body["default_account_id"] == "bauturi_exemplu"
+    assert len(body["accounts"]) == 3 and body["default_account_id"] == "bauturi_exemplu"
     assert len(body["problems"]) == 1
     assert body["problems"][0].startswith("Fișierul data/accounts.json nu poate fi folosit")
     assert words in body["problems"][0]
@@ -151,85 +160,146 @@ def test_broken_accounts_file_falls_back(client, data, content, words):
 
 # -------------------------------------------------------------------------------------------------------------- scenes
 
-def _validate_brand(name: str = "Pariuri Exemplu", status: str = "approved", scope: str = "all") -> None:
+def _brand_row(status: str = "approved", artist: str = "Artist Probă", account_id: str = "pariuri_exemplu") -> None:
     from api.commerce import controls
-    controls.set_brand(name, status, scope)
+    controls.set_brand_row(account_id, "Pariuri Exemplu", artist, status, by="label")
 
 
-NOT_VALIDATED = "Brandul „Pariuri Exemplu” nu e validat în consola casei de discuri."
+def _remove_row(artist: str = "Artist Probă") -> None:
+    from api.commerce import controls
+    controls.set_brand_row("pariuri_exemplu", "Pariuri Exemplu", artist, "none", by="label")
 
 
-def test_default_scenes(client):
-    _validate_brand()
+DERBY_PIN = "pariuri  sportive pentru DERBY; cote live"  # the betting scenes' brief, as the pin key reads it
+SECOND_NOT_YET = "Devine gata după prima cerere, aprobată cu „Aprobă și validează brandul”."
+
+
+def test_default_scenes(client, data):
+    _pin(data, None, data / "clips" / "preloaded" / "doza_de_suc.mp4", None)
+    _pin(data, DERBY_PIN, None, None)
     body = client.get("/api/scenes").json()
     assert body["note"] == "O scenă fixată redă o rulare salvată din repetiție."
     assert body["source"] == "defaults" and body["problems"] == [] and body["pins_on"] is True
     scenes = _by_id(body)
-    assert list(scenes) == ["doza_de_suc", "casa_de_pariuri", "brand_validat", "campanie_mare"]
+    assert list(scenes) == ["doza_de_suc", "pariuri_prima_cerere", "pariuri_a_doua_cerere", "campanie_mare"]
     for s in body["scenes"]:
         assert {"scene_id", "label", "account_id", "brand_name", "customer_kind", "preloaded_clip", "brief",
-                "category", "use", "needs_validated_brand", "expect", "pinned", "pin_key", "ready",
-                "problems"} <= set(s)
-        assert s["ready"] is True and s["problems"] == []
-        assert s["pinned"] is False and s["pin_key"] is None
+                "category", "use", "needs_validated_brand", "needs_no_brand_entry", "after", "brand_artist",
+                "expect", "pinned", "pin_key", "ready", "problems"} <= set(s)
         assert s["category"] is None
         assert "!" not in s["expect"] and "acum" not in s["expect"]
     a, b, c, d = (scenes[k] for k in scenes)
     assert (a["brand_name"], a["preloaded_clip"], a["brief"]) == ("Băuturi Exemplu", "doza_de_suc.mp4", None)
     # the first stand-in the folder has, in sorted order
-    assert (b["brand_name"], b["preloaded_clip"], b["brief"]) == ("Cote Exemplu", "trei_cadre.mp4", DERBY)
-    assert (c["brand_name"], c["preloaded_clip"], c["brief"]) == ("Pariuri Exemplu", "trei_cadre.mp4", DERBY)
+    assert (b["label"], b["brand_name"], b["preloaded_clip"], b["brief"]) == (
+        "Casă de pariuri, prima cerere", "Pariuri Exemplu", "trei_cadre.mp4", DERBY)
+    assert (c["label"], c["brand_name"], c["preloaded_clip"], c["brief"]) == (
+        "Casă de pariuri, a doua cerere", "Pariuri Exemplu", "trei_cadre.mp4", DERBY)
+    assert b["request"] == c["request"] and c["after"] == "pariuri_prima_cerere" and b["after"] is None
+    assert b["brand_artist"] == c["brand_artist"] == "Artist Probă"  # first credited artist of the pin's song
+    assert b["expect"] == "Cererea așteaptă acordul artistului. Aprob-o din consolă cu „Aprobă și validează brandul”."
+    assert c["expect"] == "Cererea trece pe loc: brandul Pariuri Exemplu e validat pentru piesele lui Artist Probă."
     assert (d["brand_name"], d["customer_kind"], d["preloaded_clip"], d["brief"]) == (
-        "Agenția Exemplu", "agency", "doza_de_suc.mp4", BIG)
+        "Festival Exemplu", "festival_sponsor", "doza_de_suc.mp4", BIG)
     assert a["request"] == {"customer_kind": "local_brand", "preloaded": "doza_de_suc.mp4", "brief": None,
                             "category": None}
-    assert b["request"]["preloaded"] == "trei_cadre.mp4"
     # the use the phone pre-fills: only the big campaign has one, and it is never part of the match body
     assert [s["use"] for s in (a, b, c)] == [None, None, None]
     assert d["use"] == {"paid": True, "territory": "worldwide"}
     assert all("use" not in s["request"] for s in (a, b, c, d))
+    assert [s["needs_no_brand_entry"] for s in (a, b, c, d)] == [False, True, False, False]
     assert [s["needs_validated_brand"] for s in (a, b, c, d)] == [False, False, True, False]
+    # with no brand row: the first request is ready, the second waits for it
+    assert [s["ready"] for s in (a, b, c, d)] == [True, True, False, True]
+    assert c["problems"] == [SECOND_NOT_YET]
 
 
 def test_big_campaign_use_is_above_the_handoff_threshold(client):
-    """The scene promises "no instant price": its use is what makes a sale a lead (pricing.handoff_reasons)."""
+    """The scene promises "no instant price": its use is what makes a sale a lead (the hand-off policy)."""
     from api.commerce import pricing
     d = _by_id(client.get("/api/scenes").json())["campanie_mare"]
-    assert pricing.handoff_reasons(d["use"]) == ["Promovare plătită la nivel global"]
+    assert pricing.handoff_reasons(d["use"]) == ["Folosire în toată lumea"]
     assert pricing.handoff_reasons(None) == []  # without the use the same scene would get a price
 
 
-def test_brand_validat_needs_the_brand_validated(client, data):
-    s = _by_id(client.get("/api/scenes").json())["brand_validat"]
-    assert s["ready"] is False and s["problems"] == [NOT_VALIDATED]
-    assert not (data / "sales.db").exists()  # the scene list never creates the sales file
-    # validated for one song only still counts: the scene's song is picked at run time
-    _validate_brand(scope="t-song")
+def test_betting_scenes_follow_the_brand_row(client, data):
+    _pin(data, DERBY_PIN, None, None)
     scenes = _by_id(client.get("/api/scenes").json())
-    assert scenes["brand_validat"]["ready"] is True and scenes["brand_validat"]["problems"] == []
-    assert scenes["casa_de_pariuri"]["ready"] is True  # the other betting scene does not need it
-    # case, accents and spaces do not matter; a block for every song wins
-    _validate_brand("  pariuri   EXEMPLU ", status="blocked")
-    s = _by_id(client.get("/api/scenes").json())["brand_validat"]
-    assert s["ready"] is False and s["problems"] == ["Brandul „Pariuri Exemplu” e blocat în consola casei de discuri."]
-    _validate_brand("Pariuri Exemplu", status="none")
-    _validate_brand("Pariuri Exemplu", status="none", scope="t-song")
-    assert _by_id(client.get("/api/scenes").json())["brand_validat"]["problems"] == [NOT_VALIDATED]
+    assert scenes["pariuri_prima_cerere"]["ready"] is True
+    assert not (data / "sales.db").exists()  # the scene list never creates the sales file
+    # the first request approved with "remember the brand": the second becomes ready, the first does not
+    _brand_row("approved")
+    scenes = _by_id(client.get("/api/scenes").json())
+    assert scenes["pariuri_a_doua_cerere"]["ready"] is True and scenes["pariuri_a_doua_cerere"]["problems"] == []
+    first = scenes["pariuri_prima_cerere"]
+    assert first["ready"] is False and first["problems"] == [
+        "Brandul Pariuri Exemplu e deja validat pentru piesele lui Artist Probă: prima cerere nu va mai aștepta. "
+        "Scoate-l din „Branduri validate și blocate”."]
+    # blocked: the first request would be refused, the second too
+    _brand_row("blocked")
+    scenes = _by_id(client.get("/api/scenes").json())
+    assert scenes["pariuri_prima_cerere"]["problems"] == [
+        "Brandul Pariuri Exemplu e blocat pentru piesele lui Artist Probă: prima cerere va fi refuzată. "
+        "Scoate-l din „Branduri validate și blocate”."]
+    assert scenes["pariuri_a_doua_cerere"]["ready"] is False
+    # a row for another artist, or for another account, does not count
+    _remove_row()
+    _brand_row("approved", artist="Alt Artist Probă")
+    _brand_row("approved", account_id="festival_exemplu")
+    scenes = _by_id(client.get("/api/scenes").json())
+    assert scenes["pariuri_prima_cerere"]["ready"] is True
+    assert scenes["pariuri_a_doua_cerere"]["problems"] == [SECOND_NOT_YET]
+
+
+def test_betting_scenes_without_a_saved_run_name_no_artist(client, data):
+    scenes = _by_id(client.get("/api/scenes").json())
+    for sid in ("pariuri_prima_cerere", "pariuri_a_doua_cerere"):
+        assert scenes[sid]["ready"] is False and scenes[sid]["brand_artist"] is None
+        assert scenes[sid]["problems"] == [accounts.NO_ARTIST]
+    assert scenes[sid]["expect"].endswith("pentru piesele lui artistul piesei.")
+
+
+def test_scene_flags_and_artist_from_the_file(client, data):
+    """The lead's scenes file: flags left out take the defaults of the scene ids; old ids do not crash."""
+    (data / "scenes.json").write_text(json.dumps({"scenes": [
+        {"scene_id": "pariuri_prima_cerere", "label": "Prima", "account_id": "pariuri_exemplu",
+         "preloaded_clip": "@stand_in", "brief": DERBY, "brand_artist": "Ana Probă", "expect": "Așteaptă."},
+        {"scene_id": "pariuri_a_doua_cerere", "label": "A doua", "account_id": "pariuri_exemplu",
+         "preloaded_clip": "@stand_in", "brief": DERBY, "brand_artist": "Ana Probă", "expect": "Trece."},
+        {"scene_id": "fara_flag", "label": "Fără", "account_id": "pariuri_exemplu", "brief": DERBY,
+         "needs_no_brand_entry": False, "expect": "Nimic."},
+        {"scene_id": "casa_de_pariuri", "label": "Vechi", "account_id": "cote_exemplu", "brief": DERBY,
+         "needs_no_brand_entry": True, "expect": "Vechi."},
+        {"scene_id": "brand_validat", "label": "Vechi 2", "account_id": "pariuri_exemplu", "brief": DERBY,
+         "needs_validated_brand": True, "expect": "Vechi."},
+    ]}), encoding="utf-8")
+    body = client.get("/api/scenes").json()
+    assert body["source"] == "file" and body["problems"] == []
+    scenes = _by_id(body)
+    first, second = scenes["pariuri_prima_cerere"], scenes["pariuri_a_doua_cerere"]
+    assert first["needs_no_brand_entry"] is True and second["needs_validated_brand"] is True
+    assert second["after"] == "pariuri_prima_cerere" and first["brand_artist"] == "Ana Probă"
+    assert first["ready"] is True and second["problems"] == [SECOND_NOT_YET]
+    assert scenes["fara_flag"]["needs_no_brand_entry"] is False and scenes["fara_flag"]["ready"] is True
+    assert scenes["casa_de_pariuri"]["problems"] == ["Contul „cote_exemplu” nu există."]  # a removed account
+    assert scenes["brand_validat"]["problems"] == [accounts.NO_ARTIST]  # no pin, no brand_artist: no crash
+    _brand_row("approved", artist="ana proba")
+    assert _by_id(client.get("/api/scenes").json())["pariuri_a_doua_cerere"]["ready"] is True
 
 
 def test_scene_use_from_the_file(client, data):
     (data / "scenes.json").write_text(json.dumps({"scenes": [
-        {"scene_id": "mare", "label": "Mare", "account_id": "agentia_exemplu", "preloaded_clip": "doza_de_suc",
+        {"scene_id": "mare", "label": "Mare", "account_id": "festival_exemplu", "preloaded_clip": "doza_de_suc",
          "use": {"videos": 8, "platforms": ["tiktok"]}, "expect": "Fără preț pe loc."},
-        {"scene_id": "teritoriu", "label": "Teritoriu", "account_id": "agentia_exemplu", "brief": "Ceva",
+        {"scene_id": "teritoriu", "label": "Teritoriu", "account_id": "festival_exemplu", "brief": "Ceva",
          "use": {"territory": "marte"}, "expect": "Nimic."},
-        {"scene_id": "camp", "label": "Câmp", "account_id": "agentia_exemplu", "brief": "Ceva",
+        {"scene_id": "camp", "label": "Câmp", "account_id": "festival_exemplu", "brief": "Ceva",
          "use": {"paid": True, "pret": 5}, "expect": "Nimic."},
-        {"scene_id": "tip", "label": "Tip", "account_id": "agentia_exemplu", "brief": "Ceva",
+        {"scene_id": "tip", "label": "Tip", "account_id": "festival_exemplu", "brief": "Ceva",
          "use": {"paid": "da"}, "expect": "Nimic."},
-        {"scene_id": "clipuri", "label": "Clipuri", "account_id": "agentia_exemplu", "brief": "Ceva",
+        {"scene_id": "clipuri", "label": "Clipuri", "account_id": "festival_exemplu", "brief": "Ceva",
          "use": {"videos": 51}, "expect": "Nimic."},
-        {"scene_id": "fara", "label": "Fără", "account_id": "agentia_exemplu", "brief": "Ceva", "use": None,
+        {"scene_id": "fara", "label": "Fără", "account_id": "festival_exemplu", "brief": "Ceva", "use": None,
          "expect": "Nimic."},
     ]}), encoding="utf-8")
     body = client.get("/api/scenes").json()
@@ -253,15 +323,15 @@ def test_pinned_follows_the_match_key(client, data):
     key_b = _pin(data, "pariuri  sportive pentru DERBY; cote live", None, None)
     # the brief of (d) over another clip's bytes: a different scenario from (d)
     _pin(data, "Campanie platita internationala", pre / "trei_cadre.mp4", None)
-    _validate_brand()
+    _brand_row("approved")
     before = sorted(p.name for p in (data / "pins").iterdir())
 
     scenes = _by_id(client.get("/api/scenes").json())
     assert scenes["doza_de_suc"]["pinned"] is True and scenes["doza_de_suc"]["pin_key"] == key_a
-    assert scenes["casa_de_pariuri"]["pin_key"] == key_b
-    assert scenes["brand_validat"]["pin_key"] == key_b  # same input as (b): the account is not part of the key
+    assert scenes["pariuri_prima_cerere"]["pin_key"] == key_b
+    assert scenes["pariuri_a_doua_cerere"]["pin_key"] == key_b  # the same input: one pin
     assert scenes["campanie_mare"]["pinned"] is False and scenes["campanie_mare"]["pin_key"] is None
-    assert all(s["ready"] for s in scenes.values())
+    assert scenes["pariuri_a_doua_cerere"]["ready"] and scenes["doza_de_suc"]["ready"]
     assert sorted(p.name for p in (data / "pins").iterdir()) == before  # read-only
 
 
@@ -282,38 +352,39 @@ def test_missing_clips_make_scenes_not_ready(client, data):
     pre = data / "clips" / "preloaded"
     (pre / "doza_de_suc.mp4").unlink()
     (pre / "trei_cadre.mp4").unlink()
+    _pin(data, DERBY_PIN, None, None)
     scenes = _by_id(client.get("/api/scenes").json())
-    assert scenes["casa_de_pariuri"]["ready"] is True  # falls to the other stand-in
-    assert scenes["casa_de_pariuri"]["preloaded_clip"] == "un_singur_cadru.mp4"
+    assert scenes["pariuri_prima_cerere"]["ready"] is True  # falls to the other stand-in
+    assert scenes["pariuri_prima_cerere"]["preloaded_clip"] == "un_singur_cadru.mp4"
     for sid in ("doza_de_suc", "campanie_mare"):
         s = scenes[sid]
         assert s["ready"] is False and s["pinned"] is False
         assert s["problems"] == ["Clipul „doza_de_suc.mp4” nu e în data/clips/preloaded."]
         assert s["preloaded_clip"] == "doza_de_suc.mp4" and s["request"]["preloaded"] is None
     (pre / "un_singur_cadru.mp4").unlink()
-    s = _by_id(client.get("/api/scenes").json())["brand_validat"]
+    s = _by_id(client.get("/api/scenes").json())["pariuri_prima_cerere"]
     assert s["ready"] is False and s["preloaded_clip"] is None
-    assert s["problems"] == ["Nu e niciun clip de rezervă în data/clips/preloaded.", NOT_VALIDATED]
+    assert s["problems"] == ["Nu e niciun clip de rezervă în data/clips/preloaded.", accounts.NO_ARTIST]
 
 
 def test_scenes_file_replaces_defaults(client, data):
     pre = data / "clips" / "preloaded"
     key = _pin(data, "Cafea de dimineață", pre / "doza_de_suc.mp4", "coffee")
     (data / "scenes.json").write_text(json.dumps({"scenes": [
-        {"scene_id": "cafea", "label": "Cafea", "account_id": "cafeneaua_exemplu", "preloaded_clip": "doza_de_suc",
+        {"scene_id": "cafea", "label": "Cafea", "account_id": "bauturi_exemplu", "preloaded_clip": "doza_de_suc",
          "brief": "cafea de dimineata", "category": "coffee", "expect": "Draftul se emite pe loc."},
         {"scene_id": "fantoma", "label": "Fără cont", "account_id": "nimeni", "preloaded_clip": "@stand_in",
          "brief": None, "expect": "Nimic."},
-        {"scene_id": "domeniu", "label": "Domeniu greșit", "account_id": "creator_exemplu", "preloaded_clip": None,
+        {"scene_id": "domeniu", "label": "Domeniu greșit", "account_id": "festival_exemplu", "preloaded_clip": None,
          "brief": "Ceva", "category": "pirati", "expect": "Nimic."},
-        {"scene_id": "gol", "label": "Gol", "account_id": "creator_exemplu", "expect": "Nimic."},
+        {"scene_id": "gol", "label": "Gol", "account_id": "festival_exemplu", "expect": "Nimic."},
     ]}), encoding="utf-8")
     body = client.get("/api/scenes").json()
     assert body["source"] == "file" and body["problems"] == []
     scenes = _by_id(body)
     cafea = scenes["cafea"]
     assert cafea["ready"] is True and cafea["pinned"] is True and cafea["pin_key"] == key
-    assert cafea["preloaded_clip"] == "doza_de_suc.mp4" and cafea["brand_name"] == "Cafeneaua Exemplu"
+    assert cafea["preloaded_clip"] == "doza_de_suc.mp4" and cafea["brand_name"] == "Băuturi Exemplu"
     assert cafea["request"] == {"customer_kind": "local_brand", "preloaded": "doza_de_suc.mp4",
                                 "brief": "cafea de dimineata", "category": "coffee"}
     ghost = scenes["fantoma"]
@@ -321,7 +392,7 @@ def test_scenes_file_replaces_defaults(client, data):
     assert ghost["problems"] == ["Contul „nimeni” nu există."]
     assert ghost["preloaded_clip"] == "trei_cadre.mp4"
     assert scenes["domeniu"]["ready"] is False
-    assert scenes["domeniu"]["problems"] == ["Domeniul „pirati” nu există."]
+    assert scenes["domeniu"]["problems"] == ["Categoria „pirati” nu există."]
     assert scenes["domeniu"]["request"]["category"] is None
     assert scenes["gol"]["problems"] == ["Scena nu are nici clip, nici brief."]
 
@@ -333,7 +404,7 @@ def test_scenes_follow_the_accounts_file(client, data):
     scenes = _by_id(client.get("/api/scenes").json())
     assert scenes["doza_de_suc"]["brand_name"] == "Sucuri Exemplu"
     assert scenes["doza_de_suc"]["customer_kind"] == "festival_sponsor"
-    assert scenes["casa_de_pariuri"]["ready"] is False  # cote_exemplu is not in the file
+    assert scenes["pariuri_prima_cerere"]["ready"] is False  # pariuri_exemplu is not in the file
 
 
 @pytest.mark.parametrize("content, words", [

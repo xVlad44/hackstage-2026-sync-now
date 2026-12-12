@@ -484,10 +484,8 @@ body::after {
   border-radius: 999px;
 }
 
-/* the stage being worked on breathes */
-:root .stage.is-now .stage-label {
-  animation: sn-breathe 1.6s ease-in-out infinite;
-}
+/* The step being worked on keeps its label at full strength: the busy dot beside it shows the work
+   (a label that fades to 0.45 every 1.6 s was unreadable on the projector). */
 
 /* a busy dot sends out a ring */
 :root .tone-busy .dot {
@@ -534,9 +532,7 @@ body::after {
   animation: sn-grow 1.2s var(--ease-out) backwards;
 }
 
-:root .cn-kind__bar {
-  background: linear-gradient(90deg, var(--b), var(--a));
-}
+/* The kinds bar takes its one flat colour from console.css (no sweep here any more). */
 
 :root .cn-row--new td {
   animation: sn-flash 1.6s var(--ease-out);

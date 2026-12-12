@@ -9,6 +9,9 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null)
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
+/** The one sentence for a run whose songs come from a saved rehearsal pick (stage strip and launcher alike). */
+export const SAVED_RUN = 'Piese alese de Claude la repetiție, montaj făcut acum'
+
 export class StageHttpError extends Error {
   readonly status: number
   constructor(status: number, message: string) {
@@ -16,6 +19,17 @@ export class StageHttpError extends Error {
     this.name = 'StageHttpError'
     this.status = status
   }
+}
+
+/** The server's own Romanian sentence from an error body ({"detail": {"message": "..."}}), when it sent one. */
+async function errorMessage(res: Response): Promise<string | null> {
+  try {
+    const body: unknown = await res.json()
+    if (isObj(body) && isObj(body.detail)) return str(body.detail.message)
+  } catch {
+    // not JSON: the status line will do
+  }
+  return null
 }
 
 async function getJson(path: string, signal?: AbortSignal): Promise<unknown> {
@@ -26,7 +40,7 @@ async function getJson(path: string, signal?: AbortSignal): Promise<unknown> {
     if (e instanceof DOMException && e.name === 'AbortError') throw e
     throw new StageHttpError(0, 'Serverul nu răspunde.')
   }
-  if (!res.ok) throw new StageHttpError(res.status, `Serverul a răspuns ${res.status}.`)
+  if (!res.ok) throw new StageHttpError(res.status, (await errorMessage(res)) ?? `Serverul a răspuns ${res.status}.`)
   try {
     return await res.json()
   } catch {
@@ -34,7 +48,7 @@ async function getJson(path: string, signal?: AbortSignal): Promise<unknown> {
   }
 }
 
-// ---- GET /api/insights/today ----
+// ---- GET /api/insights/today?since= ----
 
 export interface Today {
   requests: number | null
@@ -42,6 +56,8 @@ export interface Today {
   refusedByRules: number | null
   medianSecondsToDraft: number | null
   measuredDrafts: number | null
+  /** The start of the window the server really counted, ISO with offset. */
+  since: string | null
 }
 
 export function readToday(raw: unknown): Today {
@@ -52,12 +68,14 @@ export function readToday(raw: unknown): Today {
     refusedByRules: num(o.refused_by_rules),
     medianSecondsToDraft: num(o.median_seconds_to_draft),
     measuredDrafts: num(o.measured_drafts),
+    since: str(o.since),
   }
 }
 
-/** Throws StageHttpError; a 404 means the insights router is not loaded yet. */
-export async function fetchToday(signal?: AbortSignal): Promise<Today> {
-  return readToday(await getJson('/api/insights/today', signal))
+/** Throws StageHttpError; a 404 means the insights router is not loaded yet. `since` as the address gave it. */
+export async function fetchToday(signal?: AbortSignal, since?: string | null): Promise<Today> {
+  const q = since ? `?since=${encodeURIComponent(since)}` : ''
+  return readToday(await getJson(`/api/insights/today${q}`, signal))
 }
 
 // ---- GET /api/sales?limit=1 (the newest sale, for a visitor who films on their own phone) ----
@@ -69,10 +87,12 @@ export interface NewestSale {
   seed: boolean
 }
 
+function listOf(raw: unknown): unknown[] {
+  return Array.isArray(raw) ? raw : isObj(raw) && Array.isArray(raw.sales) ? raw.sales : []
+}
+
 export async function fetchNewestSale(signal?: AbortSignal): Promise<NewestSale | null> {
-  const raw = await getJson('/api/sales?limit=1', signal)
-  const list = Array.isArray(raw) ? raw : isObj(raw) && Array.isArray(raw.sales) ? raw.sales : []
-  const first: unknown = list[0]
+  const first: unknown = listOf(await getJson('/api/sales?limit=1', signal))[0]
   if (!isObj(first)) return null
   const id = str(first.sale_id)
   if (!id) return null
@@ -83,6 +103,32 @@ export async function fetchNewestSale(signal?: AbortSignal): Promise<NewestSale 
     status: str(first.status),
     seed: first.seed === true,
   }
+}
+
+// ---- GET /api/sales/{sale_id} (the request the phone made in this run) ----
+
+export interface SaleState {
+  saleId: string
+  status: string | null
+  secondsToDraft: number | null
+}
+
+export async function fetchSale(saleId: string, signal?: AbortSignal): Promise<SaleState | null> {
+  const raw = await getJson(`/api/sales/${encodeURIComponent(saleId)}`, signal)
+  if (!isObj(raw)) return null
+  const secs = num(raw.seconds_to_draft)
+  return {
+    saleId: str(raw.sale_id) ?? saleId,
+    status: str(raw.status),
+    secondsToDraft: secs !== null && secs >= 0 ? secs : null,
+  }
+}
+
+// ---- GET /api/sales?status=pending_approval (the console's queue, for the launcher) ----
+
+export async function fetchPendingCount(signal?: AbortSignal): Promise<number> {
+  const list = listOf(await getJson('/api/sales?status=pending_approval', signal))
+  return list.filter((s) => isObj(s) && (s.status === undefined || s.status === 'pending_approval')).length
 }
 
 // ---- GET /api/scenes, the top-level lines fetchScenes() leaves out (team page only) ----
@@ -105,25 +151,63 @@ export async function fetchScenesMeta(signal?: AbortSignal): Promise<ScenesMeta>
   }
 }
 
+// ---- the address ----
+
+/** One parameter of this page's address, trimmed; null when missing or empty. */
+export function readParam(name: string): string | null {
+  try {
+    const v = new URLSearchParams(window.location.search).get(name)
+    return v && v.trim() ? v.trim() : null
+  } catch {
+    return null
+  }
+}
+
+/** Takes one parameter out of the address without a reload, so a reload does not repeat what it did. */
+export function dropParam(name: string): void {
+  try {
+    const u = new URL(window.location.href)
+    if (!u.searchParams.has(name)) return
+    u.searchParams.delete(name)
+    window.history.replaceState(window.history.state, '', `${u.pathname}${u.search}${u.hash}`)
+  } catch {
+    // the address stays as it is
+  }
+}
+
 // ---- links ----
 
 /** Keeps ?mock=1 on the frames and links when this page itself was opened with it. */
 export function withMock(path: string): string {
   if (!isMock()) return path
-  let pageHasFlag = false
-  try {
-    pageHasFlag = new URLSearchParams(window.location.search).get('mock') === '1'
-  } catch {
-    pageHasFlag = false
-  }
-  if (!pageHasFlag) return path
+  if (readParam('mock') !== '1') return path
   return path + (path.includes('?') ? '&' : '?') + 'mock=1'
 }
 
-export function sceneFlowUrl(sceneId: string, stamp?: number): string {
-  const q = `scene=${encodeURIComponent(sceneId)}` + (stamp !== undefined ? `&t=${stamp}` : '')
-  return withMock(`/?${q}`)
+function query(pairs: Array<[string, string | null | undefined]>): string {
+  const q = pairs
+    .filter((p): p is [string, string] => typeof p[1] === 'string' && p[1] !== '')
+    .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+    .join('&')
+  return q ? `?${q}` : ''
 }
+
+export function sceneFlowUrl(sceneId: string, stamp?: number): string {
+  return withMock(`/${query([['scene', sceneId], ['t', stamp !== undefined ? String(stamp) : null]])}`)
+}
+
+/** The phone flow with no scene, opened as one demo account (or the server's default). */
+export function phoneUrl(accountId?: string | null): string {
+  return withMock(`/${query([['account', accountId]])}`)
+}
+
+export function stageUrl(opts: { scene?: string | null; account?: string | null; since?: string | null }): string {
+  return withMock(`/stage${query([['scene', opts.scene], ['account', opts.account], ['since', opts.since]])}`)
+}
+
+/** Both launcher links that open the projector page reuse this one tab. */
+export const STAGE_TAB = 'sync-now-stage'
+export const PHONE_TAB = 'sync-now-phone'
 
 // ---- words and numbers ----
 
@@ -152,4 +236,39 @@ export function formatDuration(seconds: number, decimals: 0 | 1): string {
   const m = Math.floor(total / 60)
   const r = total % 60
   return `${m} min ${String(r).padStart(2, '0')} s`
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** 10:30, the laptop's local time. */
+export function clockOf(d: Date): string {
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** 2026-12-13, the laptop's local date. */
+export function dateOf(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function windowWords(y: number, mo: number, d: number, time: string | null, now: Date): string {
+  const today = y === now.getFullYear() && mo === now.getMonth() + 1 && d === now.getDate()
+  const midnight = time === null || time === '00:00'
+  if (today) return midnight ? 'de azi-noapte' : `de la ${time}`
+  return midnight ? `din ${pad(d)}.${pad(mo)}` : `de la ${pad(d)}.${pad(mo)}, ${time}`
+}
+
+/**
+ * What the counters cover: "de la 10:30", "de azi-noapte". The server's own start wins (it is the window it really
+ * counted); before its first answer, the address's `since`.
+ */
+export function sinceWords(serverSince: string | null, addressSince: string | null, now: Date = new Date()): string {
+  const t = serverSince ? Date.parse(serverSince) : NaN
+  if (Number.isFinite(t)) {
+    const d = new Date(t)
+    return windowWords(d.getFullYear(), d.getMonth() + 1, d.getDate(), clockOf(d), now)
+  }
+  if (!addressSince) return 'de azi-noapte'
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(addressSince)
+  if (!m) return `de la ${addressSince}`
+  return windowWords(Number(m[1]), Number(m[2]), Number(m[3]), m[4] && m[5] ? `${m[4]}:${m[5]}` : null, now)
 }

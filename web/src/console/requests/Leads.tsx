@@ -1,8 +1,9 @@
-// Requests above the self-service threshold (status "lead"): prepared for the label's partnerships team.
-// "Pregătită", never "trimisă": nothing is sent to anyone.
+// Requests above the self-service threshold (status "lead", read on its own: GET /api/sales?status=lead), right
+// under the queue: prepared for the label's partnerships team. "Pregătită", never "trimisă": nothing leaves for
+// the client by itself.
 
 import type { CatalogueSong, Sale } from "../data";
-import { DASH, fmtInt, fmtTime, kindLabel, plural } from "../words";
+import { DASH, fmtInt, fmtWhen, kindLabel, plural } from "../words";
 import { ClipPlayer, clipUrl } from "./Clip";
 import { describeUse, saleCategory, songArtist, songTitle } from "./describe";
 import { Notice, Retry, StatusChip } from "./ui";
@@ -29,9 +30,12 @@ export function LeadsSection({
     <section className="cn-section" aria-labelledby="cn-leads-h">
       <h2 id="cn-leads-h">Campanii mari, pregătite pentru echipa de parteneriate</h2>
       <p className="cn-sub">
-        Cereri peste pragul unei cereri directe (prag exemplu): promovare plătită global, multe clipuri sau artistul în
-        campanie. Nu primesc draft automat. Sunt pregătite pentru echipa de parteneriate; nu s-a trimis nimic nimănui.
+        Cereri peste pragul unei cereri directe (prag exemplu): promovare plătită global, multe videoclipuri sau
+        artistul în campanie. Nu primesc preț exemplu și nici draft automat.
         {items && n > 0 ? ` ${fmtInt(n)} ${plural(n, "campanie", "campanii", "de campanii")}${artist ? ` pentru piesele cu ${artist}` : ""}.` : ""}
+      </p>
+      <p className="cn-next">
+        Echipa de parteneriate preia cererea din această listă. Nimic nu pleacă automat către client.
       </p>
 
       {loading && (
@@ -73,14 +77,14 @@ function LeadCard({ sale, songs }: { sale: Sale; songs: Map<string, CatalogueSon
         <div>
           <h3 className="cn-card__brand">{brand}</h3>
           <p className="cn-small">
-            {kindLabel(sale.customer_kind)} · cerută la <span className="cn-num">{fmtTime(sale.created_at)}</span>
+            {kindLabel(sale.customer_kind)} · cerută la <span className="cn-num">{fmtWhen(sale.created_at)}</span>
             {sale.seed ? " · rând de exemplu" : ""}
           </p>
         </div>
         <StatusChip sale={sale} />
 
         <div>
-          <span className="cn-label">De ce merge la echipă</span>
+          <span className="cn-label">De ce e pentru echipa de parteneriate</span>
           {sale.lead_reasons.length ? (
             <ul className="cn-reasons">
               {sale.lead_reasons.map((r) => (
@@ -91,13 +95,13 @@ function LeadCard({ sale, songs }: { sale: Sale; songs: Map<string, CatalogueSon
               ))}
             </ul>
           ) : (
-            <p className="cn-muted">Serverul nu a trimis motivele.</p>
+            <p className="cn-muted">Serverul nu a dat motivele.</p>
           )}
         </div>
 
         <dl className="cn-facts">
           <div>
-            <dt>Industrie</dt>
+            <dt>Categorie</dt>
             <dd>{saleCategory(sale)}</dd>
           </div>
           <div>

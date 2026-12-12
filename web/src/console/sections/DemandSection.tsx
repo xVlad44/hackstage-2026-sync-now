@@ -1,7 +1,10 @@
-// "Cerere pe industrii": requests at our table per industry, each bar split by what happened to them.
+// "Cerere pe categorii": requests at our table per category, each bar split by what happened to them.
 // Horizontal stacked bars, largest first, one shared length scale; the total is written at each bar's tip.
-// Colours (dataviz validator, all pairs): issued --ok, waiting --muted, refused --a, the rest --line.
-// --b is left out on purpose: fuchsia next to green fails the deutan check (ΔE 4.5).
+// All time, seed rows left out (the endpoint's default): the sub-line says so, because the list and the band above
+// count on other bases. Colours by meaning, as on the other screens: issued --ok, waiting --muted (neutral), refused
+// --b (the artist console's "Niciodată"), the rest --line. Cobalt is not used: it is "master" and the action colour.
+// Fuchsia next to green is close for deutan eyes, so refused segments are also striped and waiting sits between them;
+// every series is named in the legend, the tooltip and the table.
 // The bars are a picture for the eye (aria-hidden); the table below carries every number for screen readers
 // and print, and a button shows it on screen.
 
@@ -25,7 +28,7 @@ const LEGEND: { key: PartKey; name: string }[] = [
   { key: 'issued', name: 'Draft emis' },
   { key: 'waiting', name: 'Așteaptă acord' },
   { key: 'refused', name: 'Refuzat' },
-  { key: 'other', name: 'Altele: pentru parteneriate sau draft retras' },
+  { key: 'other', name: 'Altele: campanii mari sau draft retras' },
 ]
 
 const cereri = (n: number) => `${fmtInt(n)} ${plural(n, 'cerere', 'cereri', 'de cereri')}`
@@ -55,7 +58,7 @@ function partLines(c: DemandCounts): { key: PartKey; n: number; text: string }[]
     { key: 'waiting', n: c.waiting, text: `${plural(c.waiting, 'cerere așteaptă', 'cereri așteaptă', 'de cereri așteaptă')} acord` },
     { key: 'refused', n: c.refused, text: plural(c.refused, 'cerere refuzată', 'cereri refuzate', 'de cereri refuzate') },
   ]
-  if (c.lead) lines.push({ key: 'other', n: c.lead, text: `${plural(c.lead, 'cerere', 'cereri', 'de cereri')} pentru parteneriate` })
+  if (c.lead) lines.push({ key: 'other', n: c.lead, text: plural(c.lead, 'campanie mare', 'campanii mari', 'de campanii mari') })
   if (c.revoked) lines.push({ key: 'other', n: c.revoked, text: plural(c.revoked, 'draft retras', 'drafturi retrase', 'de drafturi retrase') })
   const unknown = unknownOf(c)
   if (unknown) lines.push({ key: 'other', n: unknown, text: `${plural(unknown, 'cerere', 'cereri', 'de cereri')} în altă stare` })
@@ -91,6 +94,7 @@ export default function DemandSection({ artist }: SectionProps) {
   const max = rows.reduce((m, r) => Math.max(m, r.total), 0)
 
   const totals = data?.totals ?? null
+  const period = `De la început, ${data?.includeSeed ? 'cu' : 'fără'} cererile de exemplu`
   const showOther = totals ? otherOf(totals) > 0 : false
   const showUnknown = rows.some((r) => unknownOf(r) > 0)
   const legend = LEGEND.filter((p) => p.key !== 'other' || showOther)
@@ -111,11 +115,13 @@ export default function DemandSection({ artist }: SectionProps) {
     <section className="cn-section in-sec" aria-labelledby="in-demand-h">
       <div className="cn-section__head">
         <div>
-          <h2 id="in-demand-h">Cerere pe industrii</h2>
+          <h2 id="in-demand-h">Cerere pe categorii</h2>
           <p className="cn-sub">
+            {period}
             {totals && totals.total > 0
-              ? `${cereri(totals.total)} în total, din ${fmtInt(rows.length)} ${plural(rows.length, 'industrie', 'industrii', 'de industrii')}, după ce s-a întâmplat cu ele.`
-              : 'Câte cereri vin din fiecare industrie și ce s-a întâmplat cu ele.'}
+              ? `: ${cereri(totals.total)} din ${fmtInt(rows.length)} ${plural(rows.length, 'categorie', 'categorii', 'de categorii')}, după ce s-a întâmplat cu ele.`
+              : '. Câte cereri vin din fiecare categorie și ce s-a întâmplat cu ele.'}
+            {data && poll.updatedAt ? ` Actualizat la ${poll.updatedAt}.` : ''}
           </p>
           <WholeLabelNote artist={artist} />
         </div>
@@ -133,28 +139,28 @@ export default function DemandSection({ artist }: SectionProps) {
 
       {poll.status === 'loading' && (
         <InState>
-          <p>Încărcăm cererile pe industrii.</p>
+          <p>Încărcăm cererile pe categorii.</p>
         </InState>
       )}
 
       {poll.status === 'unavailable' && (
         <InState>
           <p className="in-state__main">Graficul nu e disponibil încă.</p>
-          <p>Serverul nu are încă această vedere; apare aici după ce este repornit. Verificăm din nou la fiecare 5 secunde.</p>
+          <p>Serverul nu are încă această vedere; apare aici după ce este repornit.</p>
         </InState>
       )}
 
       {poll.status === 'error' && (
         <InState action={<RetryButton onRetry={poll.retry} retrying={poll.retrying} />}>
-          <p className="in-state__main">Cererile pe industrii nu au putut fi citite de la server.</p>
-          <p>Încercăm singuri din nou la fiecare 5 secunde.</p>
+          <p className="in-state__main">Cererile pe categorii nu au putut fi citite de la server.</p>
+          <p>Încercăm din nou singuri.</p>
         </InState>
       )}
 
       {(poll.status === 'mock' || (data && rows.length === 0)) && (
         <InState>
           <p className="in-state__main">Nicio cerere încă.</p>
-          <p>Fiecare cerere apare aici, pe industria clientului, în câteva secunde.</p>
+          <p>Fiecare cerere apare aici, pe categoria clientului, în câteva secunde.</p>
         </InState>
       )}
 
@@ -241,14 +247,16 @@ export default function DemandSection({ artist }: SectionProps) {
 
           <div id="in-demand-table" className={`in-tablewrap${showTable ? '' : ' cn-sr'}`}>
             <table className="cn-table in-table">
-              <caption className="cn-sr">Cereri pe industrii, după starea lor. {data.note ?? NOTE}</caption>
+              <caption className="cn-sr">
+                Cereri pe categorii, după starea lor. {period}. {data.note ?? NOTE}
+              </caption>
               <thead>
                 <tr>
-                  <th scope="col">Industrie</th>
+                  <th scope="col">Categorie</th>
                   <th scope="col" className="cn-r">Drafturi emise</th>
                   <th scope="col" className="cn-r">Așteaptă acord</th>
                   <th scope="col" className="cn-r">Refuzate</th>
-                  <th scope="col" className="cn-r">Pentru parteneriate</th>
+                  <th scope="col" className="cn-r">Campanii mari</th>
                   <th scope="col" className="cn-r">Drafturi retrase</th>
                   {showUnknown && <th scope="col" className="cn-r">Altă stare</th>}
                   <th scope="col" className="cn-r">Total cereri</th>
@@ -256,14 +264,14 @@ export default function DemandSection({ artist }: SectionProps) {
               </thead>
               <tbody>
                 {[...rows.map((r) => ({ key: r.id, label: r.label, c: r as DemandCounts, sum: false })),
-                  ...(totals ? [{ key: '__all', label: 'Toate industriile', c: totals, sum: true }] : []),
+                  ...(totals ? [{ key: '__all', label: 'Toate categoriile', c: totals, sum: true }] : []),
                 ].map((r) => (
                   <tr key={r.key} className={r.sum ? 'in-table__sum' : undefined}>
-                    <td data-label="Industrie">{r.sum ? <span className="cn-strong">{r.label}</span> : r.label}</td>
+                    <td data-label="Categorie">{r.sum ? <span className="cn-strong">{r.label}</span> : r.label}</td>
                     <td data-label="Drafturi emise" className="cn-r"><span className="cn-num">{fmtInt(r.c.issued)}</span></td>
                     <td data-label="Așteaptă acord" className="cn-r"><span className="cn-num">{fmtInt(r.c.waiting)}</span></td>
                     <td data-label="Refuzate" className="cn-r"><span className="cn-num">{fmtInt(r.c.refused)}</span></td>
-                    <td data-label="Pentru parteneriate" className="cn-r"><span className="cn-num">{fmtInt(r.c.lead)}</span></td>
+                    <td data-label="Campanii mari" className="cn-r"><span className="cn-num">{fmtInt(r.c.lead)}</span></td>
                     <td data-label="Drafturi retrase" className="cn-r"><span className="cn-num">{fmtInt(r.c.revoked)}</span></td>
                     {showUnknown && (
                       <td data-label="Altă stare" className="cn-r"><span className="cn-num">{fmtInt(unknownOf(r.c))}</span></td>

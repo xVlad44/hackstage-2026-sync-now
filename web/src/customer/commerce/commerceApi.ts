@@ -3,7 +3,7 @@
 // the raw answer here. Every field can be missing on the wire, so every reader fills a safe default.
 // Mock mode never reaches the server from here: the quote falls back to api.quote (total only) and the rest stays off.
 
-import { ApiError, api, isMock, type QuoteRequest, type Sale } from '../../api'
+import { ApiError, api, errorMessage, isMock, type QuoteRequest, type Sale } from '../../api'
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -12,16 +12,6 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 
 export function isAbort(e: unknown): boolean {
   return e instanceof DOMException && e.name === 'AbortError'
-}
-
-function messageOf(body: unknown, fallback: string): string {
-  if (isObj(body)) {
-    if (typeof body.detail === 'string') return body.detail
-    if (isObj(body.detail) && typeof body.detail.message === 'string') return body.detail.message
-    if (Array.isArray(body.detail)) return 'Cererea nu are forma așteptată de server.'
-    if (typeof body.message === 'string') return body.message
-  }
-  return fallback
 }
 
 async function call(method: string, path: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
@@ -44,7 +34,7 @@ async function call(method: string, path: string, body: unknown, signal?: AbortS
   } catch {
     // not JSON; keep the text
   }
-  if (!res.ok) throw new ApiError(res.status, messageOf(parsed, `Eroare ${res.status}`), parsed)
+  if (!res.ok) throw new ApiError(res.status, errorMessage(parsed, res.status), parsed)
   return parsed
 }
 
@@ -77,6 +67,21 @@ export interface FullQuote {
   creditText: string | null
   fromArtist: boolean
   handoff: Handoff
+  /** What a request with this use would get, as the server sees it now; null on older answers. */
+  preview: OutcomePreview | null
+}
+
+export interface OutcomePreview {
+  status: 'draft' | 'approval' | 'refused' | 'lead' | 'rights'
+  /** One Romanian line for under the main button; null when the server sends none. */
+  line: string | null
+}
+
+function readPreview(raw: unknown): OutcomePreview | null {
+  if (!isObj(raw)) return null
+  const s = str(raw.status)
+  if (s !== 'draft' && s !== 'approval' && s !== 'refused' && s !== 'lead' && s !== 'rights') return null
+  return { status: s, line: str(raw.line)?.trim() ?? null }
 }
 
 export const HANDOFF_TEAM = 'echipa de parteneriate a casei de discuri'
@@ -127,6 +132,7 @@ export function readQuote(raw: unknown): FullQuote {
     creditText: str(o.credit_text),
     fromArtist: str(o.price_source) === 'artist',
     handoff,
+    preview: readPreview(o.outcome_preview),
   }
 }
 
@@ -143,6 +149,7 @@ export async function fetchFullQuote(req: QuoteRequest, signal?: AbortSignal): P
       creditText: null,
       fromArtist: false,
       handoff: NO_HANDOFF,
+      preview: null,
     }
   }
   return readQuote(await call('POST', '/api/quote', req, signal))
@@ -158,9 +165,67 @@ export async function fetchSale(saleId: string, signal?: AbortSignal): Promise<S
 }
 
 /** Fields the server adds to a sale that the shared Sale type does not list. */
-export function saleExtras(sale: Sale): { creditText: string | null; revokedBy: string | null } {
+export function saleExtras(sale: Sale): {
+  creditText: string | null
+  revokedBy: string | null
+  songTitle: string | null
+  artist: string | null
+  categoryLabel: string | null
+} {
   const o = sale as unknown as Obj
-  return { creditText: str(o.credit_text), revokedBy: str(o.revoked_by) }
+  return {
+    creditText: str(o.credit_text),
+    revokedBy: str(o.revoked_by),
+    songTitle: str(o.song_title),
+    artist: str(o.artist),
+    categoryLabel: str(o.category_label),
+  }
+}
+
+export type DecidedBy = 'rules' | 'label' | 'artist'
+
+/** Who decided the request and how, read defensively (the engine fills `by` and `by_label` since 12 Dec). */
+export interface DecisionView {
+  by: DecidedBy | null
+  /** Romanian, lower case ("casa de discuri", "artistul", "regulile artistului"); null when the record has none. */
+  byLabel: string | null
+  rule: string | null
+  /** A person decided in a console (the label or the artist), not the rules. */
+  byPerson: boolean
+  /** The brand is blocked for this song: by the rules, or with this decision. */
+  brandBlocked: boolean
+  /** The engine's one line for the customer about the brand; null when it sends none. */
+  customerLine: string | null
+}
+
+export function readDecision(sale: Sale): DecisionView {
+  const d: Obj = isObj(sale.decision) ? (sale.decision as Obj) : {}
+  const rawBy = str(d.by)
+  const by: DecidedBy | null = rawBy === 'rules' || rawBy === 'label' || rawBy === 'artist' ? rawBy : null
+  const rule = str(d.rule)
+  const events = Array.isArray(sale.events) ? sale.events : []
+  const personEvent = events.some((e) => isObj(e) && (e.kind === 'waiting' || e.kind === 'approved'))
+  return {
+    by,
+    byLabel: str(d.by_label)?.trim() ?? null,
+    rule,
+    byPerson: by === 'label' || by === 'artist' || (by === null && personEvent),
+    brandBlocked: rule === 'brand_blocked' || events.some((e) => isObj(e) && e.kind === 'brand_blocked'),
+    customerLine: str(d.customer_line)?.trim() ?? null,
+  }
+}
+
+/** A refusal reason said once: "artistul nu acceptă pariuri" and "Refuzat: artistul nu acceptă pariuri" both
+ *  read "Refuzat: artistul nu acceptă pariuri". */
+export function refusalLine(reason: string | null | undefined): string {
+  const r = (reason ?? '').trim().replace(/[.\s]+$/, '')
+  if (!r) return 'Refuzat de regula artistului'
+  return /^refuzat/i.test(r) ? r : `Refuzat: ${r}`
+}
+
+/** "casa de discuri" -> "Casa de discuri" */
+export function capitalise(s: string): string {
+  return s ? s.charAt(0).toLocaleUpperCase('ro-RO') + s.slice(1) : s
 }
 
 // ---- The song's tier, when the flow did not pass it ----

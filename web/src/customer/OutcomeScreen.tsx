@@ -1,35 +1,40 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { licencePageUrl, licenceQrUrl, mediaUrl, videoUrlOf, type Sale } from '../api'
 import { money } from './format'
-import type { SongView } from './model'
-import { Notice } from './ui'
-import { HANDOFF_TEAM, duration, saleExtras } from './commerce/commerceApi'
+import type { Origin, SongView } from './model'
+import { Notice, focusHeading } from './ui'
+import VideoPlayer from './VideoPlayer'
+import { capitalise, duration, readDecision, refusalLine, saleExtras, type DecisionView } from './commerce/commerceApi'
 import { CreditLine } from './commerce/parts'
 import { useSaleWatch, type SaleWatch } from './commerce/useSaleWatch'
 import './commerce/commerce.css'
 
 const FREE_WITH_CREDIT = 'Gratuit, cu credit pentru artist'
 
-function refusalText(reason: string | null): string {
-  const r = (reason ?? 'regula artistului').trim()
-  return /^refuzat/i.test(r) ? r : `Refuzat: ${r}`
+function revokedText(sale: Sale): string {
+  return saleExtras(sale).revokedBy === 'artist' ? 'Artistul a retras acest draft.' : 'Casa de discuri a retras acest draft.'
 }
 
-function revokedText(sale: Sale): string {
-  return saleExtras(sale).revokedBy === 'artist' ? 'Draft retras de artist' : 'Draft retras de casa de discuri'
+/** Who said yes or no in a console, only as the record says it. */
+function decidedText(d: DecisionView, approved: boolean): string {
+  if (d.byLabel && (d.by === 'label' || d.by === 'artist')) {
+    return `${capitalise(d.byLabel)} a ${approved ? 'aprobat' : 'refuzat'} cererea`
+  }
+  return approved ? 'Cererea a fost aprobată în consolă' : 'Cererea a fost refuzată în consolă'
 }
 
 /** What the live region says when a check brings a new outcome. */
 function announce(sale: Sale): string {
+  const d = readDecision(sale)
   switch (sale.status) {
     case 'draft_issued':
-      return 'A venit răspunsul: licența draft e gata.'
+      return 'A venit răspunsul: draftul de licență e gata.'
     case 'refused':
-      return `A venit răspunsul. ${refusalText(sale.refusal_reason).replace(/[.\s]+$/, '')}.`
+      return d.byPerson ? `A venit răspunsul. ${decidedText(d, false)}.` : `A venit răspunsul. ${refusalLine(sale.refusal_reason)}.`
     case 'revoked':
-      return `${revokedText(sale)}.`
+      return revokedText(sale)
     case 'lead':
-      return 'Cererea e pregătită pentru echipa de parteneriate a casei de discuri.'
+      return 'Echipa de parteneriate a casei de discuri vede cererea în consolă.'
     default:
       return sale.status_label ?? 'Starea cererii s-a schimbat.'
   }
@@ -38,7 +43,10 @@ function announce(sale: Sale): string {
 interface ViewProps {
   sale: Sale
   title: string
-  categoryLabel: string
+  artist: string | null
+  /** Lower case, for a sentence: "băuturi răcoritoare". */
+  category: string
+  brand: string
   hasOther: boolean
   onPickAnother: () => void
   onRestart: () => void
@@ -48,6 +56,8 @@ export default function OutcomeScreen({
   sale,
   song,
   categoryLabel,
+  origin,
+  brand,
   hasOther,
   onPickAnother,
   onRestart,
@@ -56,6 +66,11 @@ export default function OutcomeScreen({
   sale: Sale
   song: SongView | null
   categoryLabel: string
+  /** Where the run's clip came from; null after a reload (then the neutral wording). */
+  origin: Origin | null
+  /** The account's name: the brand is the account. */
+  brand: string
+  /** Another shown song is not refused for the category in force. */
   hasOther: boolean
   onPickAnother: () => void
   onRestart: () => void
@@ -70,6 +85,7 @@ export default function OutcomeScreen({
     setLive(sale)
   }
   const [said, setSaid] = useState('')
+  const mainRef = useRef<HTMLElement>(null)
 
   const watch = useSaleWatch(live, (next) => {
     // A field the check left out keeps its last value (a field sent as null still clears it).
@@ -79,9 +95,18 @@ export default function OutcomeScreen({
     onSale?.(merged)
   })
 
-  const title = song?.title ?? live.song_id
+  // When the outcome flips by itself (an answer came), the keyboard goes to the new heading.
+  const firstStatus = useRef(live.status)
+  useEffect(() => {
+    if (live.status !== firstStatus.current) focusHeading(mainRef.current)
+  }, [live.status])
+
+  const extras = saleExtras(live)
+  const title = song?.title ?? extras.songTitle ?? live.song_id
+  const artist = song?.artist ?? extras.artist
+  const category = (categoryLabel || extras.categoryLabel || '').toLowerCase()
   const video = videoUrlOf(song?.job) ?? (live.video_path ? mediaUrl(live.video_path) : null)
-  const common: ViewProps = { sale: live, title, categoryLabel, hasOther, onPickAnother, onRestart }
+  const common: ViewProps = { sale: live, title, artist, category, brand, hasOther, onPickAnother, onRestart }
 
   let view
   switch (live.status) {
@@ -95,14 +120,14 @@ export default function OutcomeScreen({
       view = <LeadView key="lead" {...common} />
       break
     case 'revoked':
-      view = <DraftView key="revoked" {...common} video={null} revoked />
+      view = <DraftView key="revoked" {...common} video={null} revoked origin={origin} />
       break
     default:
-      view = <DraftView key="draft" {...common} video={video} revoked={false} />
+      view = <DraftView key="draft" {...common} video={video} revoked={false} origin={origin} />
   }
 
   return (
-    <main className="screen">
+    <main className="screen" ref={mainRef}>
       {view}
       <p className="visually-hidden" role="status" aria-live="polite">
         {said}
@@ -111,64 +136,115 @@ export default function OutcomeScreen({
   )
 }
 
-function RefusedView({ sale, title, categoryLabel, hasOther, onPickAnother, onRestart }: ViewProps) {
-  const byLabel = sale.decision?.by === 'label'
+function RestartActions({ hasOther, onPickAnother, onRestart }: Pick<ViewProps, 'hasOther' | 'onPickAnother' | 'onRestart'>) {
+  return (
+    <div className="actions">
+      {hasOther && (
+        <button type="button" className="btn btn-primary" onClick={onPickAnother}>
+          Alege altă piesă
+        </button>
+      )}
+      <button type="button" className={hasOther ? 'btn btn-secondary' : 'btn btn-primary'} onClick={onRestart}>
+        Începe din nou
+      </button>
+    </div>
+  )
+}
+
+/**
+ * A refusal says one thing, from the sale's decision: a blocked brand (the engine's line, nothing about the
+ * category), a person's no (who, once, as the record says), or the artist's rule for the category (named).
+ */
+function RefusedView({ sale, title, artist, category, brand, hasOther, onPickAnother, onRestart }: ViewProps) {
+  const d = readDecision(sale)
+  const actions = <RestartActions hasOther={hasOther} onPickAnother={onPickAnother} onRestart={onRestart} />
+
+  if (d.byPerson) {
+    return (
+      <>
+        <header className="intro">
+          <h1>{decidedText(d, false)}</h1>
+          <p className="lead">{title} nu primește un draft de licență pentru această cerere.</p>
+          {d.customerLine ? (
+            <p className="cm-line-calm">{d.customerLine}</p>
+          ) : (
+            d.brandBlocked && <p className="cm-line-calm">Brandul este blocat pentru această piesă.</p>
+          )}
+        </header>
+        <div className="pane">{actions}</div>
+      </>
+    )
+  }
+
+  if (d.brandBlocked) {
+    return (
+      <>
+        <header className="intro">
+          <h1>Brandul este blocat pentru această piesă</h1>
+          <p className="lead">{d.customerLine ?? `${brand} nu poate folosi ${title}.`}</p>
+        </header>
+        <div className="pane">{actions}</div>
+      </>
+    )
+  }
+
+  if (d.rule === 'rights') {
+    return (
+      <>
+        <header className="intro">
+          <h1>Piesa nu e disponibilă</h1>
+          <p className="lead">{title} nu este în oferta casei de discuri acum.</p>
+        </header>
+        <div className="pane">
+          <Notice tone="accent" title={refusalLine(sale.refusal_reason)} />
+          {actions}
+        </div>
+      </>
+    )
+  }
+
   return (
     <>
       <header className="intro">
-        <h1>Piesa nu se poate folosi aici</h1>
+        <h1>{category ? `Piesa nu e disponibilă pentru ${category}` : 'Piesa nu e disponibilă pentru această categorie'}</h1>
         <p className="lead">
-          {title} nu poate fi licențiată pentru {categoryLabel.toLowerCase() || 'această categorie'}.
+          {title}
+          {artist ? `, ${artist}` : ''}
         </p>
+        {d.customerLine && <p className="cm-line-calm">{d.customerLine}</p>}
       </header>
 
       <div className="pane">
-        <Notice tone="accent" title={refusalText(sale.refusal_reason)}>
+        <Notice tone="accent" title={refusalLine(sale.refusal_reason)}>
           <p className="label">
-            {byLabel
-              ? 'Casa de discuri a refuzat cererea în consola ei. În acest demo, regulile sunt exemple.'
-              : 'Regula vine de la artist și se aplică oricărui client din această categorie. În acest demo, regulile sunt exemple.'}
+            Regula vine de la {artist ?? 'artist'} și se aplică oricărui client din această categorie. În acest demo,
+            regulile sunt exemple.
           </p>
         </Notice>
-        <div className="actions">
-          {hasOther ? (
-            <button type="button" className="btn btn-primary" onClick={onPickAnother}>
-              Alege altă piesă
-            </button>
-          ) : (
-            <button type="button" className="btn btn-primary" onClick={onRestart}>
-              Începe din nou
-            </button>
-          )}
-          {hasOther && (
-            <button type="button" className="btn btn-secondary" onClick={onRestart}>
-              Începe din nou
-            </button>
-          )}
-        </div>
+        {actions}
       </div>
     </>
   )
 }
 
-function PendingView({ sale, title, onRestart, watch }: ViewProps & { watch: SaleWatch }) {
+function PendingView({ sale, title, category, onRestart, watch }: ViewProps & { watch: SaleWatch }) {
   const rights = sale.decision?.rule === 'rights'
-  const reason =
-    sale.pending_reason?.trim() ||
-    'Pentru această industrie, artistul vrea să aprobe fiecare cerere. Casa de discuri răspunde din consola ei.'
+  const lead = rights
+    ? sale.pending_reason?.trim() || 'Drepturile piesei se verifică. Răspunsul apare aici singur.'
+    : `Artistul aprobă fiecare cerere pentru ${category || 'această categorie'}. Răspunsul apare aici singur.`
   return (
     <>
       <header className="intro">
         <h1>{rights ? 'Drepturile piesei se verifică' : 'Așteaptă acordul artistului'}</h1>
-        <p className="lead">{reason}</p>
+        <p className="lead">{lead}</p>
       </header>
 
       <div className="pane">
         {/* one wrapper that is always there, so a notice that appears later shows at once, without an entrance */}
         <div className="cm-stack">
           {watch.gone ? (
-            <Notice tone="accent" title="Serverul nu mai găsește cererea.">
-              <p className="label">Nu mai putem afla răspunsul aici. Poți începe un clip nou.</p>
+            <Notice tone="accent" title="Serverul nu mai găsește cererea">
+              <p className="label">Nu mai putem afla răspunsul aici. Poți începe din nou.</p>
             </Notice>
           ) : (
             <section className="panel" aria-label="Cererea în așteptare">
@@ -176,17 +252,16 @@ function PendingView({ sale, title, onRestart, watch }: ViewProps & { watch: Sal
                 <span className="dot" aria-hidden="true" />
                 Așteptăm răspunsul
               </p>
-              <p className="label">Ecranul se schimbă singur când vine răspunsul. Nu trebuie să apeși nimic.</p>
               <p className="row-between">
                 <span>{title}</span>
                 <span className="num">{sale.price.amount === 0 ? FREE_WITH_CREDIT : money(sale.price.amount, sale.price.currency)}</span>
               </p>
-              <p className="label">Preț exemplu. Licența draft se emite după acord.</p>
+              <p className="label">Preț exemplu. Draftul de licență se emite după acord.</p>
             </section>
           )}
 
           {watch.trouble && !watch.gone && (
-            <Notice tone="accent" title="Nu am putut verifica răspunsul.">
+            <Notice tone="accent" title="Nu am putut verifica răspunsul">
               <p className="label">Încercăm din nou la câteva secunde.</p>
               <button type="button" className="btn btn-secondary cm-inline-btn" onClick={watch.checkNow}>
                 Verifică acum
@@ -197,7 +272,7 @@ function PendingView({ sale, title, onRestart, watch }: ViewProps & { watch: Sal
 
         <div className="actions">
           <button type="button" className={watch.gone ? 'btn btn-primary' : 'btn btn-secondary'} onClick={onRestart}>
-            Începe un clip nou
+            Începe din nou
           </button>
         </div>
       </div>
@@ -205,42 +280,41 @@ function PendingView({ sale, title, onRestart, watch }: ViewProps & { watch: Sal
   )
 }
 
-function LeadView({ sale, title, onRestart }: ViewProps) {
+function LeadView({ sale, title, brand, onRestart }: ViewProps) {
   const reasons = (sale.lead_reasons ?? []).filter((r) => typeof r === 'string' && r.trim() !== '')
   return (
     <>
       <header className="intro">
-        <h1>Cererea ta e pregătită pentru echipa de parteneriate</h1>
+        <h1>Campanie mare: fără preț pe loc</h1>
         <p className="lead">
-          Campania trece de limita pentru o licență directă, așa că nu primești un draft pe loc. Cererea rămâne
-          pregătită, iar limita este un exemplu.
+          Cererea trece de limita unei cereri directe (o limită exemplu). Echipa de parteneriate a casei de discuri o
+          vede în consolă. Nu s-a trimis niciun mesaj.
         </p>
       </header>
 
       <div className="pane">
-        <section className="panel" aria-label="De ce e pregătită pentru echipă">
+        <section className="panel" aria-label="Cererea ta">
           <p className="row-between">
             <span>{title}</span>
-            <span className="label">{sale.customer_name}</span>
+            <span className="label">{brand}</span>
           </p>
-          <p className="cm-section-title">De ce</p>
-          {reasons.length > 0 ? (
-            <ul className="reasons cm-list">
-              {reasons.map((r) => (
-                <li key={r} className="reason">
-                  {r}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="label">Cererea trece de limita pentru o cerere directă.</p>
+          {reasons.length > 0 && (
+            <>
+              <p className="cm-section-title">De ce</p>
+              <ul className="reasons cm-list">
+                {reasons.map((r) => (
+                  <li key={r} className="reason">
+                    {r}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
-          <p className="label">Cererea rămâne pregătită pentru {HANDOFF_TEAM}.</p>
         </section>
 
         <div className="actions">
           <button type="button" className="btn btn-primary" onClick={onRestart}>
-            Începe un clip nou
+            Începe din nou
           </button>
         </div>
       </div>
@@ -248,42 +322,53 @@ function LeadView({ sale, title, onRestart }: ViewProps) {
   )
 }
 
-function DraftView({ sale, title, onRestart, video, revoked }: ViewProps & { video: string | null; revoked: boolean }) {
+function DraftView({
+  sale,
+  title,
+  onRestart,
+  video,
+  revoked,
+  origin,
+}: ViewProps & { video: string | null; revoked: boolean; origin: Origin | null }) {
   const [qrFailed, setQrFailed] = useState(false)
   const id = sale.licence_id
-  const fileName = `sync-now-${id ?? sale.sale_id}-draft.mp4`
-  const approved = sale.decision?.by === 'label'
+  const fileName = `sync-now-${id ?? sale.sale_id}-montaj-de-proba.mp4`
+  const d = readDecision(sale)
   const seconds = typeof sale.seconds_to_draft === 'number' && Number.isFinite(sale.seconds_to_draft) ? sale.seconds_to_draft : null
+  // A draft that waited for a person shows no time: the wait is theirs, not the product's.
+  const timing = revoked || d.byPerson || seconds === null ? null : origin === 'filmed' ? 'De la filmare la draft' : 'De la clip la draft'
   const credit = saleExtras(sale).creditText
   const free = sale.price.amount === 0
 
   return (
     <>
       <header className="intro">
-        <h1>{revoked ? 'Licența draft a fost retrasă' : 'Licența draft e gata'}</h1>
-        <p className="lead">
-          {revoked
-            ? 'Draftul nu mai poate fi folosit pentru postare.'
-            : approved
-              ? 'Casa de discuri a aprobat cererea. Este un draft: nu ține loc de contract semnat.'
-              : 'Este un draft: nu ține loc de contract semnat.'}
-        </p>
-        {!revoked && seconds !== null && (
+        <h1>{revoked ? 'Draftul de licență a fost retras' : 'Draftul de licență e gata'}</h1>
+        <p className="lead">{revoked ? revokedText(sale) : 'Este un draft, nu o licență: nu dă dreptul de a folosi piesa.'}</p>
+        {!revoked && d.byPerson && <p className="cm-line-calm">{decidedText(d, true)}</p>}
+        {!revoked && d.customerLine && <p className="cm-line-calm">{d.customerLine}</p>}
+        {timing && seconds !== null && (
           <p className="cm-timing">
-            De la filmare la draft: <span className="num">{duration(seconds)}</span>
+            {timing}: <span className="num">{duration(seconds)}</span>
           </p>
         )}
       </header>
 
       <div className="pane">
-        <section className="panel licence" aria-label="Licența draft">
-          <p className="label">Număr licență draft</p>
+        {video && !revoked && (
+          <div className="cm-outcome-video">
+            <VideoPlayer src={video} title={title} autoTry={0} />
+          </div>
+        )}
+
+        <section className="panel licence" aria-label="Draftul de licență">
+          <p className="label">Număr draft</p>
           <p className="licence-id num">{id ?? 'fără număr'}</p>
           <p className="row-between">
             <span>{title}</span>
             <span className="num">{free ? FREE_WITH_CREDIT : money(sale.price.amount, sale.price.currency)}</span>
           </p>
-          <p className="label">Preț exemplu. Licență draft.</p>
+          <p className="label">Preț exemplu. Draft de licență.</p>
           {credit && !revoked && <CreditLine text={credit} />}
           {id && !revoked && (
             <div className="qr-wrap">
@@ -295,7 +380,7 @@ function DraftView({ sale, title, onRestart, video, revoked }: ViewProps & { vid
                   src={licenceQrUrl(id)}
                   width={168}
                   height={168}
-                  alt={`Cod QR pentru licența draft ${id}`}
+                  alt={`Cod QR pentru draftul ${id}`}
                   onError={() => setQrFailed(true)}
                 />
               )}
@@ -304,12 +389,12 @@ function DraftView({ sale, title, onRestart, video, revoked }: ViewProps & { vid
           {revoked ? (
             <p className="cm-revoked tone-accent">
               <span className="dot" aria-hidden="true" />
-              {revokedText(sale)}
+              Draft retras
             </p>
           ) : (
             id && (
               <a className="link-row" href={licencePageUrl(id)} target="_blank" rel="noopener">
-                Vezi pagina licenței draft
+                Vezi pagina draftului
               </a>
             )
           )}
@@ -318,13 +403,13 @@ function DraftView({ sale, title, onRestart, video, revoked }: ViewProps & { vid
         <div className="actions">
           {revoked ? null : video ? (
             <a className="btn btn-primary" href={video} download={fileName}>
-              Salvează videoclipul
+              Salvează montajul de probă
             </a>
           ) : (
-            <p className="label hint">Videoclipul nu mai este pe server.</p>
+            <p className="label hint">Montajul nu mai este pe server.</p>
           )}
           <button type="button" className={revoked ? 'btn btn-primary' : 'btn btn-secondary'} onClick={onRestart}>
-            Începe un clip nou
+            Începe din nou
           </button>
         </div>
       </div>

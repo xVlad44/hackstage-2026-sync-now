@@ -64,6 +64,9 @@ export interface MatchCandidate {
   score: number
   reasons: string[]
   cut: CutSpec
+  /** The one reason to show first (added 12 Dec); `reasons_more` are the measured ones, shown on demand. */
+  reason_main?: string | null
+  reasons_more?: string[] | null
 }
 
 export interface MatchResult {
@@ -142,6 +145,8 @@ export interface SaleUse {
   /** 'promo' is the launch offer. */
   mode?: string
   artist_appears?: boolean
+  /** A paid campaign's budget band (an id from GET /api/options `paid_budgets`); sent only when `paid`. */
+  paid_budget?: string
 }
 
 export interface Price {
@@ -172,7 +177,15 @@ export interface Sale {
   video_path: string | null
   // Added 12 Dec; any of them can be missing on older rows.
   pending_reason?: string | null
-  decision?: { by?: string | null; rule?: string | null; at?: string | null } | null
+  /** `by`: rules, label or artist; `by_label`: the same in Romanian, lower case ("casa de discuri", "artistul"). */
+  decision?: {
+    by?: string | null
+    by_label?: string | null
+    rule?: string | null
+    at?: string | null
+    /** One calm Romanian line for the customer (brand validated and issued on the spot, or blocked for the song). */
+    customer_line?: string | null
+  } | null
   lead_reasons?: string[]
   events?: { at: string; kind: string; label?: string; by?: string | null; detail?: unknown }[]
   flow_started_at?: string | null
@@ -193,6 +206,10 @@ export interface SaleRequest {
   job_id?: string | null
   /** ISO time the customer started filming; the engine measures the time to the draft from it. */
   flow_started_at?: string | null
+  /** The demo account the phone opens as: the brand is the account (name and kind are still sent for older servers). */
+  account_id?: string | null
+  /** The total the price bar showed; the server answers 409 `price_changed` when it no longer holds. */
+  quoted_total?: number | null
 }
 
 /** Shape 6, plus the display fields the API may add (title, artist, tempo). */
@@ -200,7 +217,13 @@ export interface CatalogueSong {
   song_id: string
   rights: Rights
   tier: string
-  rules: { refused_categories: string[]; artist_share: number }
+  rules: {
+    refused_categories: string[]
+    artist_share: number
+    /** The artist's setting per category: 'auto', 'approval' or 'refused' (GET /api/catalogue). */
+    categories?: Record<string, string>
+    approval_categories?: string[]
+  }
   title?: string
   artist?: string
   tempo_bpm?: number
@@ -218,6 +241,8 @@ export interface PreloadedClip {
   duration?: number
   video_url?: string
   poster_url?: string
+  /** An engineers' test pattern standing in for a real clip: hidden unless the address has ?dev=1. */
+  stand_in?: boolean
 }
 
 export interface Choice {
@@ -233,6 +258,10 @@ export interface Options {
   months: number[]
   /** The server's default use, when it sends one. */
   defaults?: Partial<SaleUse>
+  /** The most clips a direct request may have (`handoff_policy`); above it the request is a hand-off. */
+  directMaxClips?: number
+  /** Budget bands for a paid campaign (`paid_budgets`); absent on an older server, then no budget is asked. */
+  paidBudgets?: Choice[]
 }
 
 export interface QuoteRequest {
@@ -240,6 +269,7 @@ export interface QuoteRequest {
   customer_kind: CustomerKind
   category: string
   use: SaleUse
+  account_id?: string | null
 }
 
 export interface Quote {
@@ -259,7 +289,24 @@ export class ApiError extends Error {
     this.status = status
     this.body = body
   }
+
+  /** The server's error code (`error`, e.g. "price_changed"), top level or inside `detail`; null when none. */
+  get code(): string | null {
+    const b = this.body
+    if (!b || typeof b !== 'object') return null
+    const o = b as Record<string, unknown>
+    if (typeof o.error === 'string' && o.error) return o.error
+    const d = o.detail
+    if (d && typeof d === 'object' && !Array.isArray(d)) {
+      const e = (d as Record<string, unknown>).error
+      if (typeof e === 'string' && e) return e
+    }
+    return null
+  }
 }
+
+/** The one line a customer reads when the server gave no Romanian message. */
+export const SERVER_ERROR = 'Serverul a răspuns cu o eroare. Încearcă din nou.'
 
 export function isMock(): boolean {
   const env = import.meta.env
@@ -289,20 +336,29 @@ function activeFetch(): Fetcher {
   return (input, init) => fetch(input, init)
 }
 
-function errorMessage(body: unknown, fallback: string): string {
+/** A status with no Romanian message from the server, said in plain words. */
+function statusMessage(status: number): string {
+  if (status === 413) return 'Fișierul are peste 200 MB. Alege un clip mai scurt.'
+  if (status === 404) return 'Serverul nu găsește ce am cerut. Încearcă din nou.'
+  return SERVER_ERROR
+}
+
+/**
+ * The Romanian line to show for an error answer. The server's shape is `{error, message, detail}` (older answers:
+ * `{"detail": {"error", "message"}}`): `message` is for people, `detail` is the engine's own text and is never
+ * shown, nor is the `error` code.
+ */
+export function errorMessage(body: unknown, status: number): string {
   if (body && typeof body === 'object') {
     const b = body as Record<string, unknown>
-    if (typeof b.detail === 'string') return b.detail
+    if (typeof b.message === 'string' && b.message.trim()) return b.message.trim()
     if (b.detail && typeof b.detail === 'object' && !Array.isArray(b.detail)) {
       const d = b.detail as Record<string, unknown>
-      if (typeof d.message === 'string') return d.message
+      if (typeof d.message === 'string' && d.message.trim()) return d.message.trim()
     }
     if (Array.isArray(b.detail) && b.detail.length) return 'Cererea nu are forma așteptată de server.'
-    if (typeof b.error === 'string') return b.error
-    if (typeof b.message === 'string') return b.message
   }
-  if (typeof body === 'string' && body.trim()) return body.trim().slice(0, 200)
-  return fallback
+  return statusMessage(status)
 }
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -325,7 +381,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   } catch {
     // not JSON; keep the text
   }
-  if (!res.ok) throw new ApiError(res.status, errorMessage(parsed, `Eroare ${res.status}`), parsed)
+  if (!res.ok) throw new ApiError(res.status, errorMessage(parsed, res.status), parsed)
   return parsed as T
 }
 
@@ -369,6 +425,7 @@ export function normalisePreloaded(raw: unknown): PreloadedClip[] {
         duration: num(o.duration),
         video_url: str(o.video_url) ?? str(o.url) ?? (str(o.clip_path) ? mediaUrl(String(o.clip_path)) : undefined),
         poster_url: str(o.poster_url) ?? str(o.thumbnail_url),
+        stand_in: o.stand_in === true ? true : undefined,
       }
     })
     .filter((c): c is PreloadedClip => c !== null)
@@ -408,7 +465,7 @@ export const DEFAULT_OPTIONS: Options = {
     { value: 'events', label: 'Evenimente și festivaluri' },
     { value: 'alcohol', label: 'Alcool' },
     { value: 'betting', label: 'Pariuri și jocuri de noroc' },
-    { value: 'other', label: 'Alt domeniu' },
+    { value: 'other', label: 'Altă categorie' },
   ],
   platforms: [
     { value: 'tiktok', label: 'TikTok' },
@@ -442,8 +499,21 @@ export function normaliseOptions(raw: unknown): Options {
         ...(str(d.territory) ? { territory: str(d.territory) } : {}),
         ...(num(d.videos) ? { videos: num(d.videos) } : {}),
         ...(num(d.months) ? { months: num(d.months) } : {}),
+        ...(typeof d.artist_appears === 'boolean' ? { artist_appears: d.artist_appears } : {}),
+        ...(str(d.mode) ? { mode: str(d.mode) } : {}),
       }
     : undefined
+  const paidBudgets = normaliseChoices(o.paid_budgets)
+  // GET /api/options `handoff_policy`: read whichever name the server uses for the clips limit.
+  const hp = o.handoff_policy && typeof o.handoff_policy === 'object' ? (o.handoff_policy as Record<string, unknown>) : null
+  let directMaxClips: number | undefined
+  for (const k of ['videos_max', 'max_videos', 'direct_max_videos', 'self_service_videos_max', 'videos']) {
+    const n = hp ? num(hp[k]) : undefined
+    if (n !== undefined && n >= 1) {
+      directMaxClips = Math.floor(n)
+      break
+    }
+  }
   return {
     customer_kinds: pick('customer_kinds', 'kinds'),
     categories: pick('categories'),
@@ -451,6 +521,8 @@ export function normaliseOptions(raw: unknown): Options {
     territories: pick('territories'),
     months: months.length ? months : DEFAULT_OPTIONS.months,
     defaults,
+    ...(directMaxClips !== undefined ? { directMaxClips } : {}),
+    ...(paidBudgets.length ? { paidBudgets } : {}),
   }
 }
 
@@ -541,7 +613,7 @@ export function uploadClip(
         // keep text
       }
       if (xhr.status >= 200 && xhr.status < 300) resolve(body as ClipUpload)
-      else reject(new ApiError(xhr.status, errorMessage(body, `Eroare ${xhr.status}`), body))
+      else reject(new ApiError(xhr.status, errorMessage(body, xhr.status), body))
     }
     xhr.onerror = () => reject(new ApiError(0, 'Încărcarea s-a întrerupt. Verifică legătura.', null))
     xhr.onabort = () => reject(new DOMException('Aborted', 'AbortError'))
@@ -570,7 +642,7 @@ async function withProgress(
   const res = await f('/api/clips', init)
   const text = await res.text()
   const body: unknown = text ? JSON.parse(text) : null
-  if (!res.ok) throw new ApiError(res.status, errorMessage(body, `Eroare ${res.status}`), body)
+  if (!res.ok) throw new ApiError(res.status, errorMessage(body, res.status), body)
   onProgress?.({ loaded: size, total: size })
   return body as ClipUpload
 }

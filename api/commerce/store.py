@@ -11,7 +11,7 @@ from pathlib import Path
 
 from common.paths import data_dir
 
-from . import labels, pricing, rules
+from . import credits, labels, pricing, rules
 
 _LOCK = threading.Lock()
 
@@ -48,6 +48,19 @@ CREATE TABLE IF NOT EXISTS brands (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (brand_key, scope)
 );
+CREATE TABLE IF NOT EXISTS brand_artists (
+    account_id TEXT NOT NULL,
+    artist_key TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    brand TEXT NOT NULL,
+    brand_key TEXT NOT NULL,
+    status TEXT NOT NULL,
+    by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    from_sale_id TEXT,
+    PRIMARY KEY (account_id, artist_key)
+);
 CREATE TABLE IF NOT EXISTS sale_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sale_id TEXT NOT NULL,
@@ -57,6 +70,10 @@ CREATE TABLE IF NOT EXISTS sale_events (
     detail TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS sale_events_sale ON sale_events (sale_id, id);
+CREATE TABLE IF NOT EXISTS counters (
+    name TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+);
 """
 
 
@@ -167,11 +184,12 @@ def add_months(d: datetime, months: int) -> datetime:
 
 
 def licence_term(sale: dict) -> tuple[datetime, datetime]:
-    """The draft's term: from its issue (the label's approval, else the request) for the months of the use."""
+    """The draft's term: from its issue (the console's approval, else the request) for the months of the use."""
     issued_at = sale.get("issued_at")
     if not issued_at:
         decision = sale.get("decision") or {}
-        issued_at = decision["at"] if decision.get("by") == "label" and decision.get("at") else sale["created_at"]
+        issued_at = (decision["at"] if decision.get("by") in labels.DECIDERS and decision.get("at")
+                     else sale["created_at"])
     start = datetime.fromisoformat(issued_at.replace("Z", "+00:00"))
     return start, add_months(start, int(sale["use"]["months"]))
 
@@ -204,9 +222,56 @@ def _write_events(conn: sqlite3.Connection, sale_id: str, events: list[dict]) ->
     )
 
 
+def decision(by: str, rule: str, at: str, customer_line: str | None = None) -> dict:
+    """A sale's `decision`: who decided (`by`: rules, label or artist, with `by_label`), by which rule, when, and
+    `customer_line`, a line the customer can read when the brand list decided the request (else null)."""
+    return {"by": by, "by_label": labels.decided_by_label(by), "rule": rule, "at": at,
+            "customer_line": customer_line}
+
+
+IDENTITY_ACCOUNT, IDENTITY_TYPED = "account", "typed"
+BRAND_NOT_REMEMBERED = "Brandul nu vine dintr-un cont, deci nu a fost ținut minte"
+
+
+# ---------- brand texts (a brand row is per account and artist: controls.py) ----------
+
+def brand_trail_text(row: dict) -> str:
+    """The trail's line for a brand row: "{artist} a validat brandul {brand} pentru toate piesele sale" (row by the
+    artist), "Casa de discuri a validat brandul {brand} pentru piesele lui {artist}" (row by the label); the same
+    with "a blocat"."""
+    verb = "a validat" if row.get("status") == "approved" else "a blocat"
+    brand, artist = row.get("brand") or "", row.get("artist") or "artistul piesei"
+    if row.get("by") == "artist":
+        return f"{artist} {verb} brandul {brand} pentru toate piesele sale"
+    return f"Casa de discuri {verb} brandul {brand} pentru piesele lui {artist}"
+
+
+def customer_line(rule: str, row: dict | None) -> str | None:
+    """A line the customer can read when the brand list decided the request; None otherwise."""
+    if not row or rule not in ("brand_approved", "brand_blocked"):
+        return None
+    brand, artist = row.get("brand") or "", row.get("artist") or "artistul piesei"
+    if rule == "brand_blocked":
+        return f"Brandul {brand} e blocat pentru piesele lui {artist}"
+    if row.get("by") == "artist":
+        return f"Emis pe loc: {artist} a validat brandul {brand}"
+    return f"Emis pe loc: brandul {brand} e validat pentru piesele lui {artist}"
+
+
+def brand_issued_phrase(sale: dict) -> str:
+    """For the licence page: "brandul {brand} e validat pentru piesele lui {artist}" (a sale stored before rows
+    named the artist: "brandul {brand} e validat")."""
+    row = sale.get("brand_entry") or {}
+    brand = row.get("brand") or sale.get("customer_name", "")
+    if row.get("artist"):
+        return f"brandul {brand} e validat pentru piesele lui {row['artist']}"
+    return f"brandul {brand} e validat"
+
+
 def _rule_text(sale: dict, rule: str) -> str:
     """One Romanian line for the artist's rule that applied (what happened next is the following event)."""
     category = (sale.get("category_label") or labels.category_label(sale.get("category", ""))).lower()
+    row = sale.get("brand_entry") or {"brand": sale.get("customer_name"), "status": "approved"}
     if rule == "auto":
         return f"Categoria {category} este pe „Automat” la această piesă."
     if rule == "approval":
@@ -214,15 +279,23 @@ def _rule_text(sale: dict, rule: str) -> str:
     if rule == "refused":
         return f"Categoria {category} este pe „Niciodată” la această piesă."
     if rule == "brand_approved":
-        return (f"Categoria {category} este pe „Doar cu acord” la această piesă; brandul "
-                f"{sale.get('customer_name', '')} este validat de artist.")
+        return f"Categoria {category} este pe „Doar cu acord” la această piesă; {_lower_first(brand_trail_text(row))}."
     if rule == "brand_blocked":
-        return f"Brandul {sale.get('customer_name', '')} este blocat de artist."
+        return brand_trail_text({**row, "status": "blocked"}) + "."
     if rule == "rights":
         if (sale.get("rules_applied") or {}).get("rights") == "excluded":
-            return "Piesa este exclusă din ofertă de casa de discuri."
+            return "Piesa este scoasă din catalog de casa de discuri."
         return "Drepturile piesei sunt de verificat de casa de discuri."
+    if rule == "rights_approval":
+        return (f"Drepturile piesei sunt de verificat de casa de discuri, iar categoria {category} este pe "
+                f"„Doar cu acord” la această piesă.")
     return "Regulile artistului nu refuză cererea."
+
+
+def _lower_first(text: str) -> str:
+    """"Casa de discuri a validat…" -> "casa de discuri a validat…" inside a sentence (an artist's name keeps its
+    capital)."""
+    return text[0].lower() + text[1:] if text.startswith("Casa de discuri") else text
 
 
 def _issued_detail(sale: dict) -> dict:
@@ -233,8 +306,8 @@ def _issued_detail(sale: dict) -> dict:
 
 
 def _creation_events(sale: dict, d: dict, mode: str | None) -> list[dict]:
-    """What create_sale writes: the request, the artist's rule (`d`, from rules.decide), then the outcome."""
-    at, rule = sale["created_at"], d["rule"]
+    """What create_sale writes: the request, the artist's rule (`d`, from evaluate_request), then the outcome."""
+    at, rule = sale["created_at"], d.get("artist_rule") or d["rule"]
     out = [_event("requested", at, "brand", customer_name=sale["customer_name"], category=sale["category"],
                   song_id=sale["song_id"], flow_started_at=sale.get("flow_started_at"),
                   text=f"{sale['customer_name']} cere piesa {sale.get('song_title') or sale['song_id']} pentru "
@@ -252,8 +325,9 @@ def _creation_events(sale: dict, d: dict, mode: str | None) -> list[dict]:
         out.append(_event("waiting", at, "rules", reason=sale["pending_reason"], text=sale["pending_reason"]))
     elif status == "draft_issued":
         if rule == "brand_approved":
+            row = sale.get("brand_entry") or {}
             out.append(_event("brand_validated", at, "rules", brand=sale["customer_name"],
-                              text=f"Brandul {sale['customer_name']} este validat de artist."))
+                              artist=row.get("artist"), entry_by=row.get("by"), text=brand_trail_text(row) + "."))
         out.append(_event("draft_issued", at, "rules", **_issued_detail(sale)))
     return out
 
@@ -264,15 +338,16 @@ def _derived_events(sale: dict) -> list[dict]:
     at = sale["created_at"]
     out = [_event("requested", at, "brand", customer_name=sale.get("customer_name"),
                   category=sale.get("category"), song_id=sale.get("song_id"), derived=True)]
-    if d.get("rule"):  # a label decision keeps the rule that made the request wait
+    if d.get("rule"):  # a console decision keeps the rule that made the request wait
         out.append(_event("rule_applied", at, "rules", rule=d["rule"], derived=True, text=_rule_text(sale, d["rule"])))
-    if d.get("by") == "label":
+    if d.get("by") in labels.DECIDERS:
+        by = d["by"]
         out.append(_event("waiting", at, "rules", derived=True))
         decided = d.get("at") or at
         if sale.get("licence_id"):
-            out.append(_event("approved", decided, "label", derived=True))
+            out.append(_event("approved", decided, by, derived=True, text=rules.approved_text(by, d.get("rule"))))
         elif sale.get("status") == "refused":
-            out.append(_event("refused", decided, "label", reason=sale.get("refusal_reason"), derived=True,
+            out.append(_event("refused", decided, by, reason=sale.get("refusal_reason"), derived=True,
                               text=sale.get("refusal_reason")))
     elif sale.get("status") == "refused":
         out.append(_event("refused", d.get("at") or at, "rules", reason=sale.get("refusal_reason"), derived=True,
@@ -319,26 +394,101 @@ def with_events(sale: dict) -> dict:
 
 # ---------- sales ----------
 
-def create_sale(*, customer_kind: str, customer_name: str, category: str, song: dict, use: dict | None,
-                video_path: str | None = None, created_at: str | None = None, flow_started_at=None,
-                seed: bool = False) -> dict:
-    """Apply the rules, price the use and store the sale with its trail. Raises pricing.QuoteError on a bad request.
+class PriceChanged(RuntimeError):
+    """The phone showed `quoted_total`, but the example price computed now differs. `quote` is the new quote."""
+
+    def __init__(self, quote: dict):
+        super().__init__(quote["amount"])
+        self.quote = quote
+
+
+def check_quoted_total(value) -> int | None:
+    """`quoted_total` from the phone: None, or a whole number of EUR. Raises pricing.QuoteError otherwise."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value) or value < 0:
+        raise pricing.QuoteError("Prețul arătat clientului (quoted_total) este un număr întreg de euro.")
+    return int(value)
+
+
+def evaluate_request(song: dict, category: str, q: dict, account_id: str | None) -> dict:
+    """The one decision of a request, shared by the sale (create_sale) and the quote's preview (outcome_preview):
+    {"status", "rule", "refusal_reason", "pending_reason", "lead_reasons", "brand_row"}. `q` is the quote for the
+    request's use; `account_id` the requesting account, or None for a typed name (the brand list then never
+    applies). Writes nothing.
+
+    Order: a refusal by the artist's rules stays refused (song out of the catalogue, a brand blocked by a credited
+    artist, a category on "Niciodată"); else a request above the hand-off policy (handoff.py) becomes a lead for the
+    label's team; else it waits (rights to check, the artist's agreement) or is issued, as the rules say. A brand
+    validated by a credited artist passes only a category on "Doar cu acord"."""
+    from . import controls  # controls imports this module
+    row = controls.brand_for_song(account_id, song.get("artist")) if account_id else None
+    brand_status = row["status"] if row else None
+    d = rules.decide(song, category, brand_status, row)
+    status, rule = d["status"], d["rule"]
+    pending, lead_reasons = d["pending_reason"], []
+    if status != "refused" and q["handoff"]["required"]:
+        lead_reasons = list(q["handoff"]["reasons"])
+        mode_now = (song["rules"].get("categories") or {}).get(category)
+        if mode_now == rules.APPROVAL and brand_status != "approved":
+            lead_reasons.append(rules.LEAD_NEEDS_AGREEMENT)
+        status, pending, rule = "lead", None, "handoff"
+    return {"status": status, "rule": rule, "artist_rule": d["rule"], "refusal_reason": d["refusal_reason"],
+            "pending_reason": pending, "lead_reasons": lead_reasons,
+            "brand_row": row if rule in ("brand_approved", "brand_blocked") else None}
+
+
+PREVIEW_LINES = {
+    "draft": "Primești pe loc un draft de licență. Prețul este un exemplu.",
+    "approval": "Cererea așteaptă acordul artistului înainte de draft.",
+    "lead": "Fără preț pe loc: cererea e pentru echipa de parteneriate.",
+    "rights": "Drepturile piesei sunt de verificat: cererea așteaptă casa de discuri.",
+}
+
+
+def outcome_preview(ev: dict) -> dict:
+    """What "Cere licența" would do now, from evaluate_request: {"status": draft | approval | refused | lead |
+    rights, "line"}."""
+    if ev["status"] == "refused":
+        return {"status": "refused", "line": ev["refusal_reason"]}
+    if ev["status"] == "lead":
+        return {"status": "lead", "line": PREVIEW_LINES["lead"]}
+    if ev["status"] == "pending_approval":
+        kind = "rights" if ev["rule"] in rules.RIGHTS_RULES else "approval"
+        return {"status": kind, "line": PREVIEW_LINES[kind]}
+    return {"status": "draft", "line": PREVIEW_LINES["draft"]}
+
+
+def create_sale(*, customer_kind: str | None = None, customer_name: str | None = None, category: str, song: dict,
+                use: dict | None, video_path: str | None = None, created_at: str | None = None,
+                flow_started_at=None, seed: bool = False, quoted_total=None, account: dict | None = None) -> dict:
+    """Apply the rules, price the use and store the sale with its trail. Raises pricing.QuoteError on a bad request
+    and PriceChanged (nothing stored) when `quoted_total`, the amount the phone showed, differs from the example
+    price computed now.
 
     Order of outcomes: a refusal by the artist's rules stays refused; else a request above the self-service
     threshold (pricing.handoff_reasons) becomes a lead for the label's team; else pending or issued as the rules
-    say."""
+    say.
+
+    Identity: with `account` (an entry of api.accounts: account_id, name, customer_kind) the name and kind come
+    from the account and the brand list (validated, blocked) applies. Without it the request is "typed": the name
+    is whatever was typed, and the brand list never passes or refuses it; the artist's rules alone decide."""
     if category not in labels.CATEGORIES:
         raise pricing.QuoteError(f"Categorie necunoscută: {category}.")
+    if account is not None:
+        customer_name, customer_kind = account["name"], account["customer_kind"]
+    identity = IDENTITY_ACCOUNT if account is not None else IDENTITY_TYPED
+    account_id = account["account_id"] if account is not None else None
     name = " ".join((customer_name or "").split())[:80]
     if not name:
         raise pricing.QuoteError("Scrie numele brandului.")
+    shown = check_quoted_total(quoted_total)
     q = pricing.quote(customer_kind, song, use)
-    from . import controls  # controls imports this module
-    d = rules.decide(song, category, controls.brand_status(name, song["song_id"]))
-    status, reason, pending, rule = d["status"], d["refusal_reason"], d["pending_reason"], d["rule"]
-    lead_reasons = pricing.handoff_reasons(q["use"]) if status != "refused" else []
-    if lead_reasons:
-        status, pending, rule = "lead", None, "handoff"
+    if shown is not None and q["priced"] and shown != q["amount"]:
+        raise PriceChanged(q)
+    ev = evaluate_request(song, category, q, account_id)
+    status, reason, pending, rule = ev["status"], ev["refusal_reason"], ev["pending_reason"], ev["rule"]
+    lead_reasons, row = ev["lead_reasons"], ev["brand_row"]
     created = created_at or _now()
     flow_start = clean_flow_start(flow_started_at, created)
     amount = 0 if status == "lead" else q["amount"]
@@ -366,7 +516,7 @@ def create_sale(*, customer_kind: str, customer_name: str, category: str, song: 
             "refusal_reason": reason,
             "video_path": video_path,
             "pending_reason": pending,
-            "decision": {"by": "rules", "rule": rule, "at": created},
+            "decision": decision("rules", rule, created, customer_line(rule, row)),
             # Extras for the console and the licence page; shape 5's fields above are unchanged.
             "song_title": song["title"],
             "artist": song["artist"],
@@ -394,6 +544,13 @@ def create_sale(*, customer_kind: str, customer_name: str, category: str, song: 
             "seconds_to_draft": None,
             "seed": bool(seed),
             "lead_reasons": lead_reasons,
+            # The brand row that decided (validated or blocked by a credited artist), so texts can name the artist
+            # and who made it; null when the brand list did not decide.
+            "brand_entry": ({k: row[k] for k in ("status", "artist", "by", "brand", "account_id")}
+                            if row else None),
+            # Who is asking: an account of GET /api/accounts, or a name typed by hand (the brand list ignores it).
+            "account_id": account_id,
+            "identity": identity,
         }
         sale["seconds_to_draft"] = seconds_to_draft(sale)
         conn.execute(
@@ -402,15 +559,36 @@ def create_sale(*, customer_kind: str, customer_name: str, category: str, song: 
             (next_id, sale["sale_id"], licence_id, created, customer_kind, song["song_id"], status,
              amount, json.dumps(sale, ensure_ascii=False)),
         )
-        _write_events(conn, sale["sale_id"], _creation_events(sale, d, mode))
+        _write_events(conn, sale["sale_id"], _creation_events(sale, ev, mode))
     return sale
 
 
+LICENCE_COUNTER = "licence"
+
+
+def last_licence_number(conn: sqlite3.Connection | None = None) -> int:
+    """The highest draft number ever given: the kept counter, or the numbers still in the sales table, whichever is
+    higher. A reset of the sales does not lower it."""
+    if conn is None:
+        with _connect() as c:
+            return last_licence_number(c)
+    row = conn.execute("SELECT value FROM counters WHERE name = ?", (LICENCE_COUNTER,)).fetchone()
+    last = int(row[0]) if row else 0
+    for (licence_id,) in conn.execute("SELECT licence_id FROM sales WHERE licence_id IS NOT NULL"):
+        tail = str(licence_id).rsplit("-", 1)[-1]
+        if tail.isdigit():
+            last = max(last, int(tail))
+    return last
+
+
 def _next_licence_id(conn: sqlite3.Connection, at: str) -> str:
-    """The next draft number. Only issued drafts take one, so numbers stay consecutive and increasing (a withdrawn
-    draft keeps its number)."""
-    issued = conn.execute("SELECT COUNT(*) FROM sales WHERE licence_id IS NOT NULL").fetchone()[0]
-    return f"SN-{at[:4]}-{issued + 1:04d}"
+    """The next draft number. Only issued drafts take one, so numbers keep increasing (a withdrawn draft keeps its
+    number). The last number is kept in its own row, which a reset of the sales does not clear, so a number is
+    never given twice and a QR scanned earlier never opens another brand's draft."""
+    n = last_licence_number(conn) + 1
+    conn.execute("INSERT INTO counters (name, value) VALUES (?, ?) "
+                 "ON CONFLICT (name) DO UPDATE SET value = excluded.value", (LICENCE_COUNTER, n))
+    return f"SN-{at[:4]}-{n:04d}"
 
 
 _SEED_NAMES: set[str] | None = None
@@ -421,7 +599,7 @@ def _seed_names() -> set[str]:
     if _SEED_NAMES is None:
         try:
             from .seed import EXAMPLES  # seed imports this module; imported late
-            _SEED_NAMES = {e[2] for e in EXAMPLES}
+            _SEED_NAMES = {e[2] for e in EXAMPLES if e[7] is None}  # an account's name is not only the seed's
         except Exception:  # noqa: BLE001 - the flag is a hint for the console, never a reason to fail a read
             _SEED_NAMES = set()
     return _SEED_NAMES
@@ -435,14 +613,20 @@ def _load(data: str) -> dict:
     sale.setdefault("flow_started_at", None)
     sale.setdefault("revoked_at", None)
     sale.setdefault("lead_reasons", [])
+    sale.setdefault("brand_entry", None)
+    sale.setdefault("account_id", None)
+    sale.setdefault("identity", IDENTITY_ACCOUNT if sale.get("account_id") else IDENTITY_TYPED)
     if "seed" not in sale:  # rows written before the flag: the seed script's fictional names
         sale["seed"] = sale.get("customer_name") in _seed_names()
     d = sale.get("decision") or {}
+    if isinstance(sale.get("decision"), dict) and ("by_label" not in d or "customer_line" not in d):
+        line = customer_line(d.get("rule") or "", sale.get("brand_entry")) if d.get("by") == "rules" else None
+        sale["decision"] = {"by_label": labels.decided_by_label(d.get("by")), "customer_line": line, **d}
     if "issued_at" not in sale:
-        sale["issued_at"] = ((d.get("at") if d.get("by") == "label" and d.get("at") else sale["created_at"])
+        sale["issued_at"] = ((d.get("at") if d.get("by") in labels.DECIDERS and d.get("at") else sale["created_at"])
                              if sale.get("licence_id") else None)
     if "decided_at" not in sale:
-        if d.get("by") == "label":
+        if d.get("by") in labels.DECIDERS:
             sale["decided_at"] = d.get("at")
         elif sale.get("status") in ("draft_issued", "refused", "revoked"):
             sale["decided_at"] = d.get("at") or sale["created_at"]
@@ -476,12 +660,32 @@ def get_by_licence(licence_id: str) -> dict | None:
         return _load(row["data"]) if row else None
 
 
-def decide_sale(sale_id: str, approve: bool, remember_brand: bool = False) -> dict:
-    """The console's decision on a waiting sale. Approving issues the next draft number; refusing stores the
-    reason. With `remember_brand` the brand is validated (approve) or blocked (refuse) for this song in the same
-    transaction, and its step joins the trail only once the brand is stored. Raises SaleNotFound, NotWaiting or
-    controls.ControlError (a brand name that cannot be stored; nothing is written then)."""
+class BrandBlocked(RuntimeError):
+    """An approval for an account blocked by one of the song's credited artists. `row` is that brand row."""
+
+    def __init__(self, row: dict):
+        super().__init__(row.get("artist"))
+        self.row = row
+
+
+def waiting_rule(sale: dict) -> str:
+    """The rule that made a sale wait: approval, rights, or rights_approval (both)."""
+    return (sale.get("decision") or {}).get("rule") or (
+        "rights" if (sale.get("rules_applied") or {}).get("rights", "clear") != "clear" else "approval")
+
+
+def decide_sale(sale_id: str, approve: bool, remember_brand: bool = False, by: str = "label",
+                artist: str | None = None) -> dict:
+    """A console's decision on a waiting sale, made by the label or by the artist (`by`). Approving issues the next
+    draft number; refusing stores the reason. With `remember_brand`, for a request from an account, the brand row
+    for (account, `artist`: one of the song's credited artists, the first by default) is written in the same
+    transaction: approved on an approval, blocked on a refusal; its step joins the trail only once it is stored.
+    For a typed name nothing is remembered (`brand_remembered` false, `brand_note` says why). An approval for an
+    account that a credited artist has blocked raises BrandBlocked and writes nothing. Raises SaleNotFound,
+    NotWaiting, BrandBlocked, ValueError (an unknown `by`) or controls.ControlError (nothing is written then)."""
     from . import controls  # controls imports this module
+    if by not in labels.DECIDERS:
+        raise ValueError(by)
     now = _now()
     with _connect(write=True) as conn:
         row = conn.execute("SELECT data FROM sales WHERE sale_id = ?", (sale_id,)).fetchone()
@@ -490,15 +694,21 @@ def decide_sale(sale_id: str, approve: bool, remember_brand: bool = False) -> di
         sale = _load(row["data"])
         if sale["status"] != "pending_approval":
             raise NotWaiting(sale["status"])
-        rule = (sale.get("decision") or {}).get("rule") or (
-            "rights" if (sale.get("rules_applied") or {}).get("rights", "clear") != "clear" else "approval")
+        from_account = sale.get("identity") == IDENTITY_ACCOUNT and bool(sale.get("account_id"))
+        if approve and from_account:  # re-checked now: a brand blocked since the request came in gets no draft
+            found = controls.brand_for_song(sale["account_id"], sale.get("artist"), conn)
+            if found and found["status"] == controls.BLOCKED:
+                raise BrandBlocked(found)
+        credited = credits.credit_names(sale.get("artist"))
+        brand_artist = artist or (credited[0] if credited else None)
+        rule = waiting_rule(sale)
         licence_id = None
         if approve:
             licence_id = _next_licence_id(conn, now)
             status, reason = "draft_issued", None
         else:
             status = "refused"
-            reason = rules.REASON_REFUSED_AT_RIGHTS if rule == "rights" else rules.REASON_REFUSED_AT_APPROVAL
+            reason = rules.refused_by_decision(by, rule)
         sale.update({
             "licence_id": licence_id,
             "licence_url": f"/licence/{licence_id}" if licence_id else None,
@@ -506,31 +716,35 @@ def decide_sale(sale_id: str, approve: bool, remember_brand: bool = False) -> di
             "status_label": labels.STATUSES[status],
             "refusal_reason": reason,
             "pending_reason": None,
-            "decision": {"by": "label", "rule": rule, "at": now},
+            "decision": decision(by, rule, now),
             "issued_at": now if approve else None,
             "decided_at": now,
         })
         sale["seconds_to_draft"] = seconds_to_draft(sale)
+        # "Remember the brand" only for a request from an account: a typed name is not an identity.
+        remember = remember_brand and from_account and bool(brand_artist)
+        sale["brand_remembered"] = remember
+        sale["brand_note"] = BRAND_NOT_REMEMBERED if remember_brand and not from_account else None
         conn.execute("UPDATE sales SET licence_id = ?, status = ?, data = ? WHERE sale_id = ?",
                      (licence_id, status, json.dumps(sale, ensure_ascii=False), sale_id))
-        if remember_brand:  # stored before its event is written; a failure rolls the whole decision back
-            controls.write_brand(conn, sale["customer_name"], controls.APPROVED if approve else controls.BLOCKED,
-                                 scope=sale["song_id"])
+        brand_row = {"brand": sale["customer_name"], "artist": brand_artist, "by": by,
+                     "status": controls.APPROVED if approve else controls.BLOCKED}
+        if remember:  # stored before its event is written; a failure rolls the whole decision back
+            controls.write_brand_row(conn, sale["account_id"], sale["customer_name"], brand_artist,
+                                     brand_row["status"], by=by, from_sale_id=sale_id)
         if approve:
-            events = [_event("approved", now, "label", rule=rule, remember_brand=remember_brand,
-                             text="Aprobată în consola casei de discuri.")]
-            if remember_brand:
-                events.append(_event("brand_validated", now, "label", brand=sale["customer_name"],
-                                     scope=sale["song_id"],
-                                     text=f"Brandul {sale['customer_name']} este validat pentru această piesă."))
-            events.append(_event("draft_issued", now, "label", **_issued_detail(sale)))
+            events = [_event("approved", now, by, rule=rule, remember_brand=remember,
+                             text=rules.approved_text(by, rule))]
+            if remember:
+                events.append(_event("brand_validated", now, by, brand=sale["customer_name"], artist=brand_artist,
+                                     account_id=sale["account_id"], text=brand_trail_text(brand_row) + "."))
+            events.append(_event("draft_issued", now, by, **_issued_detail(sale)))
         else:
-            events = [_event("refused", now, "label", rule=rule, reason=reason, remember_brand=remember_brand,
-                             text=reason)]
-            if remember_brand:
-                events.append(_event("brand_blocked", now, "label", brand=sale["customer_name"],
-                                     scope=sale["song_id"],
-                                     text=f"Brandul {sale['customer_name']} este blocat pentru această piesă."))
+            events = [_event("refused", now, by, rule=rule, reason=reason, remember_brand=remember,
+                             text=rules.refused_text(by, rule))]
+            if remember:
+                events.append(_event("brand_blocked", now, by, brand=sale["customer_name"], artist=brand_artist,
+                                     account_id=sale["account_id"], text=brand_trail_text(brand_row) + "."))
         _write_events(conn, sale_id, events)
     return sale
 

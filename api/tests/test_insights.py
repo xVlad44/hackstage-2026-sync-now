@@ -303,13 +303,16 @@ def test_artist_detail(client):
     assert [q["song_id"] for q in reqs] == ["t-new", "t-hit"]  # newest first
     assert reqs[0]["status"] == "revoked" and reqs[0]["status_label"]
     assert reqs[0]["category_label"] == "Modă" and reqs[0]["customer_name"] == "Atelierul Exemplu"
-    assert reqs[1]["status_label"] == "Așteaptă acord"
+    assert reqs[1]["status_label"] == "Așteaptă acordul"
     assert reqs[1]["amount"] == 140 and reqs[1]["artist_share_amount"] == 28.0 and reqs[1]["example"] is True
     assert body["totals"]["requests"] == 2 and body["totals"]["waiting"] == 1 and body["totals"]["revoked"] == 1
     assert body["totals"]["example_total"] == 0  # only issued drafts count
 
     assert client.get("/api/insights/artists/ana test & ion demo").json()["artist"] == "Ana Test & Ion Demo"
-    assert client.get("/api/insights/artists/Ana Test").status_code == 404  # the string as written, not split
+    # a whole name inside the credit finds the duo's songs; a part of a name does not
+    ana = client.get("/api/insights/artists/ana TEST").json()
+    assert ana["artist"] == "Ana Test" and [x["song_id"] for x in ana["songs"]] == ["t-duo"]
+    assert client.get("/api/insights/artists/Ana").status_code == 404
 
 
 def test_artist_detail_with_artist_price(client):

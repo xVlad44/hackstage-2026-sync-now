@@ -1,10 +1,12 @@
 // The artist's console: typed, defensive readers and the calls behind it (docs/artist-controls-api.md):
-// GET /api/rules, PUT /api/rules/{song_id}, PUT /api/rules, PUT /api/brands, GET /api/sales?status=pending_approval,
-// POST /api/sales/{sale_id}/decision and GET /api/summary. Plus an example source for ?mock=1 with test songs
-// and fictional brands only. Every price is an example; every licence a draft.
+// GET /api/rules, PUT /api/rules/{song_id}, PUT /api/rules (with "artist"), PUT /api/brands,
+// GET /api/sales?status=pending_approval, POST /api/sales/{sale_id}/decision (with by: "artist") and
+// GET /api/insights/today?artist=<name>. Plus an example source for ?mock=1 with test songs and fictional brands
+// only. Every price is an example; every licence a draft. Fields the engine is still adding (decision.by_label,
+// rule_now, refused_by_decision, issued_total, the artist filter) are read defensively: missing means null.
 
-import { readSummary } from "./data";
-import type { Money, SaleUse, Summary } from "./data";
+import { catalogueArtists, creditsInclude } from "./data";
+import type { CatalogueSong, Money, SaleUse } from "./data";
 
 export type Mode = "auto" | "approval" | "refused";
 export const MODES: { id: Mode; label: string; short: string }[] = [
@@ -28,10 +30,19 @@ export interface RulesSong {
   price: { base: number | null; currency: string; source: "grid" | "artist" };
 }
 
+/** A brand the artist validated or blocked. Since 12 Dec evening a row belongs to one artist (all their songs);
+ *  older rows carry only `scope` ("all" or a song_id) and none of the other fields. */
 export interface BrandRule {
   brand: string;
   status: "approved" | "blocked";
-  scope: string; // "all" or a song_id
+  scope: string | null;
+  account_id: string | null;
+  artist: string | null;
+  /** "artist" or "label", and the engine's words for it. */
+  by: string | null;
+  by_label: string | null;
+  updated_at: string | null;
+  from_sale_id: string | null;
 }
 
 export interface Rules {
@@ -47,16 +58,39 @@ export interface PendingSale {
   customer_name: string | null;
   category: string | null;
   song_id: string | null;
+  /** The song's credit as the sale carries it ("INNA x Sean Paul"), when it does. */
+  artist: string | null;
   use: SaleUse | null;
   price: Money | null;
   pending_reason: string | null;
   video_path: string | null;
+  video_url: string | null;
+  /** The song's rule for this category now (it may have changed since the request came in). */
+  rule_now: Mode | null;
+  /** "account" when a signed-in brand account sent it; only then can its brand be remembered. */
+  identity: string | null;
+  /** Why the rules held it: "approval" (the category) or "rights" (the rights are being checked). */
+  wait_rule: string | null;
 }
 
 export interface Decided {
   sale_id: string;
   status: string | null;
   licence_id: string | null;
+  /** Who the engine says decided ("artist", "label") and its own words for it, when it sends them. */
+  by: string | null;
+  by_label: string | null;
+}
+
+/** Today's figures for one artist (GET /api/insights/today?artist=). Null when the engine did not send it. */
+export interface Today {
+  issued: number | null;
+  waiting: number | null;
+  refused_by_rules: number | null;
+  refused_by_decision: number | null;
+  issued_total: Money | null;
+  /** False while the engine does not filter by artist yet: then the figures are the label's, not this artist's. */
+  forArtist: boolean;
 }
 
 // ---------- small readers ----------
@@ -103,7 +137,19 @@ export function readRules(raw: unknown): Rules {
     const bo = obj(b);
     const name = str(bo?.brand);
     const status = bo?.status;
-    if (name && (status === "approved" || status === "blocked")) brands.push({ brand: name, status, scope: str(bo?.scope) ?? "all" });
+    if (!name || (status !== "approved" && status !== "blocked")) continue;
+    const artist = str(bo?.artist);
+    brands.push({
+      brand: name,
+      status,
+      scope: str(bo?.scope) ?? (artist ? null : "all"),
+      account_id: str(bo?.account_id),
+      artist,
+      by: str(bo?.by),
+      by_label: str(bo?.by_label),
+      updated_at: str(bo?.updated_at),
+      from_sale_id: str(bo?.from_sale_id),
+    });
   }
   return { categories, songs, brands };
 }
@@ -134,29 +180,129 @@ export function readPending(raw: unknown): PendingSale[] {
       customer_name: str(o.customer_name),
       category: str(o.category),
       song_id: str(o.song_id),
+      artist: str(o.artist),
       use: readUse(o.use),
       price: p && num(p.amount) !== null ? { amount: num(p.amount) ?? 0, currency: str(p.currency) ?? "EUR" } : null,
       pending_reason: str(o.pending_reason),
       video_path: str(o.video_path),
+      video_url: str(o.video_url),
+      rule_now: isMode(o.rule_now) ? o.rule_now : null,
+      identity: str(o.identity),
+      wait_rule: str(obj(o.decision)?.rule),
     });
   }
   // the oldest request first: it has waited longest
   return out.sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""));
 }
 
+function readMoney(v: unknown): Money | null {
+  const o = obj(v);
+  const amount = num(o?.amount);
+  return amount === null ? null : { amount, currency: str(o?.currency) ?? "EUR" };
+}
+
+/** The figures for `artist`. They count as this artist's only when the engine echoes the artist or sends the
+ *  fields that arrived with the filter (refused_by_decision); an older engine answers for the whole label. */
+export function readToday(raw: unknown, artist: string): Today {
+  const o = obj(raw) ?? {};
+  const echo = str(o.artist);
+  const refusedByDecision = num(o.refused_by_decision);
+  return {
+    issued: num(o.issued),
+    waiting: num(o.waiting),
+    refused_by_rules: num(o.refused_by_rules),
+    refused_by_decision: refusedByDecision,
+    issued_total: readMoney(o.issued_total),
+    forArtist: echo !== null ? creditsInclude(echo, artist) : refusedByDecision !== null,
+  };
+}
+
 // ---------- helpers the page and the tests share ----------
 
-/** One industry across every song: the common mode, or "mixed" when the songs differ. */
+export const modeOf = (song: RulesSong, cat: string): Mode => song.categories[cat] ?? "auto";
+
+/** This artist's brand rows: by `artist` once the engine sends it; on the older shape, the rows for all songs or
+ *  for one of the artist's songs. */
+export function brandsOf(brands: BrandRule[], mine: RulesSong[], artist: string): BrandRule[] {
+  return brands.filter((b) => (b.artist !== null ? creditsInclude(b.artist, artist) : b.scope === "all" || mine.some((s) => s.song_id === b.scope)));
+}
+
+/** A request whose brand can be remembered: it came from an account and waits for more than a rights check. */
+export const canRemember = (sale: PendingSale) => sale.identity === "account" && sale.wait_rule !== "rights";
+
+/** The songs one artist is credited on ("Vanotek feat. Eneli" belongs to both). */
+export function songsOf(songs: RulesSong[], artist: string): RulesSong[] {
+  return songs.filter((s) => creditsInclude(s.artist, artist));
+}
+
+/** Every artist named in the rules, once, in Romanian order. */
+export function artistsIn(songs: RulesSong[]): string[] {
+  const asCatalogue: CatalogueSong[] = songs.map((s) => ({
+    song_id: s.song_id,
+    title: s.title,
+    artist: s.artist,
+    rights: s.rights,
+    tier: null,
+    tempo_bpm: null,
+    refused_categories: null,
+    artist_share: null,
+  }));
+  return catalogueArtists(asCatalogue);
+}
+
+/** The artist credited on the most songs (the first in Romanian order on a tie), or null for an empty catalogue. */
+export function topArtist(songs: RulesSong[]): string | null {
+  let best: string | null = null;
+  let n = 0;
+  for (const a of artistsIn(songs)) {
+    const c = songsOf(songs, a).length;
+    if (c > n) [best, n] = [a, c];
+  }
+  return best;
+}
+
+/** One category across some songs: the common mode, or "mixed" when the songs differ. */
 export function modeForAll(songs: RulesSong[], cat: string): Mode | "mixed" {
-  const seen = new Set(songs.map((s) => s.categories[cat] ?? "auto"));
+  const seen = new Set(songs.map((s) => modeOf(s, cat)));
   if (seen.size !== 1) return seen.size === 0 ? "auto" : "mixed";
   return [...seen][0] as Mode;
 }
 
+/** How many songs sit in each mode for one category. */
+export function splitFor(songs: RulesSong[], cat: string): Record<Mode, number> {
+  const c: Record<Mode, number> = { auto: 0, approval: 0, refused: 0 };
+  for (const s of songs) c[modeOf(s, cat)] += 1;
+  return c;
+}
+
+/** "10 pe Doar cu acord, 2 pe Automat": largest first, empty modes left out. */
+export function splitText(split: Record<Mode, number>): string {
+  return MODES.map((m) => ({ m, n: split[m.id] }))
+    .filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n)
+    .map((x) => `${x.n} pe ${x.m.label}`)
+    .join(", ");
+}
+
 export function countModes(song: RulesSong, cats: Category[]): Record<Mode, number> {
   const c: Record<Mode, number> = { auto: 0, approval: 0, refused: 0 };
-  for (const k of cats) c[song.categories[k.id] ?? "auto"] += 1;
+  for (const k of cats) c[modeOf(song, k.id)] += 1;
   return c;
+}
+
+/** Per category, the mode most of these songs have (on a tie: Automat, then Doar cu acord). */
+export function usualModes(songs: RulesSong[], cats: Category[]): Record<string, Mode> {
+  const out: Record<string, Mode> = {};
+  for (const c of cats) {
+    const s = splitFor(songs, c.id);
+    out[c.id] = MODES.reduce<Mode>((best, m) => (s[m.id] > s[best] ? m.id : best), "auto");
+  }
+  return out;
+}
+
+/** The categories where one song is not set like most of the artist's songs. */
+export function differences(song: RulesSong, usual: Record<string, Mode>, cats: Category[]): { cat: Category; mode: Mode }[] {
+  return cats.filter((c) => modeOf(song, c.id) !== (usual[c.id] ?? "auto")).map((c) => ({ cat: c, mode: modeOf(song, c.id) }));
 }
 
 /** "de 4 min", "de 2 h", "acum" */
@@ -170,13 +316,21 @@ export function waitingFor(iso: string | null, now = Date.now()): string | null 
   return `de ${Math.floor(min / 60)} h`;
 }
 
-/** A whole price in EUR from what the artist typed, or null for "back to the grid". Undefined when it is not a price. */
+/** The engine's limits for an artist's price (api/commerce/pricing.py: ARTIST_PRICE_MIN, ARTIST_PRICE_MAX). */
+export const PRICE_MIN = 20;
+export const PRICE_MAX = 20000;
+
+/** A whole price in EUR from what the artist typed ("1500", "1.500" or "1 500"), or null for "back to the grid".
+ *  Undefined when it is not a whole number between 20 and 20.000. */
 export function parsePrice(text: string): number | null | undefined {
-  const t = text.trim();
+  const t = text.trim().replace(/\s+/g, "");
   if (t === "") return null;
-  if (!/^\d{1,6}$/.test(t)) return undefined;
-  const n = Number(t);
-  return n > 0 ? n : undefined;
+  let digits: string;
+  if (/^\d{1,6}$/.test(t)) digits = t;
+  else if (/^\d{1,3}\.\d{3}$/.test(t)) digits = t.replace(".", "");
+  else return undefined;
+  const n = Number(digits);
+  return n >= PRICE_MIN && n <= PRICE_MAX ? n : undefined;
 }
 
 // ---------- HTTP (same origin) ----------
@@ -185,12 +339,14 @@ export class ArtistApiError extends Error {
   constructor(
     public readonly status: number | null,
     message: string,
+    /** The engine's error code ("not_waiting", "rule_now_refused", ...), when it sends one. */
+    public readonly code: string | null = null,
   ) {
     super(message);
   }
 }
 
-async function call(method: string, path: string, body?: unknown, timeoutMs = 6000): Promise<unknown> {
+async function call(method: string, path: string, body?: unknown, timeoutMs = 8000): Promise<unknown> {
   const ctrl = new AbortController();
   const t = window.setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -202,9 +358,10 @@ async function call(method: string, path: string, body?: unknown, timeoutMs = 60
     });
     const data: unknown = await res.json().catch(() => null);
     if (!res.ok) {
-      const detail = obj(data)?.detail;
-      const message = str(obj(detail)?.message) ?? str(detail) ?? `Serverul a răspuns ${res.status}.`;
-      throw new ArtistApiError(res.status, message);
+      const top = obj(data);
+      const detail = obj(top?.detail);
+      const message = str(detail?.message) ?? str(top?.detail) ?? str(top?.message) ?? `Serverul a răspuns ${res.status}.`;
+      throw new ArtistApiError(res.status, message, str(detail?.error) ?? str(top?.error));
     }
     return data;
   } catch (e) {
@@ -216,35 +373,54 @@ async function call(method: string, path: string, body?: unknown, timeoutMs = 60
 }
 
 export interface ArtistSource {
-  rules(): Promise<Rules>;
+  /** The rules; with an artist, the engine adds that artist's brand rows (and may keep only their songs). */
+  rules(artist: string | null): Promise<Rules>;
   pending(): Promise<PendingSale[]>;
-  summary(): Promise<Summary>;
+  today(artist: string): Promise<Today>;
   setSong(songId: string, change: { categories?: Record<string, Mode>; price_base?: number | null }): Promise<void>;
-  setAll(categories: Record<string, Mode>): Promise<void>;
-  setBrand(brand: string, status: "approved" | "blocked" | "none", scope: string): Promise<void>;
-  decide(saleId: string, decision: "approve" | "refuse", rememberBrand: boolean): Promise<Decided>;
+  /** One change for every song credited to `artist`. Resolves to how many songs the engine changed, when it says. */
+  setAll(categories: Record<string, Mode>, artist: string): Promise<number | null>;
+  /** Takes a brand off the artist's list. */
+  removeBrand(row: BrandRule, artist: string): Promise<void>;
+  decide(saleId: string, decision: "approve" | "refuse", rememberBrand: boolean, artist: string): Promise<Decided>;
 }
 
-function readDecided(raw: unknown, saleId: string): Decided {
+/** The body that removes a brand row: by account and artist, with the older shape's name and scope alongside. */
+export function removeBrandBody(row: BrandRule, artist: string): Record<string, string> {
+  const body: Record<string, string> = { brand: row.brand, artist, status: "none" };
+  if (row.account_id) body.account_id = row.account_id;
+  else if (row.scope) body.scope = row.scope;
+  return body;
+}
+
+export function readDecided(raw: unknown, saleId: string): Decided {
   const o = obj(raw) ?? {};
-  return { sale_id: str(o.sale_id) ?? saleId, status: str(o.status), licence_id: str(o.licence_id) };
+  const d = obj(o.decision);
+  return {
+    sale_id: str(o.sale_id) ?? saleId,
+    status: str(o.status),
+    licence_id: str(o.licence_id),
+    by: str(d?.by),
+    by_label: str(d?.by_label),
+  };
 }
 
 export const artistApiSource: ArtistSource = {
-  rules: async () => readRules(await call("GET", "/api/rules")),
+  rules: async (artist) => readRules(await call("GET", artist ? `/api/rules?artist=${encodeURIComponent(artist)}` : "/api/rules")),
   pending: async () => readPending(await call("GET", "/api/sales?status=pending_approval")),
-  summary: async () => readSummary(await call("GET", "/api/summary")),
+  today: async (artist) => readToday(await call("GET", `/api/insights/today?artist=${encodeURIComponent(artist)}`), artist),
   setSong: async (songId, change) => {
     await call("PUT", `/api/rules/${encodeURIComponent(songId)}`, change);
   },
-  setAll: async (categories) => {
-    await call("PUT", "/api/rules", { categories });
+  setAll: async (categories, artist) => num(obj(await call("PUT", "/api/rules", { categories, artist }))?.changed),
+  removeBrand: async (row, artist) => {
+    await call("PUT", "/api/brands", removeBrandBody(row, artist));
   },
-  setBrand: async (brand, status, scope) => {
-    await call("PUT", "/api/brands", { brand, status, scope });
-  },
-  decide: async (saleId, decision, rememberBrand) =>
-    readDecided(await call("POST", `/api/sales/${encodeURIComponent(saleId)}/decision`, { decision, remember_brand: rememberBrand }), saleId),
+  decide: async (saleId, decision, rememberBrand, artist) =>
+    readDecided(
+      await call("POST", `/api/sales/${encodeURIComponent(saleId)}/decision`, { decision, remember_brand: rememberBrand, by: "artist", artist }),
+      saleId,
+    ),
 };
 
 // ---------- the example source (?mock=1): test songs and fictional brands only ----------
@@ -272,7 +448,7 @@ const MOCK_CATEGORIES: Category[] = [
   { id: "health", label: "Sănătate și farmacie" },
   { id: "events", label: "Evenimente și festivaluri" },
   { id: "soft_drinks", label: "Băuturi răcoritoare" },
-  { id: "other", label: "Alt domeniu" },
+  { id: "other", label: "Altele" },
 ];
 
 function startModes(over: Record<string, Mode> = {}): Record<string, Mode> {
@@ -281,84 +457,134 @@ function startModes(over: Record<string, Mode> = {}): Record<string, Mode> {
   return { ...m, alcohol: "approval", tobacco: "approval", betting: "approval", politics: "refused", ...over };
 }
 
-const GRID: Record<string, number> = { "demo-01": 240, "demo-02": 180, "demo-03": 120, "demo-04": 120 };
+const GRID: Record<string, number> = { "demo-01": 240, "demo-02": 180, "demo-03": 120, "demo-04": 120, "demo-05": 168 };
+
+/** The example's artists (made up): "Artist Exemplu" has the most songs, so the page opens on it. */
+export const MOCK_ARTIST = "Artist Exemplu";
+const OTHER_ARTIST = "Voce Inventată";
 
 export function createArtistMockSource(): ArtistSource {
   const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
   const songs: RulesSong[] = [
-    { song_id: "demo-01", title: "Demo 1", artist: "Test", rights: "clear", categories: startModes({ betting: "refused", alcohol: "refused" }), price: { base: 240, currency: "EUR", source: "grid" } },
-    { song_id: "demo-02", title: "Demo 2", artist: "Test", rights: "clear", categories: startModes({ energy_drinks: "approval" }), price: { base: 300, currency: "EUR", source: "artist" } },
-    { song_id: "demo-03", title: "Demo 3", artist: "Test", rights: "to_check", categories: startModes(), price: { base: 120, currency: "EUR", source: "grid" } },
-    { song_id: "demo-04", title: "Demo 4", artist: "Test", rights: "excluded", categories: startModes({ kids: "approval" }), price: { base: 120, currency: "EUR", source: "grid" } },
+    { song_id: "demo-01", title: "Demo 1", artist: MOCK_ARTIST, rights: "clear", categories: startModes({ betting: "refused", alcohol: "refused" }), price: { base: 240, currency: "EUR", source: "grid" } },
+    { song_id: "demo-02", title: "Demo 2", artist: `${MOCK_ARTIST} feat. ${OTHER_ARTIST}`, rights: "clear", categories: startModes({ energy_drinks: "approval" }), price: { base: 300, currency: "EUR", source: "artist" } },
+    { song_id: "demo-03", title: "Demo 3", artist: MOCK_ARTIST, rights: "to_check", categories: startModes(), price: { base: 120, currency: "EUR", source: "grid" } },
+    { song_id: "demo-04", title: "Demo 4", artist: OTHER_ARTIST, rights: "excluded", categories: startModes({ kids: "approval" }), price: { base: 120, currency: "EUR", source: "grid" } },
+    { song_id: "demo-05", title: "O piesă cu un titlu destul de lung", artist: MOCK_ARTIST, rights: "clear", categories: startModes(), price: { base: 168, currency: "EUR", source: "grid" } },
   ];
+  const row = (brand: string, status: BrandRule["status"], artist: string, by: "artist" | "label", minutes: number): BrandRule => ({
+    brand,
+    status,
+    scope: null,
+    account_id: `acc-${brand.toLowerCase().replace(/[^a-z]+/g, "-")}`,
+    artist,
+    by,
+    by_label: by === "artist" ? "Artistul" : "Casa de discuri",
+    updated_at: minutesAgo(minutes),
+    from_sale_id: null,
+  });
   let brands: BrandRule[] = [
-    { brand: "Cafea Exemplu", status: "approved", scope: "all" },
-    { brand: "Energizant Fictiv", status: "blocked", scope: "all" },
+    row("Cafea Exemplu", "approved", MOCK_ARTIST, "artist", 95),
+    row("Energizant Fictiv", "blocked", MOCK_ARTIST, "label", 60 * 26),
+    row("Bere Inventată", "blocked", OTHER_ARTIST, "artist", 30),
   ];
-  let pending: PendingSale[] = [
+  const credit = (songId: string | null) => songs.find((s) => s.song_id === songId)?.artist ?? null;
+  let pending: Omit<PendingSale, "rule_now" | "artist">[] = [
     {
       sale_id: "s_101", created_at: minutesAgo(26), customer_kind: "agency", customer_name: "Vape Exemplu", category: "tobacco", song_id: "demo-02",
       use: { platforms: ["tiktok"], paid: true, territory: "CEE", videos: 3, months: 6 }, price: { amount: 690, currency: "EUR" },
-      pending_reason: "Așteaptă acordul artistului pentru categoria Tutun și vape", video_path: null,
+      pending_reason: "Așteaptă acordul artistului pentru categoria Tutun și vape", video_path: null, video_url: null,
+      identity: "account", wait_rule: "approval",
     },
     {
       sale_id: "s_102", created_at: minutesAgo(11), customer_kind: "creator_brand_deal", customer_name: "Bere Inventată", category: "alcohol", song_id: "demo-02",
-      use: { platforms: ["instagram"], paid: false, territory: "RO", videos: 1, months: 12 }, price: { amount: 160, currency: "EUR" },
-      pending_reason: "Așteaptă acordul artistului pentru categoria Alcool", video_path: null,
+      use: { platforms: ["instagram"], paid: false, territory: "RO", videos: 1, months: 12 }, price: { amount: 1160, currency: "EUR" },
+      pending_reason: "Așteaptă acordul artistului pentru categoria Alcool", video_path: null, video_url: null,
+      identity: "account", wait_rule: "approval",
     },
     {
       sale_id: "s_103", created_at: minutesAgo(4), customer_kind: "festival_sponsor", customer_name: "Pariuri Fictive", category: "betting", song_id: "demo-03",
       use: { platforms: ["tiktok", "instagram"], paid: true, territory: "RO", videos: 2, months: 3 }, price: { amount: 420, currency: "EUR" },
-      pending_reason: "Așteaptă acordul artistului pentru categoria Pariuri și jocuri de noroc", video_path: null,
+      pending_reason: "Așteaptă acordul artistului pentru categoria Pariuri și jocuri de noroc", video_path: null, video_url: null,
+      identity: null, wait_rule: "approval",
     },
   ];
-  let issued = 12;
-  let refused = 4;
+  // today's example figures: who they belong to (a song credit) and what they are
+  const happened: { credit: string; kind: "issued" | "refused_by_rules" | "refused_by_decision"; amount: number }[] = [
+    { credit: MOCK_ARTIST, kind: "issued", amount: 240 },
+    { credit: MOCK_ARTIST, kind: "issued", amount: 360 },
+    { credit: `${MOCK_ARTIST} feat. ${OTHER_ARTIST}`, kind: "issued", amount: 300 },
+    { credit: MOCK_ARTIST, kind: "refused_by_rules", amount: 0 },
+    { credit: OTHER_ARTIST, kind: "refused_by_rules", amount: 0 },
+  ];
   let licence = 7;
   const delay = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 150));
-  const copy = (): Rules => ({
+  const copy = (artist: string | null): Rules => ({
     categories: MOCK_CATEGORIES,
     songs: songs.map((s) => ({ ...s, categories: { ...s.categories }, price: { ...s.price } })),
-    brands: brands.map((b) => ({ ...b })),
+    brands: brands.filter((b) => !artist || creditsInclude(b.artist, artist)).map((b) => ({ ...b })),
   });
+  const ruleNow = (p: { song_id: string | null; category: string | null }): Mode | null => {
+    const s = songs.find((x) => x.song_id === p.song_id);
+    return s && p.category ? modeOf(s, p.category) : null;
+  };
   return {
-    rules: () => delay(copy()),
-    pending: () => delay(pending.map((p) => ({ ...p }))),
-    summary: () => delay(readSummary({ issued_today: issued, refused_today: refused, pending: pending.length })),
+    rules: (artist) => delay(copy(artist)),
+    pending: () => delay(pending.map((p) => ({ ...p, artist: credit(p.song_id), rule_now: ruleNow(p) }))),
+    today: (artist) => {
+      const mine = happened.filter((h) => creditsInclude(h.credit, artist));
+      const count = (k: (typeof happened)[number]["kind"]) => mine.filter((h) => h.kind === k).length;
+      return delay({
+        issued: count("issued"),
+        waiting: pending.filter((p) => creditsInclude(credit(p.song_id), artist)).length,
+        refused_by_rules: count("refused_by_rules"),
+        refused_by_decision: count("refused_by_decision"),
+        issued_total: { amount: mine.filter((h) => h.kind === "issued").reduce((t, h) => t + h.amount, 0), currency: "EUR" },
+        forArtist: true,
+      });
+    },
     setSong: async (songId, change) => {
       const s = songs.find((x) => x.song_id === songId);
-      if (!s) throw new ArtistApiError(404, `Piesa ${songId} nu există.`);
+      if (!s) throw new ArtistApiError(404, `Piesa ${songId} nu este în catalog.`, "unknown_song");
+      if (change.price_base !== undefined && change.price_base !== null && (change.price_base < PRICE_MIN || change.price_base > PRICE_MAX)) {
+        throw new ArtistApiError(422, "Prețul artistului este un număr întreg de euro, între 20 și 20000, sau null pentru grila de exemplu.", "bad_request");
+      }
       if (change.categories) Object.assign(s.categories, change.categories);
       if (change.price_base !== undefined) {
         s.price = change.price_base === null ? { base: GRID[songId] ?? 120, currency: "EUR", source: "grid" } : { base: change.price_base, currency: "EUR", source: "artist" };
       }
       await delay(null);
     },
-    setAll: async (categories) => {
-      for (const s of songs) Object.assign(s.categories, categories);
+    setAll: async (categories, artist) => {
+      const mine = songs.filter((s) => creditsInclude(s.artist, artist));
+      for (const s of mine) Object.assign(s.categories, categories);
+      return delay(mine.length);
+    },
+    removeBrand: async (gone, artist) => {
+      brands = brands.filter((b) => !(b.brand === gone.brand && creditsInclude(b.artist, artist)));
       await delay(null);
     },
-    setBrand: async (brand, status, scope) => {
-      const key = brand.trim().toLowerCase();
-      brands = brands.filter((b) => !(b.brand.toLowerCase() === key && b.scope === scope));
-      if (status !== "none") brands.push({ brand: brand.trim(), status, scope });
-      await delay(null);
-    },
-    decide: async (saleId, decision, rememberBrand) => {
+    decide: async (saleId, decision, rememberBrand, artist) => {
       const sale = pending.find((p) => p.sale_id === saleId);
-      if (!sale) throw new ArtistApiError(409, `Cererea ${saleId} nu așteaptă o decizie.`);
+      if (!sale) throw new ArtistApiError(409, `Cererea ${saleId} nu așteaptă o decizie.`, "not_waiting");
+      if (decision === "approve" && ruleNow(sale) === "refused") {
+        const label = MOCK_CATEGORIES.find((c) => c.id === sale.category)?.label ?? sale.category;
+        throw new ArtistApiError(409, `Regula pentru ${label} este acum Niciodată. Cererea se poate doar refuza.`, "rule_now_refused");
+      }
       pending = pending.filter((p) => p.sale_id !== saleId);
-      if (rememberBrand && sale.customer_name && sale.song_id) {
-        brands = brands.filter((b) => !(b.brand === sale.customer_name && b.scope === sale.song_id));
-        brands.push({ brand: sale.customer_name, status: decision === "approve" ? "approved" : "blocked", scope: sale.song_id });
+      if (rememberBrand && sale.customer_name && canRemember({ ...sale, artist: null, rule_now: null })) {
+        const name = sale.customer_name;
+        brands = brands.filter((b) => !(b.brand === name && creditsInclude(b.artist, artist)));
+        brands.push({ ...row(name, decision === "approve" ? "approved" : "blocked", artist, "artist", 0), from_sale_id: saleId });
       }
+      const who = credit(sale.song_id) ?? "";
       if (decision === "approve") {
-        issued += 1;
+        happened.push({ credit: who, kind: "issued", amount: sale.price?.amount ?? 0 });
         const id = `SN-2026-${String(licence++).padStart(4, "0")}`;
-        return delay({ sale_id: saleId, status: "draft_issued", licence_id: id });
+        return delay({ sale_id: saleId, status: "draft_issued", licence_id: id, by: "artist", by_label: "Artistul, în consola lui" });
       }
-      refused += 1;
-      return delay({ sale_id: saleId, status: "refused", licence_id: null });
+      happened.push({ credit: who, kind: "refused_by_decision", amount: 0 });
+      return delay({ sale_id: saleId, status: "refused", licence_id: null, by: "artist", by_label: "Artistul, în consola lui" });
     },
   };
 }

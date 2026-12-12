@@ -7,16 +7,10 @@ modes are the starting modes with the overrides on top. The artist's price is an
 example grid prices the song."""
 from __future__ import annotations
 
-import unicodedata
-
-from . import labels, store
+from . import credits, labels, store
 
 AUTO, APPROVAL, REFUSED = "auto", "approval", "refused"
 MODES: dict[str, str] = {AUTO: "Automat", APPROVAL: "Doar cu acord", REFUSED: "Niciodată"}
-
-APPROVED, BLOCKED, NONE = "approved", "blocked", "none"
-BRAND_STATUSES = (APPROVED, BLOCKED, NONE)
-SCOPE_ALL = "all"
 
 
 class ControlError(ValueError):
@@ -24,13 +18,6 @@ class ControlError(ValueError):
 
 
 # ---------- names ----------
-
-def brand_key(name: str) -> str:
-    """Casefold, strip accents, collapse whitespace: "  Cafea   EXEMPLU " and "cafea exemplu" are one brand."""
-    decomposed = unicodedata.normalize("NFKD", name or "")
-    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    return " ".join(stripped.casefold().split())
-
 
 def clean_name(name: str) -> str:
     return " ".join((name or "").split())[:80]
@@ -99,63 +86,140 @@ def set_price(song_id: str, price_base: int | None) -> None:
 
 
 def reset_controls() -> None:
+    """Clear rule overrides, artist prices and every brand row (the per-artist rows and the legacy ones)."""
     with store._connect(write=True) as conn:
         conn.execute("DELETE FROM rule_overrides")
         conn.execute("DELETE FROM price_overrides")
+        conn.execute("DELETE FROM brand_artists")
         conn.execute("DELETE FROM brands")
 
 
 # ---------- brands ----------
+# A brand row is (account, artist, status): the account of GET /api/accounts is approved ("validated") or blocked
+# for every song credited to that artist. One row per (account, artist); a write replaces it. Who made it ("label"
+# or "artist"), when (created_at, updated_at) and the request it came from (from_sale_id, with "remember the brand"
+# on a decision) are kept. Only requests from an account are matched against the rows (store.create_sale).
+#
+# Rows of the earlier model (table `brands`, a brand name with a song id or "all" as scope) stay where they are,
+# untouched: they have no effect any more, are listed with "legacy": true and their old scope, and can still be
+# removed with the old body {brand, status: "none", scope}.
 
-def list_brands() -> list[dict]:
+APPROVED, BLOCKED, NONE = "approved", "blocked", "none"
+BRAND_STATUSES = (APPROVED, BLOCKED, NONE)
+SCOPE_ALL = "all"  # legacy rows only
+
+
+def brand_key(name: str) -> str:
+    """Casefold, strip accents, collapse whitespace (credits.name_key)."""
+    return credits.name_key(name)
+
+
+def _row(r) -> dict:
+    return {"brand": r["brand"], "account_id": r["account_id"], "status": r["status"], "artist": r["artist"],
+            "by": r["by"], "by_label": labels.decided_by_label(r["by"]), "created_at": r["created_at"],
+            "updated_at": r["updated_at"], "from_sale_id": r["from_sale_id"], "legacy": False}
+
+
+def _legacy(r) -> dict:
+    return {"brand": r["brand"], "account_id": None, "status": r["status"], "artist": None, "by": None,
+            "by_label": None, "created_at": None, "updated_at": r["updated_at"], "from_sale_id": None,
+            "legacy": True, "scope": r["scope"]}
+
+
+def list_brands(artist: str | None = None) -> list[dict]:
+    """Every brand row, the per-artist rows first, then the legacy rows. With `artist`, only that artist's rows
+    (whole names, credits.py; legacy rows have no artist and are left out)."""
     with store._connect() as conn:
-        rows = conn.execute("SELECT brand, status, scope, updated_at FROM brands ORDER BY brand_key, scope")
-        return [{"brand": r["brand"], "status": r["status"], "scope": r["scope"], "updated_at": r["updated_at"]}
-                for r in rows]
+        rows = [_row(r) for r in conn.execute("SELECT * FROM brand_artists ORDER BY brand_key, artist_key")]
+        legacy = [_legacy(r) for r in conn.execute("SELECT brand, status, scope, updated_at FROM brands "
+                                                   "ORDER BY brand_key, scope")]
+    if artist is not None and artist.strip():
+        return [r for r in rows if credits.credit_matches(artist, r["artist"])]
+    return rows + legacy
 
 
-def _checked_brand(brand: str, status: str) -> tuple[str, str]:
-    name = clean_name(brand)
-    key = brand_key(name)
-    if not key:
-        raise ControlError("Scrie numele brandului.")
+def _check(status: str, by: str | None) -> None:
     if status not in BRAND_STATUSES:
         raise ControlError(f"Stare necunoscută pentru brand: {status}. Stări: approved, blocked, none.")
-    return name, key
+    if by not in labels.DECIDERS:
+        raise ControlError(f"Cine decide pentru brand: {', '.join(labels.DECIDERS)}, nu {by}.")
 
 
-def write_brand(conn, brand: str, status: str, scope: str = SCOPE_ALL) -> None:
-    """set_brand inside a write transaction the caller already holds (store.decide_sale)."""
-    name, key = _checked_brand(brand, status)
+def write_brand_row(conn, account_id: str, brand: str, artist: str, status: str, by: str = "label",
+                    from_sale_id: str | None = None) -> None:
+    """Upsert (or with "none" remove) the row for (account, artist) inside a write transaction the caller holds
+    (store.decide_sale). created_at is kept while the status stays the same and starts again when it changes."""
+    _check(status, by)
+    name, artist_name = clean_name(brand), " ".join((artist or "").split())
+    if not account_id or not brand_key(name):
+        raise ControlError("Brandul vine dintr-un cont: trimite account_id.")
+    akey = brand_key(artist_name)
+    if not akey:
+        raise ControlError("Alege artistul pentru care se ține minte brandul.")
     if status == NONE:
-        conn.execute("DELETE FROM brands WHERE brand_key = ? AND scope = ?", (key, scope))
+        conn.execute("DELETE FROM brand_artists WHERE account_id = ? AND artist_key = ?", (account_id, akey))
         return
+    now = store._now()
     conn.execute(
-        "INSERT INTO brands (brand_key, scope, brand, status, updated_at) VALUES (?, ?, ?, ?, ?) "
-        "ON CONFLICT (brand_key, scope) DO UPDATE SET brand = excluded.brand, status = excluded.status, "
-        "updated_at = excluded.updated_at",
-        (key, scope, name, status, store._now()),
+        "INSERT INTO brand_artists (account_id, artist_key, artist, brand, brand_key, status, by, created_at, "
+        "updated_at, from_sale_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (account_id, artist_key) DO UPDATE SET artist = excluded.artist, brand = excluded.brand, "
+        "brand_key = excluded.brand_key, "
+        "created_at = CASE WHEN brand_artists.status = excluded.status THEN brand_artists.created_at "
+        "ELSE excluded.created_at END, "
+        "status = excluded.status, by = excluded.by, updated_at = excluded.updated_at, "
+        "from_sale_id = excluded.from_sale_id",
+        (account_id, akey, artist_name, name, brand_key(name), status, by, now, now, from_sale_id),
     )
 
 
-def set_brand(brand: str, status: str, scope: str = SCOPE_ALL) -> None:
-    """approved / blocked upserts the entry for (brand, scope); none removes it."""
-    _checked_brand(brand, status)  # a bad name or status raises before anything is opened for writing
+def set_brand_row(account_id: str, brand: str, artist: str, status: str, by: str = "label") -> None:
+    _check(status, by)  # raises before anything is opened for writing
     with store._connect(write=True) as conn:
-        write_brand(conn, brand, status, scope)
+        write_brand_row(conn, account_id, brand, artist, status, by)
 
 
-def brand_status(brand: str, song_id: str) -> str | None:
-    """"blocked" when the brand is blocked for this song or for all, else "approved" when it is approved for this
-    song or for all, else None. Blocked always wins."""
-    key = brand_key(brand)
+def remove_legacy(brand: str, scope: str) -> bool:
+    """Remove one legacy row (old body {brand, status: "none", scope}). True when a row was removed."""
+    key = brand_key(clean_name(brand))
     if not key:
-        return None
-    with store._connect() as conn:
-        found = {r["status"] for r in conn.execute(
-            "SELECT status FROM brands WHERE brand_key = ? AND scope IN (?, ?)", (key, song_id, SCOPE_ALL))}
-    if BLOCKED in found:
-        return BLOCKED
-    if APPROVED in found:
-        return APPROVED
+        raise ControlError("Scrie numele brandului.")
+    with store._connect(write=True) as conn:
+        cur = conn.execute("DELETE FROM brands WHERE brand_key = ? AND scope = ?", (key, scope or SCOPE_ALL))
+        return cur.rowcount > 0
+
+
+def rows_for(account_id: str | None, artists: list[str], conn=None) -> list[dict]:
+    """This account's rows for any of these artists (the song's credited names)."""
+    if not account_id or not artists:
+        return []
+    keys = {brand_key(a) for a in artists if brand_key(a)}
+    if conn is None:
+        with store._connect() as c:
+            return rows_for(account_id, artists, c)
+    rows = [_row(r) for r in conn.execute("SELECT * FROM brand_artists WHERE account_id = ?", (account_id,))]
+    return [r for r in rows if brand_key(r["artist"]) in keys]
+
+
+def brand_for_song(account_id: str | None, credit: str | None, conn=None) -> dict | None:
+    """The row that decides for this account and a song with this credit: a block of any credited artist wins,
+    else an approval of any credited artist, else None."""
+    rows = rows_for(account_id, credits.credit_names(credit), conn)
+    for status in (BLOCKED, APPROVED):
+        found = [r for r in rows if r["status"] == status]
+        if found:
+            return found[0]
     return None
+
+
+def credited_artists() -> list[str]:
+    """Every name credited in the catalogue, as written, each once."""
+    from .catalogue import load_catalogue  # catalogue imports this module
+    out: list[str] = []
+    seen: set[str] = set()
+    for song in load_catalogue():
+        for name in credits.credit_names(song.get("artist")):
+            if brand_key(name) not in seen:
+                seen.add(brand_key(name))
+                out.append(name)
+    return out

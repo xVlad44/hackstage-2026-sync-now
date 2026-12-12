@@ -1,36 +1,95 @@
-"""The artists' rules decide before any price: rights readiness, blocked brands, the mode per industry, the split."""
+"""The artists' rules decide before any price: rights readiness, blocked brands, the mode per category, the split.
+
+Rules (`decision.rule`): auto, approval (the category needs the artist's agreement), refused, brand_approved,
+brand_blocked, rights (the song's rights are to be checked), rights_approval (both: rights to check and the
+artist's agreement for the category), handoff (a lead for the label's team)."""
 from __future__ import annotations
 
 from . import labels
 
+AUTO, APPROVAL, REFUSED = "auto", "approval", "refused"
+WAITING_RULES = ("approval", "rights", "rights_approval")
+RIGHTS_RULES = ("rights", "rights_approval")
+
 # Master and composition share what the artist does not take, 5 to 3 (0.5 / 0.3 next to an artist share of 0.2).
 MASTER_WEIGHT, COMPOSITION_WEIGHT = 5, 3
 
-REASON_EXCLUDED = "Refuzat: piesa este exclusă din ofertă de casa de discuri"
-REASON_BRAND_BLOCKED = "Refuzat: brandul nu este acceptat de artist"
-REASON_REFUSED_AT_APPROVAL = "Refuzat de artist la aprobare"
-REASON_REFUSED_AT_RIGHTS = "Refuzat de casa de discuri la verificarea drepturilor"
+REASON_EXCLUDED = "Refuzat: piesa este scoasă din catalog de casa de discuri"
 PENDING_RIGHTS = "Așteaptă verificarea drepturilor piesei de către casa de discuri"
+# A lead whose category needs the artist's agreement (pricing.handoff_reasons gives the others).
+LEAD_NEEDS_AGREEMENT = "Categoria cere și acordul artistului"
+
+# Who decided in a console, as the subject of a sentence ("Refuzată de artist", "Aprobată de casa de discuri").
+ACTOR = {"artist": "artist", "label": "casa de discuri"}
+
+
+def _cat(category: str) -> str:
+    return labels.category_label(category).lower()
 
 
 def pending_for_category(category: str) -> str:
-    return f"Așteaptă acordul artistului pentru categoria {labels.category_label(category)}"
+    return f"Așteaptă acordul artistului pentru categoria {_cat(category)}"
+
+
+def pending_rights_and_agreement(category: str) -> str:
+    return f"Drepturi de verificat și acordul artistului pentru categoria {_cat(category)}"
 
 
 def refused_for_category(category: str) -> str:
     return f"Refuzat: artistul nu acceptă {labels.category_noun(category)}"
 
 
-def decide(song: dict, category: str, brand_status: str | None = None) -> dict:
+def brand_blocked_reason(row: dict | None) -> str:
+    """A brand blocked by a credited artist. It is about this account only: never a rule for every client."""
+    row = row or {}
+    return (f"Refuzat: brandul {row.get('brand') or ''} e blocat pentru piesele lui "
+            f"{row.get('artist') or 'artistul piesei'}")
+
+
+def refused_by_decision(by: str, rule: str | None) -> str:
+    """The refusal reason the customer sees when a person refused a waiting request."""
+    who = ACTOR.get(by, ACTOR["label"])
+    if rule == "rights":
+        return f"Refuzată de {who} la verificarea drepturilor"
+    if rule == "rights_approval":
+        return f"Refuzată de {who} la verificarea drepturilor și la acord"
+    return f"Refuzată de {who} la acord"
+
+
+def approved_text(by: str, rule: str | None) -> str:
+    """The trail's line for an approval. A wait for the rights check is approved for this request only."""
+    who = ACTOR.get(by, ACTOR["label"])
+    if rule == "rights":
+        return f"Aprobată de {who} pentru această cerere; drepturile piesei rămân de verificat."
+    if rule == "rights_approval":
+        agreement = "acordul artistului" if by == "artist" else "acordul dat de casa de discuri în numele artistului"
+        return (f"Aprobată de {who} pentru această cerere, cu {agreement}; "
+                f"drepturile piesei rămân de verificat.")
+    if by == "artist":
+        return "Aprobată de artist."
+    return "Aprobată de casa de discuri, în numele artistului."
+
+
+def refused_text(by: str, rule: str | None) -> str:
+    """The trail's line for a refusal by a person."""
+    if rule in RIGHTS_RULES:
+        return refused_by_decision(by, rule) + "."
+    if by == "artist":
+        return "Refuzată de artist."
+    return "Refuzată de casa de discuri, în numele artistului."
+
+
+def decide(song: dict, category: str, brand_status: str | None = None, brand_row: dict | None = None) -> dict:
     """How a request is decided (docs/artist-controls-api.md). Returns
     {"status", "refusal_reason", "pending_reason", "rule"}.
 
-    Order: excluded rights; blocked brand; refused industry ("niciodată"); rights to check; industry "doar cu
-    acord" without an approved brand; otherwise auto. Every refusal is checked before any wait, so a request the
-    rules refuse never lands in the approval queue (the spec lists rights "to_check" first; see the report)."""
+    Order: rights excluded; blocked brand; refused category ("niciodată"); rights to check (with the artist's
+    agreement too when the category needs it and the brand is not validated: rule rights_approval); category
+    "doar cu acord" without a validated brand; otherwise auto. Every refusal is checked before any wait, so a
+    request the rules refuse never lands in the approval queue."""
     mode = (song["rules"].get("categories") or {}).get(category)
     if mode is None:  # an old-style song view without modes
-        mode = "refused" if category in song["rules"].get("refused_categories", []) else "auto"
+        mode = REFUSED if category in song["rules"].get("refused_categories", []) else AUTO
 
     def out(status: str, rule: str, refusal: str | None = None, pending: str | None = None) -> dict:
         return {"status": status, "refusal_reason": refusal, "pending_reason": pending, "rule": rule}
@@ -38,12 +97,15 @@ def decide(song: dict, category: str, brand_status: str | None = None) -> dict:
     if song["rights"] == "excluded":
         return out("refused", "rights", refusal=REASON_EXCLUDED)
     if brand_status == "blocked":
-        return out("refused", "brand_blocked", refusal=REASON_BRAND_BLOCKED)
-    if mode == "refused":
+        return out("refused", "brand_blocked", refusal=brand_blocked_reason(brand_row))
+    if mode == REFUSED:
         return out("refused", "refused", refusal=refused_for_category(category))
+    needs_agreement = mode == APPROVAL and brand_status != "approved"
     if song["rights"] != "clear":
+        if needs_agreement:
+            return out("pending_approval", "rights_approval", pending=pending_rights_and_agreement(category))
         return out("pending_approval", "rights", pending=PENDING_RIGHTS)
-    if mode == "approval":
+    if mode == APPROVAL:
         if brand_status == "approved":
             return out("draft_issued", "brand_approved")
         return out("pending_approval", "approval", pending=pending_for_category(category))

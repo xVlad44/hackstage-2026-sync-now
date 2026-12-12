@@ -13,8 +13,11 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from api.commerce import controls, labels, pricing, store
+from api import accounts
+from api.commerce import controls, credits, labels, pricing, rules, store
+from api.commerce import handoff as handoff_policy
 from api.commerce.catalogue import get_song, load_catalogue
+from api.commerce.public_base import public_base
 
 router = APIRouter(tags=["commerce"])
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
@@ -28,19 +31,23 @@ class UseIn(BaseModel):
     months: int | None = None
     mode: str | None = None
     artist_appears: bool | None = None  # the artist appears in the campaign: always handed to the label's team
+    paid_budget: str | None = None  # paid media budget tier (GET /api/options "paid_budgets"); read only when paid
 
 
 class QuoteIn(BaseModel):
-    customer_kind: str
+    customer_kind: str | None = None  # ignored when account_id is sent: the account's kind is used
     song_id: str
     use: UseIn = Field(default_factory=UseIn)
+    account_id: str | None = None  # a demo account (GET /api/accounts): the customer's identity
+    category: str | None = None  # with it, the quote answers outcome_preview (what the request would do now)
 
 
 class SaleIn(QuoteIn):
-    customer_name: str
-    category: str
+    customer_name: str | None = None  # ignored when account_id is sent: the account's name is used
+    category: str  # required for a sale
     video_path: str | None = None
     flow_started_at: Any = None  # ISO 8601 from the phone; stored as null when it does not parse or is out of range
+    quoted_total: Any = None  # the example total the phone showed; 409 price_changed when the price is now different
 
 
 class SongRulesIn(BaseModel):
@@ -54,14 +61,19 @@ class AllRulesIn(BaseModel):
 
 
 class BrandIn(BaseModel):
-    brand: str
-    status: str
-    scope: str = controls.SCOPE_ALL
+    account_id: str | None = None  # the account (GET /api/accounts) the row is about
+    artist: str | None = None  # a name credited in the catalogue
+    status: str  # approved, blocked, none
+    by: str = "label"  # who validates or blocks: "label" or "artist"
+    brand: str | None = None  # legacy rows only: {brand, status: "none", scope} removes one
+    scope: str | None = None
 
 
 class DecisionIn(BaseModel):
     decision: str
     remember_brand: bool = False
+    by: str = "label"  # who decides: "label" (in the artist's name) or "artist"
+    artist: str | None = None  # which credited artist the remembered brand row is for (default: the first)
 
 
 class RevokeIn(BaseModel):
@@ -79,6 +91,18 @@ def _bad(err: ValueError) -> HTTPException:
     return HTTPException(422, detail={"error": "bad_request", "message": str(err)})
 
 
+def _account(account_id: str | None) -> dict | None:
+    """The demo account for this id; None when no id was sent; 422 for an unknown id."""
+    if account_id is None or not str(account_id).strip():
+        return None
+    found = accounts.find_account(str(account_id).strip())
+    if found is None:
+        raise HTTPException(422, detail={"error": "unknown_account",
+                                         "message": f"Contul demonstrativ „{accounts._short(account_id)}” nu "
+                                                    f"există. Alege un cont din listă."})
+    return found
+
+
 def _sale_or_404(sale_id: str) -> dict:
     sale = store.get_sale(sale_id)
     if sale is None:
@@ -93,17 +117,21 @@ def catalogue() -> dict:
 
 @router.get("/api/options")
 def options() -> dict:
+    policy = handoff_policy.load_policy()
     return {
         "customer_kinds": [{"id": k, **v} for k, v in labels.CUSTOMER_KINDS.items()],
         "categories": [{"id": k, "label": v[0]} for k, v in labels.CATEGORIES.items()],
         "platforms": [{"id": k, "label": v} for k, v in labels.PLATFORMS.items()],
         "territories": [{"id": k, "label": v} for k, v in labels.TERRITORIES.items()],
-        "videos": list(range(pricing.VIDEOS_MIN, pricing.VIDEOS_MAX + 1)),
-        "months": [1, 3, 6, 12],
+        "videos": list(range(pricing.VIDEOS_MIN, (handoff_policy.limit("videos_over_max", policy) or
+                                                  pricing.VIDEOS_MAX) + 1)),
+        "months": list(pricing.MONTHS_OPTIONS),
         "paid": [{"id": False, "label": "Organic"}, {"id": True, "label": "Promovare plătită"}],
         "modes": [{"id": k, "label": v} for k, v in labels.MODES.items()],
-        "defaults": pricing.DEFAULT_USE,
+        "defaults": {**pricing.DEFAULT_USE, "paid_budget": handoff_policy.DEFAULT_BUDGET},
         "currency": pricing.CURRENCY,
+        "paid_budgets": handoff_policy.paid_budgets(),
+        "handoff_policy": handoff_policy.public(policy),
     }
 
 
@@ -111,47 +139,116 @@ def options() -> dict:
 def quote(body: QuoteIn) -> dict:
     """An example price; `handoff.required` says the request is above the self-service threshold (an example)."""
     song = _song_or_404(body.song_id)
+    account = _account(body.account_id)
+    kind = account["customer_kind"] if account else body.customer_kind
+    category = (body.category or "").strip() or None
+    if category is not None and category not in labels.CATEGORIES:
+        raise HTTPException(422, detail={"error": "bad_request", "message": f"Categorie necunoscută: {category}."})
     try:
-        return pricing.quote(body.customer_kind, song, body.use.model_dump(exclude_none=True))
+        q = pricing.quote(kind or "", song, body.use.model_dump(exclude_none=True))
     except pricing.QuoteError as err:
         raise _bad(err) from None
+    preview = None
+    if category is not None:  # the same evaluation the sale makes, creating nothing
+        preview = store.outcome_preview(store.evaluate_request(song, category, q,
+                                                               account["account_id"] if account else None))
+    return {**q, "account_id": account["account_id"] if account else None, "category": category,
+            "outcome_preview": preview}
+
+
+def rule_now(sale: dict, songs: dict[str, dict] | None = None) -> str | None:
+    """The song's mode for the sale's category as it is now ("auto", "approval", "refused"); None when the song is
+    no longer in the catalogue."""
+    song = (songs or {}).get(sale.get("song_id")) if songs is not None else get_song(sale.get("song_id") or "")
+    if song is None:
+        return None
+    return (song["rules"].get("categories") or {}).get(sale.get("category") or "")
+
+
+def _view(sale: dict, songs: dict[str, dict] | None = None) -> dict:
+    """A sale as the API shows it: `rule_now` on a waiting sale (the rule may have changed since the request came
+    in), null on every other."""
+    return {**sale, "rule_now": rule_now(sale, songs) if sale.get("status") == "pending_approval" else None}
+
+
+def _one(sale: dict) -> dict:
+    return store.with_events(_view(sale))
 
 
 @router.post("/api/sales")
 def create_sale(body: SaleIn) -> dict:
     song = _song_or_404(body.song_id)
+    account = _account(body.account_id)
     try:
         sale = store.create_sale(customer_kind=body.customer_kind, customer_name=body.customer_name,
                                  category=body.category, song=song,
                                  use=body.use.model_dump(exclude_none=True), video_path=body.video_path,
-                                 flow_started_at=body.flow_started_at)
+                                 flow_started_at=body.flow_started_at, quoted_total=body.quoted_total,
+                                 account=account)
     except pricing.QuoteError as err:
         raise _bad(err) from None
-    return store.with_events(sale)
+    except store.PriceChanged as err:
+        new = err.quote
+        raise HTTPException(409, detail={
+            "error": "price_changed",
+            "message": f"Prețul s-a schimbat între timp. Prețul nou este {pricing.eur(new['amount'])}, exemplu. "
+                       f"Verifică-l și cere din nou draftul de licență.",
+            "quote": new}) from None
+    return _one(sale)
 
 
 @router.get("/api/sales")
-def list_sales(limit: int = Query(200, ge=1, le=1000), status: str | None = None) -> list[dict]:
+def list_sales(limit: int = Query(200, ge=1, le=1000), status: str | None = None,
+               artist: str | None = None) -> list[dict]:
+    """Newest first. `status` filters by status, `artist` by a whole name in the song's credit."""
     if status is not None and status not in labels.STATUSES:
         raise HTTPException(422, detail={"error": "bad_request", "message": f"Stare necunoscută: {status}. "
                                          f"Stări: {', '.join(labels.STATUSES)}."})
-    return store.list_sales(limit, status=status)
+    songs = {s["song_id"]: s for s in load_catalogue()}
+    rows = store.list_sales(limit, status=status)
+    if artist and artist.strip():
+        rows = [r for r in rows
+                if credits.credit_matches(artist, (songs.get(r.get("song_id")) or {}).get("artist", r.get("artist")))]
+    return [_view(r, songs) for r in rows]
 
 
 @router.get("/api/sales/{sale_id}")
 def get_sale(sale_id: str) -> dict:
-    return store.with_events(_sale_or_404(sale_id))
+    return _one(_sale_or_404(sale_id))
 
 
 @router.post("/api/sales/{sale_id}/decision")
 def decide_sale(sale_id: str, body: DecisionIn) -> dict:
+    """The label (in the artist's name) or the artist approves or refuses a waiting request. An approval is
+    re-checked now: 409 rule_now_refused when the song's rule for the category is now "Niciodată", 409
+    brand_blocked when the brand is blocked for this song or for every song."""
     if body.decision not in ("approve", "refuse"):
         raise HTTPException(422, detail={"error": "bad_request",
                                          "message": f"Decizie necunoscută: {body.decision}. Decizii: approve, refuse."})
+    if body.by not in labels.DECIDERS:
+        raise HTTPException(422, detail={"error": "bad_request",
+                                         "message": f"Cine decide: {', '.join(labels.DECIDERS)}, nu {body.by}."})
     approve = body.decision == "approve"
+    current = _sale_or_404(sale_id)
+    credited = credits.credit_names(current.get("artist"))
+    artist = None
+    if body.artist is not None and body.artist.strip():
+        artist = next((n for n in credited if credits.name_key(n) == credits.name_key(body.artist)), None)
+        if artist is None:
+            raise HTTPException(422, detail={
+                "error": "bad_request",
+                "message": f"„{accounts._short(body.artist)}” nu este artist al piesei. Artiștii piesei: "
+                           f"{', '.join(credited) or 'niciunul'}."})
+    if approve and current.get("status") == "pending_approval" and rule_now(current) == rules.REFUSED:
+        category = (current.get("category_label") or labels.category_label(current.get("category") or "")).lower()
+        title = current.get("song_title") or current.get("song_id")
+        raise HTTPException(409, detail={
+            "error": "rule_now_refused",
+            "message": f"Categoria {category} este acum pe „Niciodată” la piesa {title}. Cererea nu mai poate fi "
+                       f"aprobată; o poți refuza."})
     try:
         # With remember_brand the brand is stored in the same transaction as the decision and its trail step.
-        sale = store.decide_sale(sale_id, approve, remember_brand=body.remember_brand)
+        sale = store.decide_sale(sale_id, approve, remember_brand=body.remember_brand, by=body.by, artist=artist)
     except store.SaleNotFound:
         raise HTTPException(404, detail={"error": "unknown_sale",
                                          "message": f"Cererea {sale_id} nu există."}) from None
@@ -159,9 +256,15 @@ def decide_sale(sale_id: str, body: DecisionIn) -> dict:
         raise HTTPException(409, detail={"error": "not_waiting",
                                          "message": f"Cererea {sale_id} nu așteaptă o decizie "
                                                     f"(stare: {labels.STATUSES.get(str(err), str(err))})."}) from None
+    except store.BrandBlocked as err:
+        raise HTTPException(409, detail={
+            "error": "brand_blocked",
+            "message": f"Brandul {err.row.get('brand')} e blocat pentru piesele lui {err.row.get('artist')}. Cererea "
+                       f"nu poate fi aprobată; o poți refuza sau poți scoate blocarea din „Branduri validate și "
+                       f"blocate”."}) from None
     except controls.ControlError as err:
         raise _bad(err) from None
-    return store.with_events(sale)
+    return _one(sale)
 
 
 @router.post("/api/sales/{sale_id}/revoke")
@@ -180,7 +283,7 @@ def revoke_sale(sale_id: str, body: RevokeIn | None = None) -> dict:
         raise HTTPException(409, detail={"error": "not_revocable",
                                          "message": f"Doar un draft emis se poate retrage. Cererea {sale_id} are "
                                                     f"starea: {labels.STATUSES.get(str(err), str(err))}."}) from None
-    return store.with_events(sale)
+    return _one(sale)
 
 
 # ---------- artist controls (docs/artist-controls-api.md) ----------
@@ -197,14 +300,25 @@ def _check_categories(categories: dict) -> dict[str, str]:
         raise _bad(err) from None
 
 
+def _songs_for(artist: str | None) -> list[dict]:
+    """Every song, or with `artist` the songs whose credit names that artist (whole names; credits.py)."""
+    songs = load_catalogue()
+    if artist is None or not artist.strip():
+        return songs
+    return [s for s in songs if credits.credit_matches(artist, s["artist"])]
+
+
 @router.get("/api/rules")
-def get_rules() -> dict:
+def get_rules(artist: str | None = None) -> dict:
+    """Modes and prices per song, and the brand entries. With `artist`: that artist's songs, and the brand entries
+    for those songs or for every song."""
+    songs = _songs_for(artist)
     return {
         "example": True,
         "categories": [{"id": k, "label": v[0]} for k, v in labels.CATEGORIES.items()],
         "modes": [{"id": k, "label": v} for k, v in controls.MODES.items()],
-        "songs": [_rules_entry(s) for s in load_catalogue()],
-        "brands": controls.list_brands(),
+        "songs": [_rules_entry(s) for s in songs],
+        "brands": controls.list_brands(artist),
     }
 
 
@@ -228,8 +342,7 @@ def put_song_rules(song_id: str, body: SongRulesIn) -> dict:
 @router.put("/api/rules")
 def put_all_rules(body: AllRulesIn) -> dict:
     categories = _check_categories(body.categories)
-    needle = controls.brand_key(body.artist or "")
-    songs = [s for s in load_catalogue() if not needle or needle in controls.brand_key(s["artist"])]
+    songs = _songs_for(body.artist)  # whole names in the credit: "Ana" never changes "Diana"
     if songs:
         controls.set_modes([s["song_id"] for s in songs], categories)
     return {"changed": len(songs)}
@@ -237,11 +350,31 @@ def put_all_rules(body: AllRulesIn) -> dict:
 
 @router.put("/api/brands")
 def put_brand(body: BrandIn) -> dict:
-    scope = (body.scope or controls.SCOPE_ALL).strip() or controls.SCOPE_ALL
-    if scope != controls.SCOPE_ALL:
-        _song_or_404(scope)
+    """Validate or block an account for every song of one artist, or remove that row ("none"). The old body
+    {brand, status: "none", scope} still removes a legacy row."""
+    if body.account_id is None and body.brand is not None:  # a legacy row: removal only
+        if body.status != controls.NONE:
+            raise HTTPException(422, detail={
+                "error": "bad_request",
+                "message": "Un brand se validează sau se blochează pentru un cont și un artist: trimite account_id "
+                           "și artist. Cu brand și scope se poate doar șterge o intrare veche (status none)."})
+        try:
+            controls.remove_legacy(body.brand, (body.scope or controls.SCOPE_ALL).strip() or controls.SCOPE_ALL)
+        except controls.ControlError as err:
+            raise _bad(err) from None
+        return {"brands": controls.list_brands()}
+    account = _account(body.account_id)
+    if account is None:
+        raise HTTPException(422, detail={"error": "bad_request",
+                                         "message": "Alege contul brandului (account_id)."})
+    wanted = credits.name_key(body.artist or "")
+    artist = next((n for n in controls.credited_artists() if credits.name_key(n) == wanted), None) if wanted else None
+    if artist is None:
+        raise HTTPException(422, detail={"error": "bad_request",
+                                         "message": f"Artistul „{accounts._short(body.artist or '')}” nu este în "
+                                                    f"catalog."})
     try:
-        controls.set_brand(body.brand, body.status, scope)
+        controls.set_brand_row(account["account_id"], account["name"], artist, body.status, by=body.by)
     except controls.ControlError as err:
         raise _bad(err) from None
     return {"brands": controls.list_brands()}
@@ -262,22 +395,46 @@ def _pct(share: float) -> str:
 
 
 def _how_issued(sale: dict, category_label: str) -> str:
-    """One line for the licence page: issued automatically, after the approval, or because the brand is
-    validated. Sales stored before decisions existed were all issued automatically."""
+    """One line for the licence page: issued automatically, after a person's approval (the artist's, or the
+    label's in the artist's name), or because the brand is validated. Sales stored before decisions existed were
+    all issued automatically."""
     decision = sale.get("decision") or {"by": "rules", "rule": "auto"}
-    if decision.get("by") == "label":
-        if decision.get("rule") == "rights":
-            return "Cum a fost emis: după verificarea drepturilor piesei de către casa de discuri."
-        return f"Cum a fost emis: după acordul artistului pentru categoria {category_label.lower()}."
-    if decision.get("rule") == "brand_approved":
-        return (f"Cum a fost emis: automat, pentru că artistul a validat brandul {sale['customer_name']}; "
-                f"categoria {category_label.lower()} cere altfel acordul artistului.")
-    return f"Cum a fost emis: automat, categoria {category_label.lower()} este pe „Automat” la această piesă."
+    by, rule, cat = decision.get("by"), decision.get("rule"), category_label.lower()
+    if by in labels.DECIDERS:
+        who = rules.ACTOR[by]
+        if rule == "rights":
+            return (f"Cum a fost emis: aprobată de {who} pentru această cerere; "
+                    f"drepturile piesei rămân de verificat.")
+        agreement = ("după acordul artistului" if by == "artist"
+                     else "după acordul dat de casa de discuri în numele artistului")
+        if rule == "rights_approval":
+            return (f"Cum a fost emis: {agreement} pentru categoria {cat}, doar pentru această cerere; "
+                    f"drepturile piesei rămân de verificat.")
+        return f"Cum a fost emis: {agreement}, pentru categoria {cat}."
+    if rule == "brand_approved":
+        return (f"Cum a fost emis: pe loc, pentru că {store.brand_issued_phrase(sale)}; "
+                f"categoria {cat} cere altfel acordul artistului.")
+    return f"Cum a fost emis: automat, categoria {cat} este pe „Automat” la această piesă."
+
+
+# The rights of the song, as the licence page says them ("Drepturile piesei: verificate").
+RIGHTS_WORDS = {"clear": "verificate", "to_check": "de verificat", "excluded": "scoasă din catalog"}
+# The sentence under the price, from where the price comes from. Always followed by "Nu s-a plătit nimic."
+PRICE_NOTES = {"artist": "Preț exemplu, pornind de la prețul stabilit de artist.",
+               "grid": "Preț exemplu, din grila de demonstrație."}
 
 
 # The draft's term and status live in the store, so /api/detect can tell an active draft from an expired one.
 _term = store.licence_term
 _licence_status = store.licence_status
+
+
+def _paid_label(use: dict) -> str:
+    """"organic", or "promovare plătită, buget până la 1.000 EUR" (the budget tier of a paid use)."""
+    if not use.get("paid"):
+        return "organic"
+    tier = handoff_policy.budget_label(use.get("paid_budget") or handoff_policy.DEFAULT_BUDGET) or ""
+    return f"promovare plătită, buget {tier[:1].lower()}{tier[1:]}"
 
 
 def _licence_context(sale: dict, request: Request) -> dict[str, Any]:
@@ -303,7 +460,8 @@ def _licence_context(sale: dict, request: Request) -> dict[str, Any]:
     if sale.get("price_source") == "artist" and sale.get("artist_price"):
         rules_rows.append(f"Preț de pornire stabilit de artist: {pricing.eur(int(sale['artist_price']))} "
                           f"pentru un brand local (exemplu).")
-    rules_rows.append(f"Drepturile piesei: {labels.RIGHTS.get(applied.get('rights', 'clear'), '').lower()}.")
+    rights = applied.get("rights", "clear")
+    rules_rows.append(f"Drepturile piesei: {RIGHTS_WORDS.get(rights, labels.RIGHTS.get(rights, rights).lower())}.")
     if sale.get("credit_text"):
         rules_rows.append("Ofertă de lansare: postarea poartă creditul de mai jos.")
     return {
@@ -311,11 +469,13 @@ def _licence_context(sale: dict, request: Request) -> dict[str, Any]:
         "kind_label": labels.kind_label(sale["customer_kind"]),
         "category_label": sale.get("category_label") or labels.category_label(sale["category"]),
         "platforms": ", ".join(labels.PLATFORMS.get(p, p) for p in use["platforms"]),
-        "paid_label": "Promovare plătită" if use["paid"] else "Organic, fără promovare plătită",
+        "paid_label": _paid_label(use),
         "territory": labels.TERRITORIES.get(use["territory"], use["territory"]),
-        "videos_label": f"{use['videos']} {'clip' if use['videos'] == 1 else 'clipuri'}",
-        "months_label": f"{use['months']} {'lună' if use['months'] == 1 else 'luni'}",
-        "mode_label": labels.MODES.get(use.get("mode", "standard"), ""),
+        "videos_label": pricing.videos_label(int(use["videos"])),
+        "months_label": pricing.months_label(int(use["months"])),
+        "mode_label": labels.MODES.get(use.get("mode", "standard"), "").lower(),
+        "price_note": PRICE_NOTES.get(sale.get("price_source") or "grid", PRICE_NOTES["grid"]),
+        "revoked_line": _licence_status(sale)["label"] if sale.get("status") == "revoked" else None,
         "issued": _date_ro(start),
         "term": f"{_date_ro(start)} – {_date_ro(end)}",
         "price": pricing.eur(amount) if amount else "Gratuit",
@@ -328,7 +488,15 @@ def _licence_context(sale: dict, request: Request) -> dict[str, Any]:
 
 
 def _absolute_licence_url(request: Request, licence_id: str) -> str:
-    return str(request.base_url).rstrip("/") + f"/licence/{licence_id}"
+    """The licence page's address as a phone can open it (SYNC_NOW_PUBLIC_BASE, else the LAN address when the
+    request came from the laptop itself): the QR code and the printed link use it."""
+    return public_base(str(request.base_url)) + f"/licence/{licence_id}"
+
+
+@router.get("/api/public-base")
+def get_public_base(request: Request) -> dict:
+    """The base address QR codes point at, for screens that show one ({"base": "http://192.168.1.20:8000"})."""
+    return {"base": public_base(str(request.base_url))}
 
 
 @router.get("/licence/{licence_id}", response_class=HTMLResponse)

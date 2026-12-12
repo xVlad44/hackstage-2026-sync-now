@@ -1,18 +1,21 @@
-// "Așteaptă acordul": every request with status pending_approval, clip first, with "Aprobă", "Refuză" and the
-// tick that remembers the brand (POST /api/sales/{sale_id}/decision).
+// "Așteaptă acordul": every request with status pending_approval (read on its own, GET /api/sales?status=...),
+// oldest first like an inbox, each with how long it has waited, why it waits, its montage, "Aprobă", "Refuză"
+// (one press, five seconds to take it back) and the tick "Ține minte pentru {brand}", which validates or blocks
+// the brand on all the songs of the song's first credited artist. In stage mode (the projector) the newest request
+// comes first and is marked "nouă", with its buttons right under its name.
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { CatalogueSong, Sale } from "../data";
-import { DASH, fmtInt, fmtMoney, fmtTime, kindLabel, plural } from "../words";
-import type { ActDone, ActKind, ActState } from "./actions";
+import { DASH, fmtInt, fmtMoney, fmtWhen, kindLabel, plural, waitedLabel } from "../words";
+import type { ActKind, ActNote, ActState, Decide } from "./actions";
 import { ClipPlayer, clipUrl } from "./Clip";
-import { describeUse, saleCategory, songArtist, songTitle } from "./describe";
-import { Busy, Notice, Retry } from "./ui";
+import { describeUse, firstArtist, saleCategory, songArtist, songTitle } from "./describe";
+import { Busy, Notice, Retry, useNow, useReducedMotion } from "./ui";
 
 const SENDING: Record<ActKind, string> = {
-  approve: "Se trimite aprobarea",
-  refuse: "Se trimite refuzul",
-  revoke: "Se retrage draftul",
+  approve: "Salvăm aprobarea",
+  refuse: "Salvăm refuzul",
+  revoke: "Retragem draftul",
 };
 
 const FAILED: Record<ActKind, string> = {
@@ -21,13 +24,34 @@ const FAILED: Record<ActKind, string> = {
   revoke: "Draftul nu a fost retras.",
 };
 
-function doneText(d: ActDone): string | null {
-  const brand = d.before.customer_name ?? "cererea";
-  if (d.kind === "approve") {
-    return d.after.licence_id ? `Aprobată: ${brand}. Draft ${d.after.licence_id} emis.` : `Aprobată: ${brand}. Draftul a fost emis.`;
+/** A waiting request in stage mode counts as new for this long after it arrived. */
+const NEW_FOR_MS = 60 * 60_000;
+
+/** "piesele lui INNA", or "piesele artistului" when the credit is unknown. */
+const songsOf = (artist: string | null) => (artist ? `piesele lui ${artist}` : "piesele artistului");
+
+/** The words for the last thing that happened to a request (the queue's line and the page's live region). */
+export function noteText(n: ActNote): string {
+  const brand = n.before.customer_name ?? "cererea";
+  const songs = songsOf(firstArtist(n.before.artist));
+  const draft = n.after?.licence_id ? ` Draft ${n.after.licence_id} emis.` : "";
+  if (n.kind === "gone") return `Cererea a fost deja decisă: ${brand}.`;
+  if (n.kind === "approve") {
+    return n.remember
+      ? `Aprobată. Brandul ${brand} e validat pentru ${songs}.${draft}`
+      : `Aprobată: ${brand}.${draft || " Draftul a fost emis."}`;
   }
-  if (d.kind === "refuse") return `Refuzată: ${brand}.`;
-  return null;
+  if (n.kind === "refuse") return n.remember ? `Refuzată. Brandul ${brand} e blocat pentru ${songs}.` : `Refuzată: ${brand}.`;
+  return `Draftul ${n.after?.licence_id ?? n.before.licence_id ?? ""} pentru ${brand} a fost retras.`;
+}
+
+export interface DecideHandlers {
+  /** "Aprobă" or "Refuză" ("Refuză" opens the five-second window). */
+  onDecide: (sale: Sale, kind: Decide, remember: boolean) => void;
+  /** "Anulează" inside the window. */
+  onCancel: (saleId: string) => void;
+  /** "Încearcă din nou" after a failure: sent at once. */
+  onResend: (sale: Sale, kind: Decide, remember: boolean) => void;
 }
 
 export function QueueSection({
@@ -39,9 +63,10 @@ export function QueueSection({
   retrying,
   songs,
   acts,
-  onDecide,
-  done,
+  handlers,
+  note,
   artist,
+  stage,
 }: {
   items: Sale[] | null;
   loading: boolean;
@@ -51,25 +76,37 @@ export function QueueSection({
   retrying: boolean;
   songs: Map<string, CatalogueSong>;
   acts: Record<string, ActState>;
-  onDecide: (sale: Sale, kind: "approve" | "refuse", remember: boolean) => void;
-  done: ActDone | null;
+  handlers: DecideHandlers;
+  note: ActNote | null;
   artist: string | null;
+  stage: boolean;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const lastDone = done && done.kind !== "revoke" ? done : null;
-  const confirmation = lastDone ? doneText(lastDone) : null;
+  const now = useNow(30_000);
+  const shownNote = note && note.kind !== "revoke" ? note : null;
 
-  // A decided card leaves the list; if focus was on it, it lands on the heading instead of the page top.
+  // A card that leaves the queue takes the focus with it; it lands on the heading (no ring: theme.css).
   useEffect(() => {
-    if (!lastDone) return;
+    if (!shownNote) return;
     const t = window.setTimeout(() => {
       const a = document.activeElement;
       if (!a || a === document.body || !document.contains(a)) headingRef.current?.focus();
     }, 0);
     return () => window.clearTimeout(t);
-  }, [lastDone]);
+  }, [shownNote]);
 
-  const n = items?.length ?? 0;
+  // Oldest first, like an inbox; on the stage the newest first.
+  const sorted = items
+    ? [...items].sort((a, b) => {
+        const d = (a.created_at ?? "").localeCompare(b.created_at ?? "");
+        return stage ? -d : d;
+      })
+    : null;
+  const n = sorted?.length ?? 0;
+  const first = sorted?.[0];
+  const newestIsNew =
+    stage && first?.created_at ? now - new Date(first.created_at).getTime() < NEW_FOR_MS : false;
+
   return (
     <section className="cn-section cn-queue" aria-labelledby="cn-queue-h">
       <div className="cn-section__head">
@@ -78,26 +115,25 @@ export function QueueSection({
             Așteaptă acordul
           </h2>
           <p className="cn-sub">
-            {items
-              ? n === 0
-                ? "Industriile pe „Doar cu acord” și piesele cu drepturile de verificat ajung aici."
-                : `${fmtInt(n)} ${plural(n, "cerere așteaptă", "cereri așteaptă", "de cereri așteaptă")}${artist ? ` pentru piesele cu ${artist}` : ""}. „Aprobă” emite un draft, „Refuză” închide cererea.`
-              : "Industriile pe „Doar cu acord” și piesele cu drepturile de verificat ajung aici."}
+            {sorted && n > 0
+              ? `${fmtInt(n)} ${plural(n, "cerere așteaptă", "cereri așteaptă", "de cereri așteaptă")}${artist ? ` pentru piesele cu ${artist}` : ""}, ${stage ? "cea mai nouă prima" : "cea mai veche prima"}. „Aprobă” emite un draft, „Refuză” închide cererea.`
+              : "Categoriile pe „Doar cu acord” și piesele cu drepturile de verificat ajung aici."}
           </p>
         </div>
       </div>
 
       {/* Screen readers hear this from the page's own live region; here it is only shown. */}
-      {confirmation && (
-        <p className="cn-done">
+      {shownNote && (
+        <p className={`cn-done${shownNote.kind === "gone" ? " cn-done--gone" : ""}`}>
           <span className="cn-dot" aria-hidden="true" />
           <span>
-            {confirmation} <span className="cn-muted">La {fmtTime(lastDone?.at ?? null)}.</span>
+            {noteText(shownNote)} <span className="cn-muted">La {fmtWhen(shownNote.at)}.</span>
+            {shownNote.after?.brand_note && <span className="cn-small">{shownNote.after.brand_note}</span>}
           </span>
         </p>
       )}
 
-      {stale && items && (
+      {stale && sorted && (
         <Notice>
           <p>Lista nu s-a actualizat la ultima încercare. Cererile de mai jos sunt ultimele primite.</p>
         </Notice>
@@ -107,21 +143,30 @@ export function QueueSection({
           <p role="status">Încărcăm cererile care așteaptă acordul.</p>
         </Notice>
       )}
-      {!items && failed && (
+      {!sorted && failed && (
         <Notice>
           <p>Cererile nu au putut fi citite de la server.</p>
           <Retry onRetry={onRetry} retrying={retrying} />
         </Notice>
       )}
-      {items && n === 0 && (
+      {sorted && n === 0 && (
         <Notice>
           <p>Nicio cerere nu așteaptă.</p>
         </Notice>
       )}
-      {items && n > 0 && (
+      {sorted && n > 0 && (
         <ul className="cn-cards" aria-label="Cereri care așteaptă acordul">
-          {items.map((s) => (
-            <QueueCard key={s.sale_id} sale={s} songs={songs} act={acts[s.sale_id] ?? null} onDecide={onDecide} />
+          {sorted.map((s, i) => (
+            <QueueCard
+              key={s.sale_id}
+              sale={s}
+              songs={songs}
+              act={acts[s.sale_id] ?? null}
+              handlers={handlers}
+              now={now}
+              stage={stage}
+              isNew={i === 0 && newestIsNew}
+            />
           ))}
         </ul>
       )}
@@ -133,37 +178,51 @@ function QueueCard({
   sale,
   songs,
   act,
-  onDecide,
+  handlers,
+  now,
+  stage,
+  isNew,
 }: {
   sale: Sale;
   songs: Map<string, CatalogueSong>;
   act: ActState | null;
-  onDecide: (sale: Sale, kind: "approve" | "refuse", remember: boolean) => void;
+  handlers: DecideHandlers;
+  now: number;
+  stage: boolean;
+  isNew: boolean;
 }) {
-  const [remember, setRemember] = useState(false);
-  const tickId = useId();
   const brand = sale.customer_name ?? DASH;
   const title = songTitle(sale, songs);
   const credit = songArtist(sale, songs);
   const use = describeUse(sale);
-  const sending = act?.phase === "sending";
-  const failed = act?.phase === "failed" && act.kind !== "revoke" ? act : null;
+  const waited = waitedLabel(sale.created_at, now);
+
+  const decide = <DecideControls sale={sale} act={act} handlers={handlers} brand={brand} artist={firstArtist(credit)} />;
 
   return (
-    <li className="cn-card">
+    <li className={`cn-card${isNew ? " cn-card--new" : ""}`}>
       <ClipPlayer src={clipUrl(sale)} title={`${brand}, ${title}`} autoPlay />
       <div className="cn-card__body">
-        <div>
+        <div className="cn-card__head">
+          {isNew && (
+            <span className="cn-new">
+              <span className="cn-dot" aria-hidden="true" />
+              nouă
+            </span>
+          )}
           <h3 className="cn-card__brand">{brand}</h3>
           <p className="cn-small">
-            {kindLabel(sale.customer_kind)} · cerută la <span className="cn-num">{fmtTime(sale.created_at)}</span>
+            {kindLabel(sale.customer_kind)} · cerută la <span className="cn-num">{fmtWhen(sale.created_at)}</span>
             {sale.seed ? " · rând de exemplu" : ""}
           </p>
+          {waited && <p className="cn-wait cn-num">{waited}</p>}
         </div>
 
-        <dl className="cn-facts">
+        {stage && decide}
+
+        <dl className="cn-facts cn-card__facts">
           <div>
-            <dt>Industrie</dt>
+            <dt>Categorie</dt>
             <dd>{saleCategory(sale)}</dd>
           </div>
           <div>
@@ -196,48 +255,168 @@ function QueueCard({
           <p>{sale.pending_reason ?? "Regula artistului cere acordul pentru această cerere."}</p>
         </div>
 
-        <div className="cn-decide">
-          <div className="cn-decide__btns">
-            <button
-              type="button"
-              className="cn-btn cn-btn--go"
-              disabled={sending}
-              onClick={() => onDecide(sale, "approve", remember)}
-            >
-              Aprobă
-            </button>
-            <button type="button" className="cn-btn" disabled={sending} onClick={() => onDecide(sale, "refuse", remember)}>
-              Refuză
-            </button>
-          </div>
-          <label className="cn-tick" htmlFor={tickId}>
-            <input
-              id={tickId}
-              type="checkbox"
-              checked={remember}
-              disabled={sending}
-              onChange={(e) => setRemember(e.target.checked)}
-            />
-            <span>
-              Validează brandul pentru viitor
-              <span className="cn-small">Doar pentru piesa aceasta. Cu „Refuză”, brandul e blocat pe piesă.</span>
-            </span>
-          </label>
-        </div>
-
-        <div className="cn-act" aria-live="polite">
-          {sending && act && <Busy>{SENDING[act.kind]}</Busy>}
-          {failed && (
-            <>
-              <p>
-                <span className="cn-strong">{FAILED[failed.kind]}</span> {failed.message}
-              </p>
-              <Retry onRetry={() => onDecide(sale, failed.kind as "approve" | "refuse", failed.remember)} />
-            </>
-          )}
-        </div>
+        {!stage && decide}
       </div>
     </li>
+  );
+}
+
+/** "Aprobă" and "Refuză" for one waiting request, the tick that remembers the brand, the five-second window after
+ *  "Refuză", what is being saved, and what went wrong. The queue card and an opened row use the same controls. */
+export function DecideControls({
+  sale,
+  act,
+  handlers,
+  brand,
+  artist,
+}: {
+  sale: Sale;
+  act: ActState | null;
+  handlers: DecideHandlers;
+  brand: string;
+  /** The song's first credited artist: a remembered brand covers all of their songs. */
+  artist: string | null;
+}) {
+  const reduced = useReducedMotion();
+  const tickId = useId();
+  const [tick, setTick] = useState(false);
+  // Only a request from an account can be remembered, and not one that waits only for the rights check.
+  const canRemember = sale.identity === "account" && sale.decision?.rule !== "rights";
+  const remember = canRemember && tick;
+  const refuseRef = useRef<HTMLButtonElement>(null);
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const mine = act && act.kind !== "revoke" ? act : null;
+  const phase = mine?.phase ?? null;
+  const prev = useRef(phase);
+  // The same request can show these controls twice (its queue card and its opened row): only the place where
+  // "Refuză" or "Anulează" was pressed moves the focus and speaks.
+  const pressedHere = useRef(false);
+  const [said, setSaid] = useState("");
+
+  // The rule for this category is now "Niciodată" (rule_now), or the server said so on the last press.
+  const ruleNever = sale.rule_now === "refused";
+  const blocked = phase === "blocked" ? mine : null;
+  const approveOff = ruleNever || (!!blocked && blocked.kind === "approve");
+
+  const undoBlocks = !!mine?.remember;
+
+  // Focus follows the press: onto "Anulează" when the window opens, back onto "Refuză" when it is cancelled.
+  // The countdown is announced once, politely.
+  useEffect(() => {
+    const was = prev.current;
+    prev.current = phase;
+    if (phase === "undo" && was !== "undo") {
+      if (!pressedHere.current) return;
+      undoRef.current?.focus();
+      setSaid(
+        `Refuzăm cererea ${brand}${undoBlocks ? " și blocăm brandul" : ""} în 5 secunde. „Anulează” o păstrează.`,
+      );
+      return;
+    }
+    if (was === "undo" && phase !== "undo") {
+      setSaid("");
+      if (phase === null && pressedHere.current) {
+        const a = document.activeElement;
+        if (!a || a === document.body || !document.contains(a)) refuseRef.current?.focus();
+      }
+      pressedHere.current = false;
+    }
+  }, [phase, brand, undoBlocks]);
+
+  const failed = phase === "failed" ? mine : null;
+  const sending = phase === "sending";
+
+  return (
+    <div className="cn-decide">
+      {ruleNever && (
+        <p className="cn-rulenow">
+          <span className="cn-strong">Regula artistului este acum „Niciodată”.</span> Cererea nu mai poate fi aprobată;
+          o poți refuza.
+        </p>
+      )}
+
+      {phase === "undo" ? (
+        <div className="cn-undo">
+          <p className="cn-undo__text">
+            <span className="cn-strong">{undoBlocks ? "Refuzăm cererea și blocăm brandul…" : "Refuzăm cererea…"}</span>
+            {!reduced && <span className="cn-undo__bar" aria-hidden="true" />}
+          </p>
+          <button
+            ref={undoRef}
+            type="button"
+            className="cn-btn"
+            onClick={() => {
+              pressedHere.current = true;
+              handlers.onCancel(sale.sale_id);
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              pressedHere.current = true;
+              handlers.onCancel(sale.sale_id);
+            }}
+          >
+            Anulează
+          </button>
+        </div>
+      ) : (
+        <div className="cn-decide__btns">
+          <button
+            type="button"
+            className="cn-btn cn-btn--go"
+            disabled={sending || approveOff}
+            onClick={() => handlers.onDecide(sale, "approve", remember)}
+          >
+            {remember ? "Aprobă și validează brandul" : "Aprobă"}
+          </button>
+          <button
+            ref={refuseRef}
+            type="button"
+            className="cn-btn"
+            disabled={sending}
+            onClick={() => {
+              pressedHere.current = true;
+              handlers.onDecide(sale, "refuse", remember);
+            }}
+          >
+            {remember ? "Refuză și blochează brandul" : "Refuză"}
+          </button>
+        </div>
+      )}
+
+      {canRemember && (
+        <label className="cn-tick" htmlFor={tickId}>
+          <input
+            id={tickId}
+            type="checkbox"
+            checked={tick}
+            disabled={sending || phase === "undo"}
+            onChange={(e) => setTick(e.target.checked)}
+          />
+          <span>
+            Ține minte pentru {brand}
+            <span className="cn-small">
+              La toate {songsOf(artist)}. „Niciodată” rămâne refuz.
+            </span>
+          </span>
+        </label>
+      )}
+
+      <p className="cn-sr" aria-live="polite">
+        {said}
+      </p>
+      <div className="cn-act" aria-live="polite">
+        {sending && mine && <Busy>{SENDING[mine.kind]}</Busy>}
+        {failed && (
+          <>
+            <p>
+              <span className="cn-strong">{FAILED[failed.kind]}</span> {failed.message}
+            </p>
+            <Retry onRetry={() => handlers.onResend(sale, failed.kind as Decide, failed.remember)} />
+          </>
+        )}
+        {blocked?.message && <p>{blocked.message}</p>}
+      </div>
+    </div>
   );
 }
 

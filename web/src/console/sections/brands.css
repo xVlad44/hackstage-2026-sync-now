@@ -1,0 +1,227 @@
+/* "Branduri validate și blocate" (BrandsSection.tsx). Only DESIGN.md tokens; buttons, selects, tables and notes are
+   the console's own (console.css), the shapes and the segmented radios come from rules.css. */
+
+.br {
+  gap: 16px;
+}
+
+.br .cn-section__head {
+  align-items: flex-start;
+}
+
+.br h2:focus {
+  outline: none;
+}
+.br h2:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+}
+
+/* the system's small label: 13px, sentence case, no tracking (the console's default is capitals) */
+.br .cn-label,
+.br .cn-table th {
+  font-size: 13px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.br-note__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 72ch;
+}
+
+/* ---------- the table ---------- */
+
+.br-table td {
+  vertical-align: middle;
+}
+.br-table .br-c-brand {
+  width: 28%;
+}
+.br-table .br-c-status {
+  width: 12%;
+}
+.br-table .br-c-artist {
+  width: 18%;
+}
+.br-table .br-c-who {
+  width: 14%;
+}
+.br-table .br-c-when {
+  width: 13%;
+}
+
+.br-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.br-act {
+  white-space: nowrap;
+}
+
+/* "Scoți brandul din lista lui INNA?  Scoate  Renunță", in place of the row's button */
+.br-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  max-width: 440px;
+  white-space: normal;
+  text-align: left;
+}
+.br-confirm__q {
+  font-size: 14px;
+  font-weight: 500;
+}
+.br-confirm__btns {
+  display: inline-flex;
+  gap: 8px;
+}
+
+/* something did not work: the system's error tone, words first (as the rules section's) */
+.br-msg {
+  display: block;
+  margin-top: 6px;
+  padding-left: 8px;
+  border-left: 2px solid var(--a);
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.br-msg--row {
+  max-width: 440px;
+  margin-left: auto;
+  white-space: normal;
+  text-align: left;
+}
+
+/* ---------- adding by hand: a closed disclosure under the table ---------- */
+
+.br-add {
+  border-top: 1px solid var(--line);
+}
+.br-add__sum {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--touch);
+  font-size: 15px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+  border-radius: var(--radius-chip);
+}
+.br-add__sum::-webkit-details-marker {
+  display: none;
+}
+.br-add__sum::marker {
+  content: '';
+}
+.br-add__sum::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+  transform: translateY(-2px) rotate(45deg);
+}
+.br-add[open] .br-add__sum::after {
+  transform: translateY(2px) rotate(-135deg);
+}
+.br-add__sum:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.br-add__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 8px;
+}
+.br-add__lead {
+  max-width: 72ch;
+}
+
+.br-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+}
+.br-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.br-field--grow {
+  flex: 1 1 240px;
+}
+.br-select,
+.br-select select {
+  width: 100%;
+}
+.br .br-select select:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+/* the artist fixed by the console's filter: a set value, not a waiting one */
+.br .br-select--locked select:disabled {
+  color: var(--ink);
+}
+.br-select--locked::after {
+  display: none;
+}
+.br .br-select select[aria-invalid='true'] {
+  border-color: var(--a);
+}
+.br-hint,
+.br-form .br-msg {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+
+/* ---------- narrower: the console stacks table rows at 860 ---------- */
+
+@media (max-width: 860px) {
+  .br .cn-table td::before {
+    font-size: 13px;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .br .cn-table td.br-act {
+    display: block;
+    padding-top: 8px;
+    text-align: left;
+    white-space: normal;
+  }
+  .br .cn-table td.br-act::before {
+    content: none;
+  }
+  .br-confirm {
+    justify-content: flex-start;
+    max-width: none;
+  }
+  .br-msg--row {
+    margin-left: 0;
+    max-width: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .br-field,
+  .br-field--grow {
+    flex: 1 1 100%;
+  }
+  .br-form > .cn-btn {
+    flex: 1 1 100%;
+  }
+}

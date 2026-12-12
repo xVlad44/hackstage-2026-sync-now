@@ -9,15 +9,14 @@ const KEY: Record<NonNullable<CategoryView['who']>, string> = {
   sent: 'Categorie aleasă de tine:',
 }
 
-// The example price does not depend on the industry (docs/api-notes/match-category.md); the artist's rules for
-// the licence do. A saved run is described as saved, never as just worked out.
-const RULES = 'Licența ține cont de categorie: unii artiști refuză anumite domenii.'
+// The example price does not depend on the category (docs/api-notes/match-category.md); the artist's rules for
+// the draft do. The saved run is named once, on the results screen, not here.
+const RULES = 'Draftul ține cont de categorie: unii artiști refuză anumite categorii.'
 
 function askText(view: CategoryView): string {
-  if (view.pinned && view.askReason) return `În rularea salvată categoria nu era sigură. ${RULES}`
-  if (view.askReason === 'low_confidence') return `Nu suntem siguri din clip. ${RULES}`
-  if (view.askReason === 'no_signal') return `Clipul nu ne spune destul. ${RULES}`
-  return RULES
+  if (view.askBasis === 'words') return `Nu suntem siguri din cuvintele tale. ${RULES}`
+  if (view.askBasis === 'clip') return `Nu suntem siguri din clip. ${RULES}`
+  return `Spune-ne ce promovezi. ${RULES}`
 }
 
 /** The engine's short reason: "o ceașcă" -> "Indiciu: o ceașcă"; "în brief: „bere”" stays as it is. */
@@ -128,7 +127,7 @@ export default function CategoryBlock({
   }
 
   const notes: string[] = []
-  if (view.who === 'customer') notes.push('Piesele rămân aceleași. Licența folosește această categorie.')
+  if (view.who === 'customer') notes.push('Piesele rămân aceleași. Draftul folosește această categorie.')
   if (view.why) notes.push(whyText(view.why))
   if (view.conflictFrom) notes.push(`Ai ales ${view.conflictFrom}, dar clipul arată altceva.`)
 
@@ -160,7 +159,7 @@ export default function CategoryBlock({
           </p>
         ))}
         {view.all.length > 0 && (
-          <div id={listId} className="rs-cat-list" hidden={!open} onKeyDown={closeOnEscape}>
+          <div id={listId} className="panel rs-cat-list rs-cat-panel" hidden={!open} onKeyDown={closeOnEscape}>
             <ChipChoice legend="Alege categoria" options={view.all} value={view.inForce} onChange={pick} name="rs-cat-change" />
           </div>
         )}

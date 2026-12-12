@@ -4,7 +4,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { isMock } from '../../api'
-import { fmtTime } from '../words'
 import { NotAvailableError } from './insightsApi'
 
 export type PollStatus = 'mock' | 'loading' | 'ok' | 'unavailable' | 'error'
@@ -18,19 +17,23 @@ interface PollState<T> {
 
 export interface Poll<T> extends PollState<T> {
   lastOk: Date | null
+  /** "15:22": the minute of the last good answer, kept current even when the answer did not change. */
+  updatedAt: string | null
   retrying: boolean
   retry: () => void
 }
 
 /**
  * Loads now, then every `everyMs`. A refresh never blanks the screen: the previous answer stays until a new one
- * arrives, and an identical answer does not re-render. In mock mode nothing is fetched (status "mock").
+ * arrives, and an identical answer does not re-render (only the minute of `updatedAt` does, once a minute).
+ * In mock mode nothing is fetched (status "mock").
  */
 export function usePoll<T>(load: (signal: AbortSignal) => Promise<T>, everyMs: number): Poll<T> {
   const [mock] = useState(isMock)
   const [state, setState] = useState<PollState<T>>(() => ({ data: null, status: mock ? 'mock' : 'loading', stale: false }))
   const [attempt, setAttempt] = useState(0)
   const [retrying, setRetrying] = useState(false)
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null)
   const lastJson = useRef('')
   const lastOk = useRef<Date | null>(null)
   const hasData = useRef(false)
@@ -52,6 +55,8 @@ export function usePoll<T>(load: (signal: AbortSignal) => Promise<T>, everyMs: n
         const data = await load(ctrl.signal)
         if (!alive) return
         lastOk.current = new Date()
+        const minute = fmtHour(lastOk.current)
+        setUpdatedAt((m) => (m === minute ? m : minute))
         hasData.current = true
         const json = JSON.stringify(data)
         if (json !== lastJson.current) {
@@ -85,6 +90,7 @@ export function usePoll<T>(load: (signal: AbortSignal) => Promise<T>, everyMs: n
   return {
     ...state,
     lastOk: lastOk.current,
+    updatedAt,
     retrying,
     retry: () => {
       setRetrying(true)
@@ -117,9 +123,18 @@ export function StaleLine({ lastOk, what }: { lastOk: Date | null; what: string 
   return (
     <p className="in-stale" role="status">
       {what} nu s-au actualizat la ultima încercare
-      {lastOk ? `; sunt cele de la ${fmtTime(lastOk.toISOString())}` : ''}. Încercăm din nou singuri.
+      {lastOk ? `; sunt cele de la ${fmtHour(lastOk)}` : ''}. Încercăm din nou singuri.
     </p>
   )
+}
+
+const hourFmt = new Intl.DateTimeFormat('ro-RO', { hour: '2-digit', minute: '2-digit' })
+
+/** "15:22", the console's hour format. */
+export function fmtHour(d: Date | string | null): string | null {
+  if (d === null) return null
+  const date = typeof d === 'string' ? new Date(d) : d
+  return Number.isNaN(date.getTime()) ? null : hourFmt.format(date)
 }
 
 /** The insight endpoints have no artist filter: say so instead of showing the label's numbers as the artist's. */

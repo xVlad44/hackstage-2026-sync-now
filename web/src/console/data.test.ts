@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   catalogueArtists,
+  countKinds,
   creditsInclude,
   deriveSummary,
   eventsFromSale,
@@ -11,7 +12,7 @@ import {
   readSales,
   readSummary,
 } from "./data";
-import { plural, refusalText, secondsLabel, statusText } from "./words";
+import { fmtTime, fmtWhen, lowerFirst, personDecisionText, plural, refusalText, rightsLabel, secondsLabel, statusText, waitedLabel } from "./words";
 
 const now = new Date().toISOString();
 
@@ -81,12 +82,29 @@ describe("console data readers", () => {
     expect(s?.lead_reasons).toEqual(["Promovare plătită la nivel global", "3"]);
     expect(s?.seed).toBe(true);
     expect(s?.video_path).toBe("renders/r_001.mp4");
-    expect(s?.decision).toEqual({ by: "rules", rule: "handoff", at: now });
+    expect(s?.decision).toEqual({ by: "rules", by_label: null, rule: "handoff", at: now, customer_line: null });
     expect(s?.seconds_to_draft).toBe(47);
     const [old] = readSales([sale]);
     expect(old?.lead_reasons).toEqual([]);
     expect(old?.pending_reason).toBeNull();
     expect(old?.decision).toBeNull();
+    expect(old?.rule_now).toBeNull();
+    expect(old?.identity).toBeNull();
+    expect(old?.brand_note).toBeNull();
+  });
+
+  it("reads who decided, the rule as it is now and the brand fields", () => {
+    const [s] = readSales([
+      { ...sale, status: "pending_approval", licence_id: null, rule_now: "refused", identity: "account",
+        decision: { by: "artist", by_label: "Artistul", rule: "approval", at: now } },
+    ]);
+    expect(s?.rule_now).toBe("refused");
+    expect(s?.identity).toBe("account");
+    expect(s?.decision?.by).toBe("artist");
+    expect(s?.decision?.by_label).toBe("Artistul");
+    const [b] = readSales([{ ...sale, brand_note: "Brandul e validat.", decision: { by: "rules", rule: "brand_approved", customer_line: "Brand validat." } }]);
+    expect(b?.brand_note).toBe("Brandul e validat.");
+    expect(b?.decision?.customer_line).toBe("Brand validat.");
   });
 
   it("orders the trail oldest first and keeps the order within a second", () => {
@@ -110,6 +128,22 @@ describe("console data readers", () => {
         created_at: "2026-12-12T12:58:00Z" },
     ]);
     expect(s && eventsFromSale(s).map((e) => e.kind)).toEqual(["requested", "waiting", "approved", "draft_issued"]);
+  });
+
+  it("follows decision.by in the row's own trail: the artist decided, not the label", () => {
+    const [s] = readSales([
+      { ...sale, decision: { by: "artist", rule: "approval", at: "2026-12-12T13:00:00Z" }, issued_at: "2026-12-12T13:00:00Z" },
+    ]);
+    const steps = s ? eventsFromSale(s) : [];
+    expect(steps.find((e) => e.kind === "approved")?.by).toBe("artist");
+    expect(steps.find((e) => e.kind === "draft_issued")?.by).toBe("artist");
+    const [r] = readSales([{ ...sale, licence_id: null, status: "refused", refusal_reason: "Refuzat: fără pariuri", decision: null }]);
+    expect(r && eventsFromSale(r).map((e) => [e.kind, e.by])).toEqual([["requested", "brand"], ["refused", "rules"]]);
+  });
+
+  it("counts customer kinds over every row given, any date", () => {
+    const old = { ...sale, sale_id: "s_000", created_at: "2025-01-01T00:00:00Z", customer_kind: "agency" };
+    expect(countKinds(readSales([sale, old]))).toEqual({ local_brand: 0, festival_sponsor: 1, creator_brand_deal: 0, agency: 1 });
   });
 
   it("lists each artist once and matches credits", () => {
@@ -138,13 +172,42 @@ describe("console words", () => {
     expect(plural(20, "cerere", "cereri", "de cereri")).toBe("de cereri");
     expect(plural(101, "cerere", "cereri", "de cereri")).toBe("cereri");
   });
-  it("names the rule in a refusal once", () => {
-    expect(refusalText("artistul nu acceptă pariuri")).toBe("Refuzat: artistul nu acceptă pariuri");
-    expect(refusalText("Refuzat: artistul nu acceptă pariuri")).toBe("Refuzat: artistul nu acceptă pariuri");
+  it("names the rule in a refusal once, in the feminine (cererea)", () => {
+    expect(refusalText("artistul nu acceptă pariuri")).toBe("Refuzată: artistul nu acceptă pariuri");
+    expect(refusalText("Refuzat: artistul nu acceptă pariuri")).toBe("Refuzată: artistul nu acceptă pariuri");
+    expect(refusalText("Refuzată de casa de discuri")).toBe("Refuzată de casa de discuri");
+    expect(refusalText("Refuzat de artist la aprobare")).toBe("Refuzată de artist la aprobare");
   });
-  it("names the two new statuses", () => {
+  it("uses one term per status and per rights state", () => {
+    expect(statusText("refused")).toBe("Refuzată");
     expect(statusText("revoked")).toBe("Draft retras");
-    expect(statusText("lead")).toBe("Pregătită pentru parteneriate");
+    expect(statusText("lead")).toBe("Pregătită pentru echipa de parteneriate");
+    expect(rightsLabel("clear")).toBe("verificate");
+    expect(rightsLabel("excluded")).toBe("scoasă din catalog");
+  });
+  it("says who decided only for a person", () => {
+    expect(personDecisionText("artist", "draft_issued")).toBe("Aprobată de artist");
+    expect(personDecisionText("label", "refused")).toBe("Refuzată de casa de discuri");
+    expect(personDecisionText("rules", "refused")).toBeNull();
+    expect(lowerFirst("Casa de discuri")).toBe("casa de discuri");
+    expect(lowerFirst("INNA")).toBe("INNA");
+  });
+  it("writes one time format: the hour today, the date another day", () => {
+    const today = new Date(2026, 11, 12, 10, 0, 0);
+    const sameDay = new Date(2026, 11, 12, 9, 5, 7).toISOString();
+    expect(fmtWhen(sameDay, today)).toBe(fmtTime(sameDay));
+    expect(fmtWhen(new Date(2026, 11, 11, 15, 22, 3).toISOString(), today)).toBe("11 dec, 15:22");
+    expect(fmtWhen(new Date(2025, 11, 11, 15, 22, 3).toISOString(), today)).toBe("11 dec 2025, 15:22");
+    expect(fmtWhen(null, today)).toBe("—");
+  });
+  it("says how long a request has waited", () => {
+    const t = new Date(2026, 11, 12, 10, 0, 0);
+    const at = t.toISOString();
+    expect(waitedLabel(at, t.getTime() + 30_000)).toBe("Așteaptă de mai puțin de un minut");
+    expect(waitedLabel(at, t.getTime() + 12 * 60_000)).toBe("Așteaptă de 12 min");
+    expect(waitedLabel(at, t.getTime() + 125 * 60_000)).toBe("Așteaptă de 2 h 05 min");
+    expect(waitedLabel(at, t.getTime() + 3 * 86_400_000)).toBe("Așteaptă de 3 zile");
+    expect(waitedLabel(null, t.getTime())).toBeNull();
   });
   it("writes durations", () => {
     expect(secondsLabel(47)).toBe("47 s");

@@ -65,11 +65,12 @@ export interface DemandRow extends DemandCounts {
 }
 
 export interface Demand {
-  /** Industries with at least one request, largest first. */
+  /** Categories with at least one request, largest first. */
   rows: DemandRow[]
   totals: DemandCounts
   note: string | null
-  generatedAt: string | null
+  /** Whether the seed script's example rows were counted; the endpoint leaves them out by default. */
+  includeSeed: boolean
 }
 
 function readCounts(o: Obj | null): DemandCounts {
@@ -114,7 +115,7 @@ export function readDemand(raw: unknown): Demand {
     rows,
     totals: t ? readCounts(t) : sumCounts(rows),
     note: str(o?.note),
-    generatedAt: str(o?.generated_at),
+    includeSeed: o?.include_seed === true,
   }
 }
 
@@ -130,35 +131,70 @@ export interface LaunchOffer {
   count: number
 }
 
-export interface Today {
+export interface ExampleMoney {
+  amount: number
+  currency: string
+}
+
+export interface Timing {
+  /** Seconds from filming to the draft, median; null when nothing was measured. */
+  medianSecondsToDraft: number | null
+  measuredDrafts: number | null
+}
+
+export interface Today extends Timing {
   date: string | null
+  /** Whether the seed script's example rows were counted; the endpoint leaves them out by default. */
+  includeSeed: boolean
   requests: number | null
   issued: number | null
   waiting: number | null
   refusedByRules: number | null
+  /** Refused by a person at approval; null until the engine sends it. */
+  refusedByDecision: number | null
   revoked: number | null
   leads: number | null
-  /** Seconds from filming to the draft, median; null when nothing was measured. */
-  medianSecondsToDraft: number | null
-  measuredDrafts: number | null
+  /** Sum of today's drafts' example prices; null until the engine sends it. Never money received. */
+  issuedTotal: ExampleMoney | null
+  /** Drafts a person approved by hand: their time includes that person's wait, so it stays out of the main median. */
+  approvedByLabel: Timing | null
   launchOffers: LaunchOffer[]
-  lastRequestAt: string | null
+}
+
+function readTiming(o: Obj | null): Timing {
+  const median = num(o?.median_seconds_to_draft)
+  return {
+    medianSecondsToDraft: median !== null && median >= 0 ? median : null,
+    measuredDrafts: cnt(o?.measured_drafts),
+  }
+}
+
+function readMoney(v: unknown): ExampleMoney | null {
+  const direct = num(v)
+  if (direct !== null) return direct >= 0 ? { amount: direct, currency: 'EUR' } : null
+  const o = obj(v)
+  const amount = num(o?.amount ?? o?.total)
+  if (amount === null || amount < 0) return null
+  return { amount, currency: str(o?.currency) ?? 'EUR' }
 }
 
 export function readToday(raw: unknown): Today {
   const o = obj(raw)
   const offers = Array.isArray(o?.launch_offer_drafts) ? (o.launch_offer_drafts as unknown[]) : []
-  const median = num(o?.median_seconds_to_draft)
+  const byLabel = obj(o?.approved_by_label)
   return {
     date: str(o?.date),
+    includeSeed: o?.include_seed === true,
     requests: cnt(o?.requests),
     issued: cnt(o?.issued),
     waiting: cnt(o?.waiting),
     refusedByRules: cnt(o?.refused_by_rules),
+    refusedByDecision: cnt(o?.refused_by_decision),
     revoked: cnt(o?.revoked),
     leads: cnt(o?.leads ?? o?.lead),
-    medianSecondsToDraft: median !== null && median >= 0 ? median : null,
-    measuredDrafts: cnt(o?.measured_drafts),
+    issuedTotal: readMoney(o?.issued_total),
+    ...readTiming(o),
+    approvedByLabel: byLabel ? readTiming(byLabel) : null,
     launchOffers: offers
       .map((item): LaunchOffer | null => {
         const r = obj(item)
@@ -170,7 +206,6 @@ export function readToday(raw: unknown): Today {
       })
       .filter((x): x is LaunchOffer => x !== null)
       .sort((a, b) => b.count - a.count),
-    lastRequestAt: str(o?.last_request_at),
   }
 }
 

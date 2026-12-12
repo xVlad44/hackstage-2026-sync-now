@@ -1,8 +1,8 @@
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { videoUrlOf, type Choice, type ExplainResult } from '../api'
 import type { MatchMeta } from './contracts'
-import { bpm, clock, secs } from './format'
-import { fromModel, type SongView } from './model'
+import { bpm, secs, span } from './format'
+import { fromModel, type SongRule, type SongView } from './model'
 import { Notice, StatusChip } from './ui'
 import VideoPlayer from './VideoPlayer'
 import BeatDots from './results/BeatDots'
@@ -11,13 +11,14 @@ import SongMap from './results/SongMap'
 import SoundSwitch, { type SoundMode } from './results/SoundSwitch'
 import { createPlayhead } from './results/playhead'
 import { readCategory, rememberPick } from './results/read'
+import { refusalLine } from './commerce/commerceApi'
 import './results/results.css'
 
 function renderStatus(s: SongView, refusal: string | undefined) {
-  if (refusal) return <StatusChip tone="accent">Refuzat</StatusChip>
+  if (refusal) return <StatusChip tone="accent">Refuzată</StatusChip>
   switch (s.job?.status) {
     case 'done':
-      return <StatusChip tone="ok">Video gata</StatusChip>
+      return <StatusChip tone="ok">Montaj gata</StatusChip>
     case 'failed':
       return <StatusChip tone="accent">Montaj eșuat</StatusChip>
     case 'running':
@@ -27,19 +28,107 @@ function renderStatus(s: SongView, refusal: string | undefined) {
   }
 }
 
-/** Where the model's text came from, said plainly (no badge). */
-function provenance(sawFrames: boolean, hasBrief: boolean): string {
-  const clip = sawFrames ? 'cadrele clipului' : 'măsurătorile clipului'
-  return `Motive scrise de un model AI (Claude) din ${hasBrief ? `brief și din ${clip}` : clip}.`
+/** The artist's rule for the chosen song, one quiet line; nothing for an automatic draft. */
+function ruleLine(rule: SongRule | null | undefined): string | null {
+  if (rule === 'approval') return 'Cu acordul artistului'
+  if (rule === 'refused') return 'Artistul nu acceptă această categorie'
+  return null
 }
 
-const SAVED_RUN = 'O rulare salvată din repetiție'
-const CATEGORY_HINT = 'Alege mai întâi ce promovezi: licența ține cont de categorie.'
+/**
+ * Who picked the songs, said once and plainly. A saved run says it is saved (the engine's words when it has them)
+ * and that the cut and the edit are made now; nothing on it reads as picked just now.
+ */
+function pickedLine(meta: MatchMeta | null, explain: ExplainResult | null, hasBrief: boolean): string | null {
+  if (meta?.pinned) return meta.pinnedLabel ?? 'Piese alese de Claude la repetiție. Tăierea și montajul se fac acum.'
+  const from = [hasBrief ? 'din cuvintele tale' : null, explain?.saw_frames === true ? 'din cadrele clipului' : null].filter(
+    (s): s is string => s !== null,
+  )
+  const tail = from.length ? `, ${from.join(' și ')}` : ''
+  if (meta?.pickedBy === 'model') return `Piese alese de Claude${tail}`
+  const reasons = fromModel(explain) ? `Motive scrise de Claude${tail}` : null
+  if (meta?.pickedBy === 'features') return reasons ? `Piese alese după măsurătorile audio. ${reasons}` : 'Piese alese după măsurătorile audio'
+  return reasons
+}
+
+/** The one reason a card leads with, and the measured ones shown only inside the opened card. */
+function reasonsOf(s: SongView): { main: string; more: string[] } {
+  const c = s.candidate
+  const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
+  const engineMain = text(c.reason_main)
+  const main = s.modelReason ?? engineMain ?? c.reasons[0] ?? text(c.cut.reason) ?? ''
+  // Without the engine's split, a second reason may argue with the first: then the card keeps one line.
+  const more =
+    engineMain || s.modelReason
+      ? (Array.isArray(c.reasons_more) ? c.reasons_more : []).map(text).filter((r): r is string => r !== null && r !== main)
+      : []
+  return { main, more }
+}
+
+const CATEGORY_HINT = 'Alege mai întâi categoria: regulile artistului țin cont de ea.'
+/** The smallest video height on a short screen; under it the video may reach under the bar. */
+const MIN_VIDEO_H = 220
+
+function SongCard({
+  s,
+  on,
+  refusal,
+  onPick,
+}: {
+  s: SongView
+  on: boolean
+  refusal: string | undefined
+  onPick: () => void
+}) {
+  const id = useId()
+  const cut = s.candidate.cut
+  const { main, more } = reasonsOf(s)
+  const rule = on ? ruleLine(s.rule) : null
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={on}
+      aria-labelledby={`${id}-t ${id}-s`}
+      aria-describedby={`${id}-d`}
+      className={on ? 'song is-on' : 'song'}
+      onClick={onPick}
+    >
+      <span className="song-head">
+        <span className="song-title" id={`${id}-t`}>
+          {s.title}
+        </span>
+        <span id={`${id}-s`}>{renderStatus(s, refusal)}</span>
+      </span>
+      <span id={`${id}-d`} className="song-desc">
+        {s.artist && <span className="label song-artist">{s.artist}</span>}
+        {rule && <span className="rs-rule">{rule}</span>}
+        {main && <span className={on ? 'song-reason is-open' : 'song-reason'}>{main}</span>}
+        {on && more.length > 0 && (
+          <span className="reasons">
+            {more.map((r) => (
+              <span key={r} className="reason">
+                {r}
+              </span>
+            ))}
+          </span>
+        )}
+      </span>
+      {on && <SongMap cut={cut} duration={s.duration} />}
+      <span className="song-meta num">
+        {s.tempo !== null && <span>{bpm(s.tempo)}</span>}
+        {!on && <span>{span(cut.start, cut.end)}</span>}
+        <span>{secs(cut.length)}</span>
+      </span>
+    </button>
+  )
+}
 
 export default function ResultsScreen({
   songs,
   explain,
   hasBrief,
+  filmed,
   selected,
   refused,
   userPicked,
@@ -56,18 +145,20 @@ export default function ResultsScreen({
   songs: SongView[]
   explain: ExplainResult | null
   hasBrief: boolean
+  /** The clip was filmed on this device (else a prepared clip). */
+  filmed: boolean
   selected: string | null
   refused: Record<string, string>
   userPicked: boolean
-  /** Detected industry, confirm, who picked, pinned; null on an older answer (then nothing new is shown). */
+  /** Detected category, confirm, who picked, pinned; null on an older answer (then nothing new is shown). */
   meta: MatchMeta | null
-  /** The industry in force for the price and the licence. */
+  /** The category in force for the price and the draft. */
   category: string | null
-  /** Every industry, for the correction list. */
+  /** Every category, for the correction list. */
   categories: Choice[]
   /** The customer's correction; it does not start a new match. */
   onCategory: (id: string) => void
-  /** The customer's own clip with its own sound; null when unknown. */
+  /** The clip with its own sound; null when unknown. */
   clipUrl: string | null
   onSelect: (songId: string) => void
   onChoose: () => void
@@ -78,18 +169,19 @@ export default function ResultsScreen({
   const songSrc = current?.job?.status === 'done' ? videoUrlOf(current.job) : null
   const currentRefusal = current ? refused[current.candidate.song_id] : undefined
 
-  // Before and after: the edit with the song, or the customer's clip with its own sound. The choice belongs to
-  // the song it was made on, so another song (tapped here or chosen by the flow) starts with the song again.
+  // Before and after: the edit with the song, or the clip with its own sound. The choice belongs to the song it
+  // was made on, so another song (tapped here or chosen by the flow) starts with the song again.
   const [originalFor, setOriginalFor] = useState<string | null>(null)
   const original = typeof clipUrl === 'string' && clipUrl.trim() !== '' ? clipUrl : null
   const canCompare = Boolean(songSrc && original)
   const showing: SoundMode = canCompare && selected !== null && originalFor === selected ? 'original' : 'song'
   const src = showing === 'original' ? original : songSrc
+  const originalWords = filmed ? 'Clipul tău, cu sunetul filmat' : 'Clipul pregătit, cu sunetul lui'
 
   // The player's time goes straight to the beat dots, not through this screen's state.
   const [playhead] = useState(createPlayhead)
 
-  // The industry: what the engine detected, the customer's correction, or the question when it is not sure.
+  // The category: what the engine detected, the customer's correction, or the question when it is not sure.
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const cat = readCategory(meta, category, categories)
   const askRef = useRef<HTMLHeadingElement>(null)
@@ -105,6 +197,36 @@ export default function ResultsScreen({
     }
   }, [songSrc, userPicked])
 
+  // On the phone the video takes the height left between its top and the docked bar, so its bottom edge and its
+  // play button stay in view above "Alege piesa" (also in the 390 x 700 frame on the stage).
+  const frameRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = frameRef.current
+    if (!el) return
+    const fit = () => {
+      if (window.innerWidth >= 1024) {
+        el.style.removeProperty('--rs-video-h')
+        return
+      }
+      const bar = document.querySelector<HTMLElement>('.flow main .actions')
+      const dock = bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().height : 0
+      const top = el.getBoundingClientRect().top + window.scrollY
+      const h = Math.max(MIN_VIDEO_H, Math.floor(window.innerHeight - top - dock - 12))
+      el.style.setProperty('--rs-video-h', `${h}px`)
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit)
+    const intro = el.closest('main')?.querySelector('.intro')
+    const bar = el.closest('main')?.querySelector('.actions')
+    if (ro && intro) ro.observe(intro)
+    if (ro && bar) ro.observe(bar)
+    return () => {
+      window.removeEventListener('resize', fit)
+      ro?.disconnect()
+    }
+  }, [songs.length])
+
   if (!songs.length) {
     return (
       <main className="screen">
@@ -112,7 +234,7 @@ export default function ResultsScreen({
           <h1>Nicio piesă</h1>
         </header>
         <div className="pane">
-          <Notice title="Nu am găsit piese potrivite pentru acest clip." />
+          <Notice title="Nu am găsit piese potrivite pentru acest clip" />
           <div className="actions">
             <button type="button" className="btn btn-primary" onClick={onRestart}>
               Începe din nou
@@ -128,14 +250,14 @@ export default function ResultsScreen({
   const canChoose = songReady && !needsCategory
   const placeholder = (() => {
     if (!current) return <p>Alege o piesă din listă.</p>
-    if (currentRefusal) return <p>Piesa {current.title} a fost refuzată: {currentRefusal}.</p>
+    if (currentRefusal) return <p>{refusalLine(currentRefusal)}</p>
     if (current.job?.status === 'failed') {
       return (
         <>
           <p className="player-title">Montajul pentru {current.title} a eșuat</p>
-          <p className="label">{current.job.error ?? 'Motiv necunoscut.'}</p>
+          <p className="label">Alege altă piesă sau încearcă pe un clip pregătit.</p>
           <button type="button" className="btn btn-secondary" onClick={onPreloaded}>
-            Încearcă pe un clip pregătit
+            Alege un clip pregătit
           </button>
         </>
       )
@@ -150,29 +272,15 @@ export default function ResultsScreen({
     )
   })()
 
-  // Who picked the songs. A saved rehearsal run says so and nothing on it reads as computed now.
-  const modelText = !pinned && fromModel(explain) ? provenance(Boolean(explain.saw_frames), hasBrief) : null
-  const pickedLabel = typeof meta?.pickedByLabel === 'string' && meta.pickedByLabel.trim() ? meta.pickedByLabel.trim().replace(/\.$/, '') : null
-  const pickedLine = pinned
-    ? (pickedLabel ?? SAVED_RUN)
-    : pickedLabel
-      ? modelText
-        ? `${pickedLabel}. ${modelText}`
-        : pickedLabel
-      : modelText
+  const picked = pickedLine(meta, explain, hasBrief)
+  const trimmed = typeof meta?.clipTrimmedTo === 'number' ? Math.round(meta.clipTrimmedTo) : null
 
   const lead =
-    songs.length === 1
-      ? pinned
-        ? 'O piesă pentru clipul tău.'
-        : 'Am găsit o piesă potrivită.'
-      : pinned
-        ? `${songs.length} piese pentru clipul tău. Atinge una ca să vezi montajul ei.`
-        : `Am găsit ${songs.length} piese. Atinge una ca să vezi montajul ei.`
+    songs.length === 1 ? 'O piesă pentru clipul tău.' : `${songs.length} piese pentru clipul tău. Atinge una ca să vezi montajul ei.`
 
   const hint = (() => {
     if (canChoose) return null
-    if (current && currentRefusal) return 'Piesa aceasta e refuzată pentru categoria ta. Alege alta.'
+    if (current && currentRefusal) return 'Cererea pentru această piesă a fost refuzată. Alege alta.'
     if (current?.job?.status === 'failed') return 'Montajul a eșuat. Alege altă piesă sau un clip pregătit.'
     if (needsCategory) return CATEGORY_HINT
     if (current) return 'Așteptăm montajul acestei piese.'
@@ -184,6 +292,37 @@ export default function ResultsScreen({
       <header className="intro">
         <h1>{songs.length === 1 ? 'Piesa pentru clipul tău' : 'Piesele pentru clipul tău'}</h1>
         <p className="lead">{lead}</p>
+      </header>
+
+      <div className="showcase">
+        <div className="rs-stage">
+          <div className="rs-frame" ref={frameRef}>
+            <VideoPlayer
+              src={src}
+              title={current?.title ?? ''}
+              autoTry={autoTry}
+              placeholder={placeholder}
+              ariaLabel={showing === 'original' ? originalWords : undefined}
+              onTime={playhead.emit}
+            />
+            {showing === 'song' && songSrc && current && (
+              <BeatDots key={current.candidate.song_id} job={current.job} cut={current.candidate.cut ?? null} playhead={playhead} />
+            )}
+            {showing === 'original' && <p className="label rs-beats-caption rs-original-note">{originalWords}</p>}
+          </div>
+          {canCompare && (
+            <SoundSwitch
+              mode={showing}
+              onMode={(m) => {
+                setOriginalFor(m === 'original' ? selected : null)
+                setAutoTry((n) => n + 1)
+              }}
+            />
+          )}
+        </div>
+      </div>
+
+      <div className="rs-about">
         {cat && (
           <CategoryBlock
             view={cat}
@@ -197,97 +336,30 @@ export default function ResultsScreen({
           />
         )}
         <div className="explain" aria-live="polite">
-          {!pinned && explain?.status === 'running' && <p className="label">Citim clipul tău pentru motive mai bune</p>}
+          {!pinned && explain?.status === 'running' && <p className="label">Citim clipul pentru motive mai bune</p>}
           {!pinned && fromModel(explain) && explain.saw_frames && explain.clip_summary && (
             <p className="explain-seen">Ce am văzut în clip: {explain.clip_summary}</p>
           )}
-          {pickedLine && <p className="label rs-picked">{pickedLine}</p>}
-        </div>
-      </header>
-
-      <div className="showcase">
-        <div className="rs-stage">
-          {canCompare && (
-            <SoundSwitch
-              mode={showing}
-              onMode={(m) => {
-                setOriginalFor(m === 'original' ? selected : null)
-                setAutoTry((n) => n + 1)
-              }}
-            />
-          )}
-          <div className="rs-frame">
-            <VideoPlayer
-              src={src}
-              title={current?.title ?? ''}
-              autoTry={autoTry}
-              placeholder={placeholder}
-              ariaLabel={showing === 'original' ? 'Clipul tău, cu sunetul original' : undefined}
-              onTime={playhead.emit}
-            />
-            {showing === 'song' && songSrc && current && (
-              <BeatDots
-                key={current.candidate.song_id}
-                job={current.job}
-                cut={current.candidate.cut ?? null}
-                playhead={playhead}
-              />
-            )}
-            {showing === 'original' && <p className="label rs-beats-caption rs-original-note">Clipul tău, cu sunetul filmat</p>}
-          </div>
+          {picked && <p className="label rs-picked">{picked}</p>}
+          {trimmed !== null && <p className="label">Am folosit primele {trimmed} secunde din clip</p>}
         </div>
       </div>
 
       <div className="list" role="radiogroup" aria-label="Piese găsite">
         {songs.map((s) => {
           const id = s.candidate.song_id
-          const on = id === selected
-          const cut = s.candidate.cut
-          const reasons = s.modelReason
-            ? [s.modelReason]
-            : s.candidate.reasons.length
-              ? s.candidate.reasons
-              : [cut.reason]
           return (
-            <button
+            <SongCard
               key={id}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              className={on ? 'song is-on' : 'song'}
-              onClick={() => {
+              s={s}
+              on={id === selected}
+              refusal={refused[id]}
+              onPick={() => {
                 onSelect(id)
                 setOriginalFor(null)
                 setAutoTry((n) => n + 1)
               }}
-            >
-              <span className="song-head">
-                <span className="song-title">{s.title}</span>
-                {renderStatus(s, refused[id])}
-              </span>
-              {s.artist && <span className="label">{s.artist}</span>}
-              {on ? (
-                <span className="reasons">
-                  {reasons.map((r) => (
-                    <span key={r} className="reason">
-                      {r}
-                    </span>
-                  ))}
-                </span>
-              ) : (
-                <span className="song-reason">{reasons[0]}</span>
-              )}
-              {on && <SongMap cut={cut} duration={s.duration} />}
-              <span className="song-meta num">
-                {s.tempo !== null && <span>{bpm(s.tempo)}</span>}
-                {!on && (
-                  <span>
-                    {clock(cut.start)}–{clock(cut.end)}
-                  </span>
-                )}
-                <span>{secs(cut.length)}</span>
-              </span>
-            </button>
+            />
           )
         })}
       </div>

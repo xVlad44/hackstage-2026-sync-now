@@ -56,3 +56,9 @@ Start the server with `SYNC_NOW_PINS=off` and every request goes through the liv
 A pinned result is a saved earlier run, chosen by ear in rehearsal. Nothing on screen may say it was computed just
 now. If anyone asks, say so plainly: for the scenarios we present, we replay a pick we made earlier with the same
 clip and brief; anything else you type goes through the live pick.
+
+The screens show one label for it: `pinned_label` = "Piese alese de Claude la repetiție. Tăierea și montajul se fac
+acum." (null on a live pick; a run pinned from the audio-measurement ranking reads "Piese alese la repetiție, după
+măsurători audio. Tăierea și montajul se fac acum."). `picked_by_label` carries the same sentence for a pin, and so
+does the pin's explanation (`note` of `GET /api/explain/{id}`). It is true as written: the songs are the saved
+pick; the cut and the montage are made fresh for this request.

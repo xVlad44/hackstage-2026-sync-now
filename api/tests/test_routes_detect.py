@@ -157,7 +157,7 @@ def test_excluded_song_is_not_offered(data, monkeypatch):
     monkeypatch.setattr(catalogue, "get_song", lambda song_id: excluded)
     body = routes_detect.answer({"found": True, "matches": [{"song_id": "piesa-doi", "found": True}]})
     assert body["offer"] is None and body["offerable"] is False
-    assert body["rights"] == "excluded" and body["rights_label"] == "Exclusă din ofertă"
+    assert body["rights"] == "excluded" and body["rights_label"] == "Scoasă din catalog"
 
 
 def test_detect_unknown_sound(client, data, tmp_path):

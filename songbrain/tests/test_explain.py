@@ -130,7 +130,8 @@ def test_cli_success(fake_cli):
     assert "promo de cafea" in text and "Customer kind: Agenție (agency)." in text and "Clip (measured locally)" in text
     songs = json.loads(text.split("Songs:\n", 1)[1])
     assert songs[0] == {"song_id": "demo-01", "title": songs[0]["title"], "tempo_bpm": songs[0]["tempo_bpm"],
-                        "moods": songs[0]["moods"], "cut_section": "chorus", "cut_start_s": 29.32, "cut_end_s": 38.92}
+                        "moods": songs[0]["moods"], "cut_section": "chorus", "cut_start_s": 29.32, "cut_end_s": 38.92,
+                        "cut_time": "0:29–0:39", "cut_length": "9,6 s"}  # as a person reads them
     assert "artist" not in text  # nothing beyond title, tempo, moods, section and cut times
 
 
@@ -451,3 +452,15 @@ def test_parse_look_is_strict_about_the_category():
     out = llm.parse_look(json.dumps({**LOOK_ANSWER, "category": {"id": "weapons", "confidence": 0.9, "why": "x"}}),
                          {"coffee", "soft_drinks"})
     assert out["category"]["id"] is None and out["product"] == "doză de suc"
+
+
+def test_the_prompts_ask_for_the_screens_words():
+    """Item 10 of the judges' review: the texts a person reads never say "brief", "industrie" or "domeniu"; song
+    times are written 1:44–1:53 and lengths 9,6 s; a clip with the song cut in is a "montaj"."""
+    for prompt in (llm.PICK_SYSTEM_PROMPT, llm.PICK_SEEN_SYSTEM_PROMPT, llm.EXPLAIN_SYSTEM_PROMPT):
+        assert llm.WORDS_RULE in prompt
+        assert "\"cuvintele tale\", never \"brief\"" in prompt and "never \"industrie\" or" in prompt
+    assert "cut_time (like 1:44–1:53)" in llm.EXPLAIN_SYSTEM_PROMPT and "9,6 s" in llm.EXPLAIN_SYSTEM_PROMPT
+    assert "\"montaj\"" in llm.EXPLAIN_SYSTEM_PROMPT
+    # The look and the pick still name the product as the model reads it (item 6 was dropped: brands may show).
+    assert "product: 2 to 6 words naming the product" in llm.LOOK_SYSTEM_PROMPT

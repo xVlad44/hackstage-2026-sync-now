@@ -1,5 +1,5 @@
 // Small pieces the console's sections share: notices, the retry button, the status chip, the busy line,
-// a reduced-motion hook and the error words for a failed write.
+// a clock, a reduced-motion hook and the error words for a failed write.
 
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
@@ -64,6 +64,16 @@ export function Busy({ children }: { children: ReactNode }) {
 export function errorText(e: unknown): string {
   if (e instanceof ApiError && e.message && !e.message.startsWith("/")) return e.message;
   return "Serverul nu a răspuns.";
+}
+
+/** The time now, read again every `everyMs` (for "Așteaptă de 12 min"). */
+export function useNow(everyMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), everyMs);
+    return () => window.clearInterval(t);
+  }, [everyMs]);
+  return now;
 }
 
 export function useReducedMotion(): boolean {

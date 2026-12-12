@@ -5,7 +5,6 @@ import './theme.css'
 import CustomerFlow from './customer/CustomerFlow'
 import './glass.css'
 import './interact.css'
-import { installPointer } from './pointer'
 
 const Console = lazy(() => import('./console/Console'))
 const ArtistConsole = lazy(() => import('./console/ArtistConsole'))
@@ -30,8 +29,6 @@ function NotFound() {
     </main>
   )
 }
-
-installPointer()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('#root missing in index.html')

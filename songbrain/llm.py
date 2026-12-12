@@ -28,13 +28,19 @@ _EFFORT_PREFIXES = (
 _FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-5"}
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
+# Words the screens use (the customer never sees the word "brief").
+WORDS_RULE = (
+    "Call the customer's request \"cuvintele tale\", never \"brief\"; say \"categorie\", never \"industrie\" or "
+    "\"domeniu\".\n"
+)
+
 SYSTEM_PROMPT = (
     "You help a music label match songs from its catalogue to a brand's ten-second product video. "
     "You get the brand's brief (Romanian or English), sometimes a few frames of the clip, and a list of songs with "
     "title, tempo, moods and frequent lyric words. For every song, give a fit from 0 to 1 (how well it suits this "
     "brief and clip) and one short reason in Romanian with correct diacritics (ă, â, î, ș, ț). The reason must be "
     "concrete and only use facts given here, for example the tempo, a mood or a lyric word. Return every song id "
-    "you were given, exactly once."
+    "you were given, exactly once.\n" + WORDS_RULE
 )
 
 RESPONSE_SCHEMA: dict[str, Any] = {
@@ -247,7 +253,9 @@ EXPLAIN_SYSTEM_PROMPT = (
     "The brand reads this on a phone: plain Romanian only. Say moods and sections in Romanian words (cald, "
     "relaxat, luminos, energic, calm; refren, strofă), never the English labels and never in quotes. Do not "
     "quote the clip's 0 to 1 measurements as numbers; say them in words (mișcare lentă, lumină caldă). A tempo "
-    "is written like \"tempoul de 100 de bătăi pe minut\" or \"100 BPM\"."
+    "is written like \"tempoul de 100 de bătăi pe minut\" or \"100 BPM\". Where the cut sits in the song is "
+    "written as given in cut_time (like 1:44–1:53) and a length as in cut_length (like 9,6 s), never in raw "
+    "seconds. The clip with the song cut in is a \"montaj\".\n" + WORDS_RULE
 )
 
 EXPLAIN_JSON_RULE = (
@@ -332,6 +340,7 @@ _PICK_RULES = (
     "A reason speaks only of what suits the product: it never says that a song is safe, has no flags or has no "
     "problematic subject. "
     "Write in Romanian with correct diacritics (ă, â, î, ș, ț; ș and ț with a comma below).\n"
+    + WORDS_RULE
 )
 
 _PICK_CATEGORY_FIELD = (

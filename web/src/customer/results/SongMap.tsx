@@ -11,7 +11,7 @@ export default function SongMap({ cut, duration }: { cut: CutSpec | null; durati
   const place = cutPlace(cut, duration)
   if (!place) return null
   const { start, end, section, duration: total } = place
-  const times = `${mss(start)} – ${mss(end)}`
+  const times = `${mss(start)}–${mss(end)}`
 
   return (
     <span className="rs-map">

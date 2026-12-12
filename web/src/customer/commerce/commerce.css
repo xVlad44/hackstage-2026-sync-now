@@ -214,8 +214,39 @@
   margin-top: calc(var(--space) * -1);
 }
 
-.cm-handoff-text {
-  font-size: 15px;
+/* above the limit of a direct request: one line in the bar, the reasons under it, the rest in the hint */
+.cm-handoff {
+  display: grid;
+  gap: var(--space);
+}
+
+.cm-handoff-title {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--space) * 2);
+  font-weight: 600;
+}
+
+.cm-handoff-title .dot {
+  background: var(--a);
+}
+
+/* the brand is the account: a read-only line, not a field */
+.cm-brand {
+  gap: var(--space);
+}
+
+.cm-brand-name {
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+/* the warning under the clips stepper, before the count turns into a hand-off */
+.cm-limit-note {
+  color: var(--ink);
 }
 
 .cm-list {
@@ -233,17 +264,20 @@
     display: none;
   }
 
-  /* open, it can scroll on its own so the button stays in reach on a short phone */
+  /* open, the steps scroll inside themselves: the bar never takes more than about a third of the screen */
   .cm-receipt[data-open='true'] .cm-lines {
-    max-height: 38dvh;
+    max-height: min(24dvh, 200px);
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
-  /* a taller dock gets a solid ground under all of it; only the strip above it fades */
-  :root .cm-actions:has(.cm-receipt[data-open='true'])::before,
-  :root .cm-actions:has(.cm-handoff)::before {
-    background: linear-gradient(to top, var(--bg) calc(100% - calc(var(--space) * 10)), transparent);
+  /* the price bar sits on a solid ground with a hairline edge: the form scrolls under it, never through it.
+     Its real height is measured (CustomerFlow, --sn-dock) and given to scroll-padding-bottom, so a field the
+     customer is on is scrolled clear of the bar when the bar grows (the receipt, the hand-off line) */
+  :root .cm-actions::before {
+    top: 0;
+    background: var(--bg);
+    border-top: 1px solid var(--line);
   }
 }
 
@@ -270,6 +304,23 @@
 }
 
 /* ---------- outcome screen ---------- */
+
+/* one calm line under an outcome's heading: who decided, or the engine's line about the brand */
+.cm-line-calm {
+  color: var(--ink);
+  font-size: 15px;
+}
+
+/* the finished montage above the draft number: smaller than on the results screen, centred */
+.cm-outcome-video {
+  display: flex;
+  justify-content: center;
+}
+
+.cm-outcome-video .player {
+  width: min(100%, 240px, calc(46dvh * 9 / 16));
+  min-width: 160px;
+}
 
 /* "De la filmare la draft: 52 s", measured by the server */
 .cm-timing {

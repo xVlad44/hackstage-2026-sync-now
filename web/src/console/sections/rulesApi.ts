@@ -334,6 +334,15 @@ async function write<T>(run: () => Promise<T>): Promise<T> {
 
 // ---------- saves ----------
 
+/** The console's shell reads the catalogue again when a rule or a price changed (it listens for this on window). */
+function catalogueChanged(): void {
+  try {
+    window.dispatchEvent(new Event('sn:catalogue-changed'))
+  } catch {
+    // No window (a test): nothing listens.
+  }
+}
+
 /** PUT /api/rules/{song_id}: modes for some industries, the artist's price (null: back to the grid), or both. */
 export function saveSongRules(
   songId: string,
@@ -343,6 +352,7 @@ export function saveSongRules(
     const song = normaliseSong(await call('PUT', `/api/rules/${encodeURIComponent(songId)}`, body))
     if (!song) throw new RulesError(200, 'Serverul a răspuns fără piesă.')
     patch((d) => ({ ...d, songs: d.songs.map((s) => (s.song_id === song.song_id ? song : s)) }))
+    catalogueChanged()
     return song
   })
 }
@@ -363,6 +373,7 @@ export async function saveAllRules(categories: Record<string, Mode>, artist: str
     return typeof n === 'number' && Number.isFinite(n) ? n : null
   })
   refreshRules()
+  catalogueChanged()
   return changed
 }
 

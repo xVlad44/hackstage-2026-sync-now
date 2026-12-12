@@ -75,10 +75,11 @@ const TIER: Record<string, string> = {
   catalog: "catalog",
 };
 
+/** A song's rights, as the console says them: never "clar". */
 export const RIGHTS: Record<string, string> = {
-  clear: "clar",
+  clear: "verificate",
   to_check: "de verificat",
-  excluded: "exclus",
+  excluded: "scoasă din catalog",
 };
 
 export const kindLabel = (k: string | null) => (k ? KIND[k] ?? k : DASH);
@@ -99,11 +100,41 @@ export const fmtMoney = (amount: number, currency: string) =>
   `${(Math.abs(amount - Math.round(amount)) < 0.005 ? moneyInt : moneyDec).format(amount)} ${currency}`;
 export const fmtPct = (share: number) => `${pctFmt.format(share * 100)}%`;
 
+/** "15:22:03". */
 export function fmtTime(iso: string | null): string {
   if (!iso) return DASH;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return DASH;
   return d.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+const MONTHS = ["ian", "feb", "mar", "apr", "mai", "iun", "iul", "aug", "sept", "oct", "nov", "dec"];
+
+/** The console's one way to say when: "15:22:03" today, "11 dec, 15:22" another day ("11 dec 2025, 15:22"
+ *  another year). */
+export function fmtWhen(iso: string | null, now = new Date()): string {
+  if (!iso) return DASH;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return DASH;
+  const sameYear = d.getFullYear() === now.getFullYear();
+  if (sameYear && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) return fmtTime(iso);
+  const hm = d.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" });
+  return `${d.getDate()} ${MONTHS[d.getMonth()] ?? ""}${sameYear ? "" : ` ${d.getFullYear()}`}, ${hm}`;
+}
+
+/** "Așteaptă de 12 min" from the moment a request arrived. */
+export function waitedLabel(iso: string | null, now: number): string | null {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return null;
+  const s = Math.max(0, Math.floor((now - t) / 1000));
+  if (s < 60) return "Așteaptă de mai puțin de un minut";
+  const m = Math.floor(s / 60);
+  if (m < 60) return `Așteaptă de ${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `Așteaptă de ${h} h ${String(m % 60).padStart(2, "0")} min`;
+  const days = Math.floor(h / 24);
+  return `Așteaptă de ${days} ${plural(days, "zi", "zile", "de zile")}`;
 }
 
 /** "1 cerere" / "2 cereri" / "20 de cereri" with Romanian plural rules. */
@@ -123,19 +154,21 @@ export function monthsLabel(n: number | null): string | null {
   return `${fmtInt(n)} ${plural(n, "lună", "luni", "de luni")}`;
 }
 
-/** "Refuzat: artistul nu acceptă pariuri", without doubling a "Refuzat" the API already wrote. */
+/** "Refuzată: artistul nu acceptă pariuri". The request is feminine ("cererea"), so a "Refuzat" the server wrote
+ *  becomes "Refuzată", and it is never doubled. */
 export function refusalText(reason: string | null): string {
-  if (!reason) return "Refuzat: regula artistului";
+  if (!reason) return "Refuzată: regula artistului";
   const r = reason.trim();
-  return /^refuzat/i.test(r) ? r : `Refuzat: ${r}`;
+  const m = /^refuzat[ăa]?(?=[\s:,.]|$)/i.exec(r);
+  return m ? `Refuzată${r.slice(m[0].length)}` : `Refuzată: ${r}`;
 }
 
 const STATUS: Record<string, string> = {
   draft_issued: "Draft emis",
   pending_approval: "Așteaptă acordul",
-  refused: "Refuzat",
+  refused: "Refuzată",
   revoked: "Draft retras",
-  lead: "Pregătită pentru parteneriate",
+  lead: "Pregătită pentru echipa de parteneriate",
 };
 
 export const statusText = (status: string | null) => (status ? STATUS[status] ?? status : DASH);
@@ -148,7 +181,32 @@ const BY: Record<string, string> = {
   artist: "de artist",
 };
 
-export const byLabel = (by: string | null) => (by ? BY[by] ?? by : null);
+export const byLabel = (by: string | null) => (by ? BY[by] ?? null : null);
+
+/** Who decided a request, as a line of its own ("decision.by"; the engine's `by_label` wins when it sends one). */
+const DECIDED_BY: Record<string, string> = {
+  label: "Casa de discuri, în consolă",
+  artist: "Artistul, în consola artistului",
+  rules: "Regulile artistului, automat",
+};
+
+export const decidedByText = (by: string | null) => (by ? DECIDED_BY[by] ?? null : null);
+
+/** "Aprobată de artist" / "Refuzată de casa de discuri", for a request a person decided. */
+export function personDecisionText(by: string | null, status: string | null): string | null {
+  if (by !== "label" && by !== "artist") return null;
+  const who = by === "label" ? "de casa de discuri" : "de artist";
+  if (status === "refused") return `Refuzată ${who}`;
+  if (status === "draft_issued" || status === "revoked") return `Aprobată ${who}`;
+  return null;
+}
+
+/** "Casa de discuri" -> "casa de discuri" inside a sentence; leaves "INNA" or "AI" alone. */
+export function lowerFirst(s: string): string {
+  const a = s.charAt(0);
+  const b = s.charAt(1);
+  return b && b === b.toLowerCase() && b !== b.toUpperCase() ? a.toLowerCase() + s.slice(1) : s;
+}
 
 /** "47 s", "2 min 05 s". */
 export function secondsLabel(n: number | null): string | null {

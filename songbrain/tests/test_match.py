@@ -645,12 +645,12 @@ def test_word_list_finds_nothing_in_plain_text():
 
 def test_categories_by_words_without_a_model(made_up, no_model):
     res = m.match(brief="ofertă la espresso în cafeneaua noastră", categories=CATEGORIES)
-    assert res["detected_category"] == {"id": "coffee", "label": "Cafea", "source": "words", "confidence": 0.65,
-                                        "why": "în brief: „espresso”, „cafeneaua”"}
+    assert res["detected_category"] == {"id": "coffee", "label": "Cafea", "source": "words", "confidence": 0.8,
+                                        "why": "în cuvintele tale: „espresso”, „cafeneaua”"}
     assert res["category_used"] == "coffee"
     res = m.match(brief="ceva frumos", categories=CATEGORIES)
     assert res["detected_category"] == NONE_DETECTED and res["category_used"] == "other"  # never null: ask
-    assert res["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": []}
+    assert res["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": [], "basis": "none"}
 
 
 def test_the_requested_category_wins_for_category_used(made_up, no_model):
@@ -724,7 +724,7 @@ def test_no_frames_and_no_brief_ignores_the_model_category(made_up, monkeypatch)
     monkeypatch.setattr(m, "frames_have_face", lambda frames: True)  # no frames go out
     res = m.match(clip_path=CLIP, categories=CATEGORIES)
     assert res["detected_category"] == NONE_DETECTED and res["category_used"] == "other"
-    assert res["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": []}
+    assert res["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": [], "basis": "none"}
 
 
 def test_parse_category_is_strict():
@@ -971,21 +971,29 @@ MORE_CATEGORIES = CATEGORIES + [{"id": "food", "label": "Mâncare"}, {"id": "sna
 NOT_NEEDED = {"needed": False, "reason": None, "suggestions": []}
 
 
+def _not_needed(basis):
+    return {**NOT_NEEDED, "basis": basis}
+
+
 @pytest.mark.parametrize("sent", [None, "", "   "])
 def test_no_category_is_the_normal_case(made_up, no_model, sent):
     res = m.match(brief="ofertă la espresso și cappuccino", category=sent, categories=CATEGORIES)
     assert res["category_used"] == "coffee" and res["detected_category"]["source"] == "words"
-    assert res["detected_category"]["confidence"] == 0.65 and res["category_confirm"] == NOT_NEEDED
+    assert res["detected_category"]["confidence"] == 0.8 and res["category_confirm"] == _not_needed("words")
     res = m.match(clip_path=CLIP, category=sent, categories=CATEGORIES)  # a clip, no model, no brief
     assert res["category_used"] == "other" and len(res["candidates"]) == 3
-    assert res["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": []}
+    assert res["category_confirm"] == {"needed": True, "reason": "no_signal", "suggestions": [], "basis": "none"}
 
 
-def test_one_word_in_the_brief_is_a_guess_to_confirm(made_up, no_model):
+def test_one_sure_word_is_enough_and_one_weak_word_is_a_guess(made_up, no_model):
     res = m.match(brief="ofertă la espresso", categories=CATEGORIES)
-    assert res["detected_category"]["confidence"] == 0.5 and res["category_used"] == "coffee"  # the best guess
-    assert res["category_confirm"] == {"needed": True, "reason": "low_confidence",
-                                       "suggestions": [{"id": "coffee", "label": "Cafea"}]}
+    assert res["detected_category"]["confidence"] == 0.7 and res["category_used"] == "coffee"
+    assert res["category_confirm"] == _not_needed("words")  # "espresso" names coffee outright: no question
+    res = m.match(brief="un meniu nou de toamnă", categories=MORE_CATEGORIES)  # "meniu" alone: a guess
+    assert res["detected_category"]["confidence"] == 0.5 and res["category_used"] == "food"
+    assert res["detected_category"]["source"] == "words"
+    assert res["category_confirm"] == {"needed": True, "reason": "low_confidence", "basis": "words",
+                                       "suggestions": [{"id": "food", "label": "Mâncare"}]}
 
 
 def test_rank_by_words_counts_over_every_text():
@@ -994,11 +1002,14 @@ def test_rank_by_words_counts_over_every_text():
     assert m.rank_by_words(None, "", "un clip frumos") == []
 
 
-def test_suggestions_put_restricted_ones_behind_and_stop_at_three():
+def test_suggestions_put_restricted_ones_first_and_stop_at_three():
     det = {"id": "snacks", "label": "Dulciuri", "source": "model", "confidence": 0.4, "why": "o ciocolată"}
     out = m.suggest_categories(det, ["bere, whisky, vodka și pizza"], MORE_CATEGORIES, m.RESTRICTED_CATEGORIES)
-    assert [s["id"] for s in out] == ["snacks", "food", "alcohol"]  # alcohol has more words, yet comes after food
-    assert out[1] == {"id": "food", "label": "Mâncare"}
+    assert [s["id"] for s in out] == ["alcohol", "snacks", "food"]  # an alcohol brand cannot slip through
+    assert out[2] == {"id": "food", "label": "Mâncare"}
+    sport = m.suggest_categories(None, ["Pariuri sportive pentru derby"], MORE_CATEGORIES + [
+        {"id": "betting", "label": "Pariuri"}, {"id": "fitness", "label": "Sport și fitness"}], None)
+    assert [s["id"] for s in sport] == ["betting", "fitness"]
     many = m.suggest_categories(None, ["cafea, pizza, ciocolată, bere și vacanță"], None, set())
     assert len(many) == 3 and many[0] == {"id": "coffee", "label": "coffee"}  # no list: the id is the label
     # a detected restricted category stays first: it is what was seen, not a push
@@ -1019,13 +1030,24 @@ def test_restricted_categories_read_the_catalogue_rules(made_up):
 def test_category_confirm_rule():
     weak = {"id": "coffee", "label": "Cafea", "source": "words", "confidence": 0.5, "why": "x"}
     sure = dict(weak, confidence=0.6)
-    assert m.category_confirm(sure) == NOT_NEEDED  # 0.6 is enough
+    assert m.category_confirm(sure) == _not_needed("words")  # 0.6 is enough
     assert m.category_confirm(weak, texts=["espresso"])["reason"] == "low_confidence"
     assert m.category_confirm(dict(weak, confidence=None))["reason"] == "low_confidence"
-    assert m.category_confirm(NONE_DETECTED) == {"needed": True, "reason": "no_signal", "suggestions": []}
+    assert m.category_confirm(NONE_DETECTED) == {"needed": True, "reason": "no_signal", "suggestions": [],
+                                                 "basis": "none"}
     assert m.category_confirm(None)["reason"] == "no_signal"
-    assert m.category_confirm(NONE_DETECTED, sent="tech", used="tech") == NOT_NEEDED  # the customer chose it
-    assert m.category_confirm(weak, sent="tech", used="coffee", confirmed=True) == NOT_NEEDED
+    assert m.category_confirm(NONE_DETECTED, sent="tech", used="tech") == _not_needed("none")  # the customer's
+    assert m.category_confirm(weak, sent="tech", used="coffee", confirmed=True) == _not_needed("words")
+
+
+def test_basis_tells_words_from_clip():
+    look = {"id": "snacks", "label": "Dulciuri", "source": "model", "confidence": 0.4, "why": "o ciocolată"}
+    assert m.category_confirm(look, from_clip=True)["basis"] == "clip"  # not sure from the clip
+    assert m.category_confirm(look, from_clip=False)["basis"] == "words"  # the model read the words only
+    words = dict(look, source="words")
+    assert m.category_confirm(words, from_clip=True)["basis"] == "words"  # the word list never reads frames
+    assert m.category_confirm(NONE_DETECTED, from_clip=True)["basis"] == "none"
+    assert m.confirm_basis(None) == "none" and set(m.BASES) == {"words", "clip", "none"}
 
 
 def test_the_customer_confirmed_category_beats_the_clip(made_up, monkeypatch):
@@ -1034,7 +1056,7 @@ def test_the_customer_confirmed_category_beats_the_clip(made_up, monkeypatch):
     res = m.match(clip_path=CLIP, category="coffee", categories=CATEGORIES, category_confirmed=True)
     assert res["category_used"] == "coffee" and res["category_conflict"] is None
     assert res["detected_category"]["id"] == "soft_drinks" and res["detected_category"]["confidence"] == 0.9
-    assert res["category_confirm"] == NOT_NEEDED
+    assert res["category_confirm"] == _not_needed("clip")
     text = _sent_text(fake.calls[0])
     assert "Brand category: Cafea (coffee)." in text and "although the form said" not in text
     assert len(fake.look_calls) == 1 and len(fake.calls) == 1  # no extra model call
@@ -1042,7 +1064,7 @@ def test_the_customer_confirmed_category_beats_the_clip(made_up, monkeypatch):
     res = m.match(clip_path=CLIP, category="coffee", categories=CATEGORIES)
     assert res["category_used"] == "soft_drinks" and res["category_conflict"] == {"sent": "coffee",
                                                                                   "detected": "soft_drinks"}
-    assert res["category_confirm"] == NOT_NEEDED  # read with 0.9: nothing to ask
+    assert res["category_confirm"] == _not_needed("clip")  # read with 0.9: nothing to ask
 
 
 def test_confirmed_without_a_category_changes_nothing(made_up, monkeypatch):
@@ -1059,7 +1081,9 @@ def test_a_weak_look_is_a_guess_with_suggestions_from_its_words(made_up, monkeyp
     res = m.match(brief="bere, whisky și pizza", clip_path=CLIP, categories=MORE_CATEGORIES)
     assert res["category_used"] == "snacks" and res["detected_category"]["source"] == "model"
     assert res["category_confirm"]["needed"] is True and res["category_confirm"]["reason"] == "low_confidence"
-    assert [s["id"] for s in res["category_confirm"]["suggestions"]] == ["snacks", "food", "alcohol"]
+    # restricted first: the brief's alcohol words cannot slip through behind the look's guess
+    assert [s["id"] for s in res["category_confirm"]["suggestions"]] == ["alcohol", "snacks", "food"]
+    assert res["category_confirm"]["basis"] == "clip"  # not sure from the clip
     assert len(fake.look_calls) == 1 and len(fake.calls) == 1
 
 
@@ -1069,7 +1093,7 @@ def test_a_look_without_a_product_leaves_the_category_to_the_brief(made_up, monk
     res = m.match(brief="ofertă la espresso și cappuccino", clip_path=CLIP, categories=CATEGORIES)
     assert res["explain"]["look"] == "ok"
     assert res["detected_category"]["id"] == "coffee" and res["detected_category"]["source"] == "words"
-    assert res["category_used"] == "coffee" and res["category_confirm"] == NOT_NEEDED
+    assert res["category_used"] == "coffee" and res["category_confirm"] == _not_needed("words")
     res = m.match(clip_path=CLIP, categories=CATEGORIES)  # nothing anywhere: the look's empty reading stays
     assert res["detected_category"]["source"] == "model" and res["detected_category"]["id"] is None
     assert res["category_used"] == "other" and res["category_confirm"]["reason"] == "no_signal"
@@ -1077,6 +1101,178 @@ def test_a_look_without_a_product_leaves_the_category_to_the_brief(made_up, monk
 
 def test_a_failed_pick_still_tells_when_to_ask(made_up, monkeypatch):
     _cli_backend(monkeypatch, FakeCli(error=llm_cli.CliError("exit 1")))
-    res = m.match(brief="bere rece", categories=CATEGORIES)
-    assert res["explain"]["status"] == "failed" and res["category_used"] == "alcohol"
-    assert res["category_confirm"]["reason"] == "low_confidence"
+    res = m.match(brief="un meniu nou", categories=MORE_CATEGORIES)  # one weak word
+    assert res["explain"]["status"] == "failed" and res["category_used"] == "food"
+    assert res["category_confirm"]["reason"] == "low_confidence" and res["category_confirm"]["basis"] == "words"
+
+
+# ------------------------------------------------------------- judges, 12 Dec: words only, restricted first, reasons
+
+# One phrase per category in Romanian with diacritics, the same without them, and one in English. Each names its
+# category outright, so each must be sure (0.6 or more) from the words alone.
+WORD_TABLE = {
+    "coffee": ("O cafenea nouă în centru", "O cafenea noua in centru", "A new coffee place downtown"),
+    "food": ("Pizza proaspătă și burgeri", "Pizza proaspata si burgeri", "Fresh pizza and burgers"),
+    "snacks": ("Ciocolată cu alune și biscuiți", "Ciocolata cu alune si biscuiti", "Chocolate cookies for the break"),
+    "fashion": ("Colecția nouă de rochii și pantofi", "Colectia noua de rochii si pantofi", "New sneakers and clothes"),
+    "beauty": ("Un parfum nou și un ruj", "Un parfum nou si un ruj", "Lipstick and skincare"),
+    "fitness": ("Abonament la sală de fitness", "Abonament la sala de fitness", "Gym workout every morning"),
+    "automotive": ("O mașină electrică nouă", "O masina electrica noua", "Test drive the new car"),
+    "tech": ("Laptopuri de gaming la preț bun", "Laptopuri de gaming la pret bun", "Gaming laptops and gadgets"),
+    "telecom": ("Telefon nou cu abonament și roaming", "Telefon nou cu abonament si roaming",
+                "A new phone with unlimited roaming"),
+    "travel": ("Vacanță la mare, hotel cu plajă", "Vacanta la mare, hotel cu plaja", "Summer holiday at the beach"),
+    "finance": ("Credit cu dobândă mică la bancă", "Credit cu dobanda mica la banca", "Low rates from your bank"),
+    "kids": ("Jucării pentru copii", "Jucarii pentru copii", "Toys for kids"),
+    "retail": ("Reduceri mari la supermarket și mall", "Reduceri mari la supermarket si mall",
+               "Black Friday at the mall"),
+    "home": ("Canapea nouă pentru dormitor", "Canapea noua pentru dormitor", "A new sofa and furniture"),
+    "health": ("Vitamine de la farmacie, fără rețetă", "Vitamine de la farmacie, fara reteta",
+               "Vitamins from the pharmacy"),
+    "events": ("Concert și festival de vară", "Concert si festival de vara", "Wedding and conference season"),
+    "energy_drinks": ("O băutură energizantă", "O bautura energizanta", "Energy drinks with taurine"),
+    "soft_drinks": ("O doză de suc acidulat", "O doza de suc acidulat", "Cold lemonade and soda"),
+    "alcohol": ("Bere rece și vin roșu", "Bere rece si vin rosu", "Cold beer and wine"),
+    "tobacco": ("Țigări și tutun de calitate", "Tigari si tutun de calitate", "Cigarettes and vaping"),
+    "betting": ("Pariuri pe meciul de fotbal, cote mărite", "Pariuri pe meciul de fotbal, cote marite",
+                "Sports betting and casino"),
+    "politics": ("Votați partidul nostru la alegerile locale", "Votati partidul nostru la alegerile locale",
+                 "Vote in the election"),
+}
+
+
+@pytest.mark.parametrize("cid, phrase", [(cid, p) for cid, ps in WORD_TABLE.items() for p in ps])
+def test_every_category_is_sure_from_its_words(cid, phrase):
+    hit = m.detect_by_words(phrase)
+    assert hit is not None and hit["id"] == cid, (phrase, hit)
+    assert hit["sure"] is True and hit["confidence"] >= m.CONFLICT_CONFIDENCE, (phrase, hit)
+
+
+def test_the_word_table_covers_every_category():
+    assert set(WORD_TABLE) | {"other"} == set(m.CATEGORY_WORDS) and len(m.CATEGORY_WORDS) == 23
+    assert set(m.CATEGORY_SPECIFICITY) == set(m.CATEGORY_WORDS)
+    assert all(set(weak) <= set(m.CATEGORY_WORDS[cid]) for cid, weak in m.CATEGORY_WEAK.items())
+
+
+@pytest.mark.parametrize("word", ["cafenea", "espresso", "cappuccino", "Cafenea", "CAPPUCCINO", "cafeneaua"])
+def test_one_coffee_word_is_sure_without_a_model(made_up, no_model, word):
+    res = m.match(brief=word, categories=CATEGORIES)
+    det = res["detected_category"]
+    assert det["id"] == "coffee" and det["source"] == "words" and det["confidence"] >= 0.6
+    assert res["category_confirm"] == _not_needed("words")
+
+
+@pytest.mark.parametrize("brief, cid", [
+    ("Pariuri sportive pentru derby", "betting"), ("Pariuri sportive pentru derby, cote live", "betting"),
+    ("sala de pariuri", "betting"), ("aplicație de pariuri", "betting"), ("aplicatie de pariuri", "betting"),
+    ("pizza și bere", "alcohol"), ("bere la festival", "alcohol"), ("un joc de sloturi online", "betting"),
+    ("tutun pentru narghilea la petrecere", "tobacco"), ("concert pentru partidul nostru", "politics"),
+    ("haine de sport", "fashion"), ("o mașină de cafea", "coffee"), ("cafea și desert", "coffee"),
+    ("energy drink for the gym", "energy_drinks"),
+])
+def test_two_categories_named_the_restricted_then_the_more_specific_wins(brief, cid):
+    hit = m.detect_by_words(brief)
+    assert hit["id"] == cid and hit["confidence"] >= 0.6, hit
+
+
+def test_the_judges_betting_brief_is_betting_and_never_asks_as_sport(made_up, no_model):
+    cats = CATEGORIES + [{"id": "betting", "label": "Pariuri"}, {"id": "fitness", "label": "Sport și fitness"}]
+    res = m.match(brief="Pariuri sportive pentru derby, cote live", categories=cats)
+    assert res["detected_category"]["id"] == "betting" and res["category_used"] == "betting"
+    assert res["detected_category"]["source"] == "words" and res["category_confirm"]["needed"] is False
+
+
+def test_a_weak_restricted_word_does_not_take_the_category_but_asks_first():
+    for brief, cid, held in [("pun pariu că îți place cafeaua", "coffee", "betting"),
+                             ("alegeri sănătoase cu suc natural", "soft_drinks", "politics")]:
+        hit = m.detect_by_words(brief)
+        assert hit["id"] == cid and hit["confidence"] < m.CONFLICT_CONFIDENCE, hit  # asked, not decided
+        det = {"id": cid, "source": "words", "confidence": hit["confidence"]}
+        sugg = m.category_confirm(det, texts=[brief], restricted=m.RESTRICTED_CATEGORIES)["suggestions"]
+        assert [s["id"] for s in sugg] == [held, cid]  # the restricted one first
+    assert m.detect_by_words("bere și pariuri")["confidence"] < 0.6  # two restricted ones: ask which
+    assert m.detect_by_words("politica de retur")["confidence"] == 0.5  # one weak word: a guess
+
+
+def test_words_never_hit_lookalikes():
+    for brief in ("alergie la polen", "un clip frumos", "eventual acasă", "produsele sale, de autor"):
+        assert m.detect_by_words(brief) is None, brief
+    assert m.detect_by_words("alergare de dimineață")["id"] == "fitness"
+
+
+def test_no_text_says_brief():
+    res = m.match(brief="ceva pentru clientul nostru", categories=CATEGORIES)  # no cue
+    res2 = m.match(brief="o cafea caldă", categories=CATEGORIES)
+    texts = [r for x in (res, res2) for c in x["candidates"] for r in c["reasons"]]
+    texts.append(res2["detected_category"]["why"])
+    assert res2["detected_category"]["why"] == "în cuvintele tale: „cafea”"
+    assert any("Cuvintele tale nu spun" in t for t in texts)
+    for t in texts:
+        low = t.lower()
+        assert "brief" not in low and "industri" not in low and "domeniu" not in low, t
+
+
+def test_time_and_length_texts():
+    assert m.span_text(104.2, 113.4) == "1:44–1:53" and m.time_text(9.6) == "0:10" and m.time_text(0) == "0:00"
+    assert m.length_text(9.6) == "9,6 s" and m.length_text(10.0) == "10 s"
+
+
+# -------------------------------------------------------------------------------- the song reasons agree
+
+def test_a_model_reason_is_the_main_one_and_the_measured_one_is_secondary(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(_answer(("zeu", 0.9, "Se potrivește direct cu doza din clip."))))
+    res = m.match(brief="o doză rece", customer_kind="agency")
+    first = res["candidates"][0]
+    assert first["reasons"][0] == "Se potrivește direct cu doza din clip."  # unchanged for older readers
+    assert first["reason_main"] == "Se potrivește direct cu doza din clip."
+    assert first["reasons_more"] == first["reasons"][1:] and first["reasons_more"][0].startswith("Tempo 146")
+    for c in res["candidates"]:
+        assert c["reason_main"] in c["reasons"] and set(c["reasons_more"]) == set(c["reasons"]) - {c["reason_main"]}
+
+
+DRAWBACKS = ("mai lent decât", "mai alert decât", "decât ritmul", "decât clipul")
+
+
+def test_the_fallback_for_cafea_never_speaks_of_a_tempo_nobody_asked_for(made_up, no_model):
+    for brief in ("cafea", "o cafenea de cartier", "promo de toamnă pentru o cafenea"):
+        for c in m.match(brief=brief)["candidates"]:
+            for r in c["reasons"]:
+                assert "cerut" not in r and not any(d in r for d in DRAWBACKS), (brief, r)
+            assert c["reason_main"] and c["reasons_more"]
+    # a tempo the customer named may be called "cerut"
+    slow = m.match(brief="ceva lent și calm")["candidates"]
+    assert any("cerut („lent”)" in r for c in slow for r in c["reasons"])
+    assert not any(d in r for c in slow for r in c["reasons"] for d in DRAWBACKS)
+
+
+def test_a_clip_tempo_reason_is_never_a_drawback(monkeypatch, made_up, no_model):
+    fake = types.ModuleType("sync.clipinfo")
+    fake.describe = lambda p: {"duration": 9.6, "width": 1080, "height": 1920, "fps": 30.0,
+                               "shots": [{"start": 0.0, "end": 9.6}], "motion": 0.1, "brightness": 0.5,
+                               "warmth": 0.5}
+    monkeypatch.setitem(sys.modules, "sync.clipinfo", fake)
+    reasons = [c["reasons"][0] for c in m.match(clip_path=CLIP, brief="energic")["candidates"]]
+    assert all(r.startswith("Tempo ") and not any(d in r for d in DRAWBACKS) for r in reasons), reasons
+    assert any("peste un singur cadru de 9,6 s cu mișcare lentă" in r for r in reasons), reasons
+
+
+def test_a_pin_reason_is_the_main_one(made_up, no_model):
+    out = m.candidates_from_picks([{"song_id": "zeu", "fit": 0.9, "reason": "Salvată: rapidă."}], brief="x")
+    first = out["candidates"][0]
+    assert first["reason_main"] == "Salvată: rapidă." and first["reasons_more"][0].startswith("Tempo ")
+
+
+# ------------------------------------------------------------------------------------------------ length cap
+
+def test_the_cut_is_never_longer_than_the_cap(monkeypatch, made_up, no_model):
+    seen = []
+
+    def spy(analysis, target_length=15.0, prefer="chorus"):
+        seen.append(target_length)
+        return _standin_choose_cut(analysis, target_length)
+
+    monkeypatch.setitem(sys.modules, "cutter.cut", types.SimpleNamespace(choose_cut=spy))
+    m.match(brief="cafea", clip_length=60.0)
+    m.candidates_from_picks([{"song_id": "zeu", "fit": 0.9, "reason": "x"}], brief="x", clip_length=42.0)
+    assert seen and set(seen) == {m.MAX_TARGET_LENGTH} and m.MAX_TARGET_LENGTH == 15.0
+    assert m.target_length(9.6, None) == 9.6 and m.target_length(None, {"duration": 60.0}) == 15.0

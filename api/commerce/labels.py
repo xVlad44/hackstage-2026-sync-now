@@ -40,7 +40,7 @@ CATEGORIES: dict[str, tuple[str, str]] = {
     "events": ("Evenimente și festivaluri", "evenimente"),
     "energy_drinks": ("Băuturi energizante", "băuturi energizante"),
     "soft_drinks": ("Băuturi răcoritoare", "băuturi răcoritoare"),
-    "other": ("Alt domeniu", "alte domenii"),
+    "other": ("Altele", "alte categorii"),
     "alcohol": ("Alcool", "alcool"),
     "tobacco": ("Tutun și vape", "tutun și vape"),
     "betting": ("Pariuri și jocuri de noroc", "pariuri"),
@@ -69,26 +69,26 @@ TIERS: dict[str, str] = {
 RIGHTS: dict[str, str] = {
     "clear": "Drepturi verificate",
     "to_check": "Drepturi de verificat",
-    "excluded": "Exclusă din ofertă",
+    "excluded": "Scoasă din catalog",
 }
 
 STATUSES: dict[str, str] = {
     "draft_issued": "Draft emis",
-    "refused": "Refuzat",
-    "pending_approval": "Așteaptă acord",
+    "refused": "Refuzată",
+    "pending_approval": "Așteaptă acordul",
     "revoked": "Draft retras",
     "lead": "Pregătită pentru echipa de parteneriate",
 }
 
 # The decision trail of a sale (GET /api/sales/{sale_id} -> "events"): kind -> label.
 EVENT_KINDS: dict[str, str] = {
-    "requested": "Cerere primită",
-    "rule_applied": "Regula artistului aplicată",
-    "waiting": "Așteaptă acord",
+    "requested": "Cerere de la brand",
+    "rule_applied": "Regula artistului",
+    "waiting": "Așteaptă acordul",
     "approved": "Aprobată",
     "refused": "Refuzată",
     "brand_validated": "Brand validat",
-    "brand_blocked": "Brand blocat pentru această piesă",
+    "brand_blocked": "Brand blocat",
     "draft_issued": "Draft emis",
     "revoked": "Draft retras",
     "lead_prepared": "Pregătită pentru echipa de parteneriate",
@@ -97,10 +97,23 @@ EVENT_KINDS: dict[str, str] = {
 # GET /api/licences/{licence_id}/status -> "label", and the status line on the licence page.
 LICENCE_STATUSES: dict[str, str] = {
     "active": "Draft activ",
-    "revoked": "Draft retras de casa de discuri",
+    "revoked": "Casa de discuri a retras acest draft.",
     "expired": "Draft expirat",
 }
-LICENCE_REVOKED_BY_ARTIST = "Draft retras de artist"
+LICENCE_REVOKED_BY_ARTIST = "Artistul a retras acest draft."
+
+# Who decided a request (sale "decision.by" -> "decision.by_label"); also who made a brand entry.
+DECIDED_BY: dict[str, str] = {
+    "rules": "regulile artistului",
+    "label": "casa de discuri",
+    "artist": "artistul",
+}
+# The people who decide in a console (POST /api/sales/{id}/decision "by", PUT /api/brands "by").
+DECIDERS = ("label", "artist")
+
+
+def decided_by_label(by: str | None) -> str | None:
+    return DECIDED_BY.get(by or "")
 
 MODES: dict[str, str] = {
     "standard": "Standard",
@@ -117,6 +130,15 @@ MONTHS_RO = [
     "ianuarie", "februarie", "martie", "aprilie", "mai", "iunie",
     "iulie", "august", "septembrie", "octombrie", "noiembrie", "decembrie",
 ]
+
+
+def count_ro(n: int, one: str, many: str) -> str:
+    """Romanian count: "1 clip", "2 clipuri", "20 de clipuri", "101 clipuri" ("de" from 20 on, by the last two
+    digits, and for 0)."""
+    if n == 1:
+        return f"1 {one}"
+    rest = abs(n) % 100
+    return f"{n} de {many}" if n == 0 or rest == 0 or rest >= 20 else f"{n} {many}"
 
 
 def category_label(category: str) -> str:

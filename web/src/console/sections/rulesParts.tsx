@@ -1,8 +1,9 @@
 // Small pieces shared by the rules and brands sections: the shapes that tell the modes apart without colour, the
-// segmented radio control, a plain (non-glass) notice, short-lived messages and a date in Romanian.
+// segmented radio control, a plain (non-glass) notice, short-lived messages, the undo toast and a date in Romanian.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FocusEvent, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 export type ShapeKind = 'auto' | 'approval' | 'refused'
 
@@ -119,6 +120,103 @@ export function useFlash(ms = 6000) {
   )
 
   return [map, show] as const
+}
+
+/**
+ * A short message at the foot of the screen, with at most one action ("Anulează"). It sits on document.body: the
+ * console's glass sections clip and contain fixed children. It closes itself after `ms` (null: stays), waits while
+ * the pointer or the keyboard is on it, closes with Escape, and gives the focus back to where it was when it opened.
+ * The words are announced by the caller's live region, not here, so they are read once.
+ */
+export function Toast({
+  text,
+  action,
+  onAction,
+  busy = false,
+  hint,
+  ms,
+  onClose,
+}: {
+  text: string
+  action?: string
+  onAction?: () => void
+  busy?: boolean
+  hint?: string
+  ms: number | null
+  onClose: () => void
+}) {
+  const [paused, setPaused] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const closeRef = useRef(onClose)
+  const back = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    closeRef.current = onClose
+  }, [onClose])
+
+  // Where the focus was when the toast appeared: it goes back there if the toast closes while holding it.
+  useEffect(() => {
+    const el = document.activeElement
+    back.current = el instanceof HTMLElement ? el : null
+    const node = box.current
+    return () => {
+      if (node && node.contains(document.activeElement) && back.current?.isConnected) back.current.focus()
+    }
+  }, [])
+
+  // The action went away (it ran) while the keyboard was on it: keep the focus in the toast.
+  useEffect(() => {
+    if (!action && box.current && !box.current.contains(document.activeElement) && paused) box.current.focus()
+  }, [action, paused])
+
+  // Only an offer to act waits for the person; a plain result closes on time and the focus goes back.
+  const waiting = paused && !!action
+  useEffect(() => {
+    if (ms === null || waiting) return
+    const t = window.setTimeout(() => closeRef.current(), ms)
+    return () => window.clearTimeout(t)
+  }, [ms, waiting, text])
+
+  return createPortal(
+    <div
+      ref={box}
+      className="ru-toast"
+      tabIndex={-1}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(box.current?.contains(document.activeElement) ?? false)}
+      onFocus={() => setPaused(true)}
+      onBlur={(e) => {
+        const next = e.relatedTarget
+        if (!(next instanceof Node && e.currentTarget.contains(next))) setPaused(false)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          closeRef.current()
+        }
+      }}
+    >
+      <p className="ru-toast__text">{text}</p>
+      {action && (
+        <span className="ru-toast__act">
+          <button
+            type="button"
+            className="cn-btn ru-toast__btn"
+            aria-disabled={busy || undefined}
+            aria-keyshortcuts={hint ? 'Control+Z Meta+Z' : undefined}
+            onClick={() => {
+              if (!busy) onAction?.()
+            }}
+          >
+            {busy && <Busy />}
+            {busy ? 'Anulăm' : action}
+          </button>
+          {hint && <span className="ru-toast__hint">{hint}</span>}
+        </span>
+      )}
+    </div>,
+    document.body,
+  )
 }
 
 /** "azi, 14:32" or "11 dec., 09:05". */

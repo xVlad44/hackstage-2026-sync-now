@@ -1,5 +1,7 @@
-// The rendered clip of a request, playing in place. Always muted until the person turns the sound on.
-// `autoPlay` starts it by itself (muted); under prefers-reduced-motion nothing starts by itself and the first
+// The montage of a request (the brand's clip with the song cut in), playing in place. Always muted until the
+// person turns the sound on, and only one montage on the page has sound at a time. A montage plays only while at
+// least half of it is in view (IntersectionObserver): out of view it pauses and goes quiet. `autoPlay` starts it by
+// itself (muted) when it comes into view; under prefers-reduced-motion nothing starts by itself and the first
 // frame stays still.
 
 import { useEffect, useRef, useState } from "react";
@@ -11,6 +13,9 @@ import { useReducedMotion } from "./ui";
 export function clipUrl(sale: Sale): string | null {
   return videoUrlOf({ video_url: sale.video_url, video_path: sale.video_path });
 }
+
+// The one montage that has its sound on, so turning on another one turns this one off.
+let withSound: { id: symbol; quiet: () => void } | null = null;
 
 function PlayIcon() {
   return (
@@ -43,15 +48,27 @@ function SoundIcon({ on }: { on: boolean }) {
 
 export function ClipPlayer({ src, title, autoPlay }: { src: string | null; title: string; autoPlay: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const frameRef = useRef<HTMLElement>(null);
+  const me = useRef(Symbol("montaj"));
   const reduced = useReducedMotion();
   const still = !autoPlay || reduced;
   const [muted, setMuted] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
+  const [inView, setInView] = useState(false);
 
-  // A still clip shows its first frame (#t= media fragment) instead of a black box.
+  // A still montage shows its first frame (#t= media fragment) instead of a black box.
   const shown = src && still && !src.includes("#") ? `${src}#t=0.1` : src;
+
+  const quiet = () => {
+    const v = ref.current;
+    if (v) v.muted = true;
+    setMuted(true);
+    if (withSound?.id === me.current) withSound = null;
+  };
+  const quietRef = useRef(quiet);
+  quietRef.current = quiet;
 
   useEffect(() => {
     setFailed(false);
@@ -60,19 +77,49 @@ export function ClipPlayer({ src, title, autoPlay }: { src: string | null; title
     setMuted(true);
   }, [src]);
 
+  // In view means at least half of the montage shows.
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setInView(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        const e = entries[entries.length - 1];
+        if (e) setInView(e.isIntersecting && e.intersectionRatio >= 0.5);
+      },
+      { threshold: [0, 0.5, 1] },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [shown, failed]);
+
   useEffect(() => {
     const v = ref.current;
     if (!v || !shown) return;
-    v.muted = true;
+    if (!inView) {
+      v.pause();
+      if (!v.muted) quietRef.current();
+      return;
+    }
     if (!still) v.play().catch(() => setPlaying(false));
-    else v.pause();
-  }, [shown, still]);
+  }, [shown, still, inView]);
+
+  // A montage that leaves the page gives the sound back.
+  useEffect(() => {
+    const id = me.current;
+    return () => {
+      if (withSound?.id === id) withSound = null;
+    };
+  }, []);
 
   if (!src) {
     return (
       <div className="cn-clip cn-clip--empty">
-        <p>Fără clip</p>
-        <p className="cn-small">Cererea nu are un video randat.</p>
+        <p>Fără montaj</p>
+        <p className="cn-small">Cererea nu are montaj.</p>
       </div>
     );
   }
@@ -87,14 +134,19 @@ export function ClipPlayer({ src, title, autoPlay }: { src: string | null; title
   const toggleSound = () => {
     const v = ref.current;
     if (!v) return;
-    const next = !v.muted;
-    v.muted = next;
-    setMuted(next);
-    if (!next && v.paused) v.play().catch(() => setFailed(true));
+    if (!v.muted) {
+      quiet();
+      return;
+    }
+    if (withSound && withSound.id !== me.current) withSound.quiet();
+    withSound = { id: me.current, quiet: () => quietRef.current() };
+    v.muted = false;
+    setMuted(false);
+    if (v.paused) v.play().catch(() => setFailed(true));
   };
 
   return (
-    <figure className="cn-clip">
+    <figure className="cn-clip" ref={frameRef}>
       <video
         ref={ref}
         src={shown ?? undefined}
@@ -102,17 +154,17 @@ export function ClipPlayer({ src, title, autoPlay }: { src: string | null; title
         playsInline
         muted={muted}
         preload="metadata"
-        aria-label={`Clipul: ${title}`}
+        aria-label={`Montajul: ${title}`}
         onClick={togglePlay}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onLoadedMetadata={() => setReady(true)}
         onError={() => setFailed(true)}
       />
-      {!ready && !failed && <p className="cn-clip__msg">Încărcăm clipul</p>}
+      {!ready && !failed && <p className="cn-clip__msg">Încărcăm montajul</p>}
       {failed ? (
         <p className="cn-clip__msg">
-          Clipul nu se poate reda aici.{" "}
+          Montajul nu se poate reda aici.{" "}
           <a href={src} target="_blank" rel="noopener noreferrer">
             Deschide fișierul
           </a>
@@ -123,8 +175,8 @@ export function ClipPlayer({ src, title, autoPlay }: { src: string | null; title
             type="button"
             className="cn-btn cn-btn--icon"
             onClick={togglePlay}
-            aria-label={playing ? "Pune pauză" : "Redă clipul"}
-            title={playing ? "Pune pauză" : "Redă clipul"}
+            aria-label={playing ? "Pune pauză" : "Redă montajul"}
+            title={playing ? "Pune pauză" : "Redă montajul"}
           >
             {playing ? <PauseIcon /> : <PlayIcon />}
           </button>

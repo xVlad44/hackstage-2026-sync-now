@@ -35,11 +35,14 @@ log = logging.getLogger("songbrain.match")
 MAX_CANDIDATES = 3
 MIN_PICK_FIT = 0.4  # a model pick it rates lower than this is not shown; the feature ranking fills the gap
 DEFAULT_LENGTH = 15.0
+# The longest cut, whatever the clip's length: the start screen asks for about ten seconds, and a 60 s phone video
+# must not give a 60 s cut and three long renders. The API trims the clip itself to its first MAX_TARGET_LENGTH s.
+MAX_TARGET_LENGTH = 15.0
 FRAME_COUNT = 4
 FRAME_WIDTH = 320
 
 NO_MODEL = "Potrivire după tempo și energie, fără model."
-NO_SIGNAL_REASON = "Brieful nu spune ce ritm vrei; am ales piese cu energie și tempo diferite."
+NO_SIGNAL_REASON = "Cuvintele tale nu spun ce ritm vrei; am ales piese cu energie și tempo diferite."
 PICK_TIMEOUT_REASON = "Modelul nu a răspuns la timp, așa că piesa e aleasă după tempo și energie."
 PICK_ERROR_REASON = "Modelul nu a fost disponibil, așa că piesa e aleasă după tempo și energie."
 FILL_REASON = "Modelul a ales mai puțin de trei piese; aceasta completează lista după tempo și energie."
@@ -112,6 +115,9 @@ _LEXICON_GROUPS: list[tuple[tuple[str, ...], dict]] = [
      {"tempo": 90, "energy": 0.45, "moods": ["calm", "warm"]}),
 ]
 LEXICON: dict[str, dict] = {stem: hint for stems, hint in _LEXICON_GROUPS for stem in stems}
+# Stems that name a tempo outright. Only when the brief itself uses one may a reason speak of the tempo "cerut".
+TEMPO_STEMS = frozenset({"energ", "dinamic", "dynamic", "alert", "calm", "linist", "relax", "chill", "senin",
+                         "lent", "slow", "incet", "rapid", "fast", "repede"})
 # Entries matched only as the whole word (they start too many unrelated words: "autor", "modalitate", "carte").
 EXACT_ONLY = {"auto", "car", "cars", "moda", "game", "games", "deals", "pret", "ceas", "gust", "food", "bere",
               "promo", "cola", "soda", "casa", "home", "event"}
@@ -122,54 +128,85 @@ PHRASES = [stem for stem in LEXICON if " " in stem]
 
 
 # Which ad category a brief names (ids as in the catalogue's rules; accents stripped; stems of four letters or more
-# also match longer words unless listed in CATEGORY_EXACT). Used when no model reports the category.
+# also match longer words unless listed in CATEGORY_EXACT; a word takes the longest stem it matches). Used when no
+# model reports the category.
 CATEGORY_WORDS: dict[str, tuple[str, ...]] = {
-    "coffee": ("cafea", "cafele", "cafenea", "cafenel", "espresso", "cappuccino", "latte", "coffee", "barista"),
-    "food": ("mancare", "restaurant", "pizza", "burger", "shaorma", "food", "meniu", "bucatari", "patiser", "desert",
-             "gustar", "delicios", "fast food"),
+    "coffee": ("cafea", "cafele", "cafenea", "cafenel", "espresso", "cappuccino", "latte", "coffee", "barista",
+               "cafe"),
+    "food": ("mancare", "restaurant", "pizza", "pizzer", "burger", "shaorma", "food", "meniu", "bucatari", "patiser",
+             "desert", "gustar", "delicios", "fast food", "sushi", "kebab", "bistro", "meal"),
     "snacks": ("dulciur", "snack", "ciocolat", "chocolate", "biscuit", "napolitan", "chips", "bomboan", "candy",
-               "cookie", "baton", "croissant", "inghetat", "ice cream", "praline"),
+               "cookie", "baton", "croissant", "inghetat", "ice cream", "praline", "sweets"),
     "fashion": ("moda", "fashion", "haine", "rochi", "pantofi", "incaltamint", "imbracamint", "tricou", "sneakers",
-                "geant", "outfit"),
+                "geant", "outfit", "clothes", "clothing", "dress", "shoes"),
     "beauty": ("cosmetic", "machiaj", "makeup", "beauty", "frumuset", "parfum", "ruj", "crema", "skincare", "salon",
-               "manichiur", "coafur"),
-    "fitness": ("sport", "fitness", "gym", "sala", "antrenament", "workout", "alerg", "running", "yoga", "protein"),
-    "automotive": ("masin", "auto", "automobil", "autoturism", "car", "cars", "dealer", "anvelop", "sofat"),
+               "manichiur", "coafur", "perfume", "lipstick"),
+    "fitness": ("sport", "fitness", "gym", "sala", "antrenament", "workout", "alergar", "alergat", "running", "yoga",
+                "protein"),
+    "automotive": ("masin", "auto", "automobil", "autoturism", "car", "cars", "dealer", "anvelop", "sofat",
+                   "automotive", "vehicle"),
     "tech": ("tech", "tehnolog", "laptop", "macbook", "computer", "calculator", "gadget", "electronic", "gaming",
              "consol", "tablet", "smartwatch", "software", "aplicati", "app"),
     "telecom": ("telefon", "telefoa", "smartphone", "iphone", "android", "internet", "abonament", "retea", "retel",
-                "roaming", "operator", "fibra"),
+                "roaming", "operator", "fibra", "phone", "phones"),
     "travel": ("vacant", "holiday", "vacation", "calator", "travel", "turism", "turist", "hotel", "zbor", "plaj",
-               "beach", "excursi", "city break"),
+               "beach", "excursi", "city break", "flight"),
     "finance": ("banca", "banci", "bank", "credit", "finant", "asigurar", "insurance", "investi", "card", "cont",
-                "imprumut", "economii", "leasing"),
-    "kids": ("copii", "copil", "kids", "child", "jucari", "bebe", "baby", "scutece", "gradinit"),
+                "imprumut", "economii", "leasing", "loan", "savings"),
+    "kids": ("copii", "copil", "kids", "child", "jucari", "bebe", "baby", "scutece", "gradinit", "toys"),
     "retail": ("magazin", "supermarket", "hipermarket", "market", "mall", "shop", "shopping", "cumparatur",
-               "retail", "black friday", "cos de cumparaturi"),
+               "retail", "black friday", "cos de cumparaturi", "store", "groceries"),
     "home": ("casa", "decor", "mobila", "mobilier", "canapea", "dormitor", "living", "gradina", "covor", "lampa",
-             "iluminat", "detergent", "curatenie", "home", "furniture", "interior", "renovare", "bricolaj"),
+             "iluminat", "detergent", "curatenie", "home", "furniture", "interior", "renovare", "bricolaj", "sofa"),
     "health": ("farmaci", "pharmacy", "sanatat", "health", "vitamin", "supliment", "medicament", "pastil", "medic",
-               "clinic", "doctor", "dentist", "stomatolog", "spital", "imunitat", "wellness"),
+               "clinic", "doctor", "dentist", "stomatolog", "spital", "imunitat", "wellness", "medicine",
+               "supplement"),
     "events": ("eveniment", "event", "events", "festival", "concert", "petrecere", "party", "nunta", "botez",
-               "aniversar", "bilet", "ticket", "spectacol", "show", "conferint", "targ"),
-    "energy_drinks": ("energizant", "energy drink", "red bull", "taurina"),
+               "aniversar", "bilet", "ticket", "spectacol", "show", "conferint", "targ", "wedding", "conference"),
+    "energy_drinks": ("energizant", "energy drink", "energy drinks", "red bull", "taurin"),
     "soft_drinks": ("cola", "suc", "sucuri", "limonad", "apa minerala", "apa plata", "racoritor", "soda", "carbogazo",
-                    "ice tea", "ceai rece", "juice", "soft drink", "doza"),
+                    "ice tea", "ceai rece", "juice", "soft drink", "soft drinks", "doza", "lemonade"),
     "other": (),
     "alcohol": ("bere", "beer", "de vin", "vin rosu", "vin alb", "vin rose", "vin spumant", "vinul", "vinuri",
                 "vinoteca", "crama", "wine", "whisky", "whiskey", "vodka", "gin", "alcool",
                 "alcohol", "cocktail", "spirtoase", "tuica", "palinca"),
     "tobacco": ("tutun", "tigar", "vape", "vaping", "iqos", "nicotin", "tobacco", "cigarette", "narghilea",
                 "hookah"),
-    "betting": ("pariu", "pariuri", "casino", "cazino", "bet", "betting", "pacanele", "slot", "poker", "ruleta",
-                "loterie", "jackpot"),
+    "betting": ("pariu", "pariuri", "casino", "cazino", "bet", "betting", "pacanele", "slot", "slotur", "poker",
+                "ruleta", "loterie", "jackpot", "cote", "jocuri de noroc", "joc de noroc", "gambling"),
     "politics": ("politic", "partid", "alegeri", "vot", "votul", "votati", "candidat", "election", "primar",
-                 "parlament"),
+                 "parlament", "electoral", "vote"),
 }
 CATEGORY_EXACT = {"cola", "soda", "doza", "shop", "market", "mall", "casa", "home", "living", "mobila", "lampa",
                   "event", "show", "targ", "party", "baton", "medic",
                   "moda", "auto", "car", "cars", "sala", "yoga", "card", "cont", "slot", "food", "meniu", "bebe",
-                  "zbor", "primar", "app", "gym", "ruj", "bet", "gin", "vot", "bere", "tech"}
+                  "zbor", "primar", "app", "gym", "ruj", "bet", "gin", "vot", "bere", "tech", "cafe", "pariu",
+                  "cote", "meal", "dress", "shoes", "phone", "phones", "loan", "toys", "store", "sofa", "vote",
+                  "sweets", "flight"}
+# Words that name a category only now and then ("o cafea delicioasă", "sala de concert", "pun pariu că", "rețea
+# socială"). One of them alone is a guess the customer is asked to confirm; any other word of the list is sure.
+CATEGORY_WEAK: dict[str, frozenset[str]] = {
+    "food": frozenset({"meniu", "desert", "gustar", "delicios", "bucatari", "meal"}),
+    "snacks": frozenset({"baton"}),
+    "beauty": frozenset({"frumuset", "crema", "salon"}),
+    "fitness": frozenset({"sala"}),
+    "automotive": frozenset({"dealer"}),
+    "tech": frozenset({"consol", "electronic", "aplicati", "tablet"}),
+    "telecom": frozenset({"abonament", "retea", "retel", "operator", "fibra", "internet"}),
+    "finance": frozenset({"card", "cont", "investi"}),
+    "retail": frozenset({"magazin", "shop", "market", "store"}),
+    "home": frozenset({"casa", "living", "home", "interior", "decor", "gradina", "iluminat"}),
+    "health": frozenset({"sanatat", "wellness", "clinic"}),
+    "events": frozenset({"show", "party", "bilet", "ticket", "targ", "aniversar"}),
+    "soft_drinks": frozenset({"doza"}),
+    "betting": frozenset({"pariu", "slot", "bet", "ruleta", "jackpot", "cote"}),
+    "politics": frozenset({"politic", "candidat", "alegeri", "vot", "votul", "votati", "primar", "vote"}),
+}
+# When the words name two categories: the more specific one first (a restricted one always wins, see
+# detect_by_words); broad ones (food, sport, events, shops) last.
+CATEGORY_SPECIFICITY = ("betting", "tobacco", "alcohol", "politics", "energy_drinks", "soft_drinks", "coffee",
+                        "snacks", "health", "beauty", "fashion", "automotive", "telecom", "tech", "finance", "travel",
+                        "kids", "home", "food", "fitness", "events", "retail", "other")
 
 # How well a song mood answers a wanted mood (wanted -> {song mood: weight}).
 AFFINITY: dict[str, dict[str, float]] = {
@@ -319,6 +356,8 @@ def wanted_from_brief(brief: str | None) -> dict:
         "energy": sum(energies) / len(energies) if energies else None,
         "moods": moods,
         "hits": hits,
+        # The words (as typed) that name a tempo outright ("lent", "energic"); "cafea" or "toamnă" only hint at one.
+        "tempo_words": [w for w, s in hits if s in TEMPO_STEMS],
     }
 
 
@@ -379,8 +418,11 @@ def wanted_from_clip(info: dict) -> dict:
 
 
 def combine(from_brief: dict, from_clip: dict | None) -> dict:
+    source = from_brief.get("source", "brief")
     want = {"tempo": from_brief["tempo"], "energy": from_brief["energy"], "moods": list(from_brief["moods"]),
-            "hits": from_brief["hits"], "hit_source": from_brief.get("source", "brief"), "clip_tempo": None}
+            "hits": from_brief["hits"], "hit_source": source, "clip_tempo": None,
+            # A tempo the customer's own words named: only then may a reason call a tempo "cerut".
+            "tempo_named": list(from_brief.get("tempo_words") or []) if source == "brief" else []}
     if from_clip:
         want["clip_tempo"] = from_clip["tempo"]
         for key in ("tempo", "energy"):
@@ -439,29 +481,52 @@ def _tempo_band(bpm: float) -> int:
     return 0 if bpm < 92 else (1 if bpm <= 112 else 2)
 
 
+def time_text(seconds: float) -> str:
+    """A time in a song as a person reads it: 104.2 -> "1:44"."""
+    total = max(0, int(round(float(seconds))))
+    return f"{total // 60}:{total % 60:02d}"
+
+
+def span_text(start: float, end: float) -> str:
+    """A stretch of a song: (104.2, 113.8) -> "1:44–1:54" (en dash)."""
+    return f"{time_text(start)}–{time_text(end)}"
+
+
+def length_text(seconds: float) -> str:
+    """A length as a person reads it: 9.6 -> "9,6 s", 10.0 -> "10 s"."""
+    return f"{_num(float(seconds))} s"
+
+
+TEMPO_NAMES = ("lent", "mediu", "alert")
+
+
 def tempo_reason(analysis: dict, want: dict, info: dict | None) -> str:
+    """A measured fact about the song's tempo, never a drawback: it says how the tempo meets the clip or the words
+    when it does, and otherwise only states the tempo (it may follow the reason the song was picked for). It calls
+    a tempo "cerut" only when the customer's own words named one (want["tempo_named"])."""
     bpm = float(analysis.get("tempo_bpm") or 0.0)
     song_band = _tempo_band(bpm)
     head = f"Tempo {bpm:.0f}"
+    plain = f"{head}, ritm {TEMPO_NAMES[song_band]}"
     if info and info.get("measured") and want.get("clip_tempo") is not None:
         shots = max(len(info.get("shots") or []), 1)
-        dur = _num(float(info.get("duration") or 0.0))
+        dur = length_text(float(info.get("duration") or 0.0))
         motion = float(info.get("motion", 0.5))
         moving = "mișcare lentă" if motion < 0.3 else ("mișcare moderată" if motion < 0.6 else "mișcare rapidă")
-        desc = (f"un singur cadru de {dur} s" if shots == 1 else f"{shots} cadre în {dur} s") + f", {moving}"
+        shots_txt = f"un singur cadru de {dur}" if shots == 1 else f"{shots} cadre în {dur}"
         clip_band = _tempo_band(want["clip_tempo"])
         if song_band == clip_band:
             kind = ("cadre lente", "cadre cu ritm mediu", "cadre rapide")[clip_band]
-            return f"{head}, potrivit pentru {kind} ({desc})."
-        rel = "mai alert" if song_band > clip_band else "mai lent"
-        return f"{head}, {rel} decât clipul ({desc})."
-    if want.get("tempo") is not None:
-        want_band = _tempo_band(want["tempo"])
-        if song_band == want_band:
-            return f"{head}, potrivit pentru ritmul {('lent', 'mediu', 'alert')[want_band]} cerut."
-        rel = "mai alert" if song_band > want_band else "mai lent"
-        return f"{head}, {rel} decât ritmul cerut."
-    return f"{head}, ritm {('lent', 'mediu', 'alert')[song_band]}."
+            return f"{head}, potrivit pentru {kind} ({shots_txt}, {moving})."
+        return f"{plain}, peste {shots_txt} cu {moving}."
+    if want.get("tempo") is not None and _tempo_band(want["tempo"]) == song_band:
+        named = want.get("tempo_named") or []
+        if named:
+            return f"{head}, ritmul {TEMPO_NAMES[song_band]} cerut („{named[0]}”)."
+        cue = next((w for w, s in want.get("hits") or [] if "tempo" in LEXICON.get(s, {})), None)
+        if cue:
+            return f"{plain}, potrivit pentru „{cue}”."
+    return f"{plain}."
 
 
 def mood_reason(analysis: dict, want: dict) -> str:
@@ -480,7 +545,7 @@ def mood_reason(analysis: dict, want: dict) -> str:
         if mood_fit(LEXICON[stem].get("moods", []), song_moods) >= 0.8:
             if want.get("hit_source") == "category":
                 return f"{text}, cum cere categoria („{word}”)."
-            return f"{text}, cum cere brieful („{word}”)."
+            return f"{text}, cum cer cuvintele tale („{word}”)."
     return f"{text}."
 
 
@@ -671,14 +736,28 @@ def rank(songs: list[tuple[dict, dict]], want: dict, recent: list[str] | None = 
     return spread_by_tempo(scored), False
 
 
+def with_reason_fields(candidate: dict, main: int = 0) -> dict:
+    """Add "reason_main" (reasons[main]) and "reasons_more" (the other reasons, in order) to a candidate; "reasons"
+    stays as it is for older readers. For a model or pin pick the main reason is the picker's own and the measured
+    ones are secondary."""
+    reasons = [r for r in candidate.get("reasons") or [] if isinstance(r, str) and r]
+    main = main if 0 <= main < len(reasons) else 0
+    candidate["reason_main"] = reasons[main] if reasons else None
+    candidate["reasons_more"] = [r for i, r in enumerate(reasons) if i != main]
+    return candidate
+
+
 def _feature_candidate(s: dict, want: dict, info: dict | None, target: float, signal: bool, source_line: str) -> dict:
     a = s["analysis"]
-    reasons = [tempo_reason(a, want, info), mood_reason(a, want)]
+    mood = mood_reason(a, want)
+    reasons = [tempo_reason(a, want, info), mood]
     if not signal:
         reasons.append(NO_SIGNAL_REASON)
     reasons.append(source_line)
-    return {"song_id": a["song_id"], "score": round(_clamp(s["score"]), 2), "reasons": reasons,
+    cand = {"song_id": a["song_id"], "score": round(_clamp(s["score"]), 2), "reasons": reasons,
             "cut": cut_for(a, target)}
+    # The main reason: the mood when it answers the customer's words or category, else the tempo.
+    return with_reason_fields(cand, main=1 if "„" in mood else 0)
 
 
 def _brief_words(text: str | None) -> tuple[list[str], list[str]]:
@@ -686,34 +765,95 @@ def _brief_words(text: str | None) -> tuple[list[str], list[str]]:
     return words, [_plain(w) for w in words]
 
 
-def _category_hits(text: str | None) -> dict[str, list[str]]:
-    """Category id -> the words of `text` that name it (as typed), in CATEGORY_WORDS order."""
+def _stem_for(token: str, stems: tuple[str, ...]) -> str | None:
+    """The stem of `stems` that `token` (accents stripped) matches: an equal one, else the longest it starts with
+    (stems of four letters or more that are not in CATEGORY_EXACT). None when it matches none."""
+    best = None
+    for stem in stems:
+        if " " in stem:
+            continue
+        if token == stem:
+            return stem
+        if len(stem) >= 4 and stem not in CATEGORY_EXACT and token.startswith(stem):
+            if best is None or len(stem) > len(best):
+                best = stem
+    return best
+
+
+def _category_matches(text: str | None) -> dict[str, list[tuple[str, str]]]:
+    """Category id -> [(word as typed, the stem it matched)] for the words of `text` that name it, in CATEGORY_WORDS
+    order. A phrase of the list (two words or more) counts as one hit, typed as the stem."""
     words, plain = _brief_words(text)
     joined = " " + " ".join(plain) + " "
-    found: dict[str, list[str]] = {}
+    found: dict[str, list[tuple[str, str]]] = {}
     for cid, stems in CATEGORY_WORDS.items():
         for i, token in enumerate(plain):
-            for stem in stems:
-                if " " in stem:
-                    continue
-                exact = stem in CATEGORY_EXACT or len(stem) < 4
-                if token == stem or (not exact and token.startswith(stem)):
-                    found.setdefault(cid, []).append(words[i])
-                    break
+            stem = _stem_for(token, stems)
+            if stem:
+                found.setdefault(cid, []).append((words[i], stem))
         for stem in stems:
             if " " in stem and f" {stem} " in joined:
-                found.setdefault(cid, []).append(stem)
+                found.setdefault(cid, []).append((stem, stem))
     return found
 
 
+def _category_hits(text: str | None) -> dict[str, list[str]]:
+    """Category id -> the words of `text` that name it (as typed), in CATEGORY_WORDS order."""
+    return {cid: [w for w, _ in hits] for cid, hits in _category_matches(text).items()}
+
+
+def _is_sure(cid: str, hits: list[tuple[str, str]]) -> bool:
+    """True when a hit is a word that names the category outright (not in CATEGORY_WEAK)."""
+    weak = CATEGORY_WEAK.get(cid, frozenset())
+    return any(stem not in weak for _, stem in hits)
+
+
+def _specificity(cid: str) -> int:
+    return CATEGORY_SPECIFICITY.index(cid) if cid in CATEGORY_SPECIFICITY else len(CATEGORY_SPECIFICITY)
+
+
+# The confidence of a category read from words only. One sure word is enough to go on (no question); weak words
+# alone are a guess, and so is a tie between two categories that no rule settles.
+WORDS_SURE = 0.7
+WORDS_GUESS = 0.5
+WORDS_TIE = 0.55
+
+
 def detect_by_words(brief: str | None) -> dict | None:
-    """{"id", "words": [as typed]} for the category whose words the brief uses most (first listed on a tie);
-    None when the brief names none."""
-    found = _category_hits(brief)
+    """{"id", "words": [as typed], "sure": bool, "confidence"} for the category the brief's words name; None when
+    they name none.
+
+    When the words name several categories, the order is: a restricted one (RESTRICTED_CATEGORIES: betting,
+    alcohol, tobacco, politics) named by a sure word, whatever the counts ("Pariuri sportive", "sala de pariuri",
+    "aplicație de pariuri" are betting, never sport or tech); then any category named by a sure word; then a
+    restricted one named only by weak words (CATEGORY_WEAK: "pun pariu că", "alegeri sănătoase"); then the rest.
+    Within a rank: more words first, then the more specific category (CATEGORY_SPECIFICITY: coffee before food, a
+    soft drink before sport).
+
+    Confidence: a sure word gives WORDS_SURE (0.7), each further word 0.1 more, at most 0.9; weak words alone give
+    WORDS_GUESS (0.5) plus 0.15 per further word. It is a guess (at most WORDS_TIE, so the customer is asked) when
+    two restricted categories tie ("bere și pariuri": each has its own rules), or when a restricted category was
+    named (by a weak word) but did not win: a betting or alcohol brand never passes without the question."""
+    found = _category_matches(brief)
     if not found:
         return None
-    best = max(found, key=lambda cid: len(found[cid]))  # max() keeps the first listed on a tie
-    return {"id": best, "words": list(dict.fromkeys(found[best]))}
+
+    def rank_key(cid: str) -> tuple:
+        restricted, sure = cid in RESTRICTED_CATEGORIES, _is_sure(cid, found[cid])
+        tier = 0 if restricted and sure else 1 if sure else 2 if restricted else 3
+        return (tier, -len(found[cid]), _specificity(cid))
+
+    order = sorted(found, key=rank_key)
+    best = order[0]
+    words = list(dict.fromkeys(w for w, _ in found[best]))
+    sure = _is_sure(best, found[best])
+    n = len(words)
+    confidence = min(0.9, WORDS_SURE + 0.1 * (n - 1)) if sure else min(0.9, WORDS_GUESS + 0.15 * (n - 1))
+    tie = len(order) > 1 and rank_key(best)[0] == 0 and rank_key(order[1])[:2] == rank_key(best)[:2]
+    passed_over = best not in RESTRICTED_CATEGORIES and any(c in RESTRICTED_CATEGORIES for c in order[1:])
+    if tie or passed_over:
+        confidence = min(confidence, WORDS_TIE)
+    return {"id": best, "words": words, "sure": sure, "confidence": round(confidence, 2)}
 
 
 def rank_by_words(*texts: str | None) -> list[str]:
@@ -755,7 +895,7 @@ def _words_detection(brief: str | None, labels: dict[str, str]) -> dict:
         return dict(NO_CATEGORY)
     shown = ", ".join(f"„{w}”" for w in hit["words"][:3])
     return {"id": hit["id"], "label": labels.get(hit["id"]), "source": "words",
-            "confidence": round(min(0.9, 0.5 + 0.15 * (len(hit["words"]) - 1)), 2), "why": f"în brief: {shown}"}
+            "confidence": hit["confidence"], "why": f"în cuvintele tale: {shown}"}
 
 
 def _model_detection(found: dict, labels: dict[str, str]) -> dict:
@@ -800,19 +940,16 @@ def restricted_categories(entries: list[dict] | None = None) -> set[str]:
 
 def suggest_categories(detected: dict | None, texts: list[str | None] | tuple = (),
                        categories: list[dict] | None = None, restricted: set[str] | None = None) -> list[dict]:
-    """Up to MAX_SUGGESTIONS [{"id", "label"}] to ask the customer with: the detected category first when there is
-    one, then the categories the texts' words name (rank_by_words), restricted ones behind the others. With a
-    category list, ids outside it are left out."""
+    """Up to MAX_SUGGESTIONS [{"id", "label"}] to ask the customer with: restricted categories first (`restricted`,
+    default restricted_categories(): alcohol, tobacco, betting, politics and whatever the catalogue holds back),
+    so a betting or alcohol brand cannot slip through under a lenient category; then the detected category; then
+    the other categories the texts' words name (rank_by_words). Within each group the detected one comes first,
+    then the order of rank_by_words. With a category list, ids outside it are left out."""
     labels = _labels(categories)
     held = restricted_categories() if restricted is None else restricted
-    ids: list[str] = []
     first = (detected or {}).get("id") if isinstance(detected, dict) else None
-    if first:
-        ids.append(str(first))
-    ranked = rank_by_words(*texts)
-    for cid in [c for c in ranked if c not in held] + [c for c in ranked if c in held]:
-        if cid not in ids:
-            ids.append(cid)
+    pool = list(dict.fromkeys(([str(first)] if first else []) + rank_by_words(*texts)))
+    ids = [c for c in pool if c in held] + [c for c in pool if c not in held]
     out = []
     for cid in ids:
         if labels and cid not in labels:
@@ -823,19 +960,35 @@ def suggest_categories(detected: dict | None, texts: list[str | None] | tuple = 
     return out
 
 
+BASES = ("words", "clip", "none")
+
+
+def confirm_basis(detected: dict | None, from_clip: bool = False) -> str:
+    """What the detected category rests on: "clip" (the look at the clip's frames), "words" (the customer's words,
+    read by the word list or by the model) or "none" (nothing was detected)."""
+    det = detected if isinstance(detected, dict) else {}
+    if not det.get("id"):
+        return "none"
+    return "clip" if from_clip and det.get("source") == "model" else "words"
+
+
 def category_confirm(detected: dict | None, sent: str | None = None, confirmed: bool = False,
                      used: str | None = None, texts: list[str | None] | tuple = (),
-                     categories: list[dict] | None = None, restricted: set[str] | None = None) -> dict:
-    """{"needed", "reason", "suggestions"}: whether the phone should ask the customer for the industry.
+                     categories: list[dict] | None = None, restricted: set[str] | None = None,
+                     from_clip: bool = False) -> dict:
+    """{"needed", "reason", "suggestions", "basis"}: whether the phone should ask the customer for the category.
 
     Not needed when the customer gave the category (`sent`) and it is the one used, or `confirmed` it. Otherwise
     needed when the detection names no category ("no_signal") or names one with a confidence under
     CONFLICT_CONFIDENCE ("low_confidence"); then `suggestions` (suggest_categories over `texts`: the brief and what
-    the look or the model said) lists up to three to choose from. Never raises on odd input."""
-    not_needed = {"needed": False, "reason": None, "suggestions": []}
+    the look or the model said) lists up to three to choose from. "basis" (confirm_basis; `from_clip` when the
+    detection came from the look at the frames) lets the phone say "not sure from your words" ("words") apart from
+    "not sure from the clip" ("clip"); "none" when nothing was detected. Never raises on odd input."""
+    det = detected if isinstance(detected, dict) else {}
+    basis = confirm_basis(det, from_clip)
+    not_needed = {"needed": False, "reason": None, "suggestions": [], "basis": basis}
     if sent and (confirmed or used == sent):
         return not_needed
-    det = detected if isinstance(detected, dict) else {}
     confidence = det.get("confidence")
     if not det.get("id"):
         reason = "no_signal"
@@ -844,7 +997,7 @@ def category_confirm(detected: dict | None, sent: str | None = None, confirmed: 
     else:
         return not_needed
     return {"needed": True, "reason": reason,
-            "suggestions": suggest_categories(det, list(texts or ()), categories, restricted)}
+            "suggestions": suggest_categories(det, list(texts or ()), categories, restricted), "basis": basis}
 
 
 def category_cue_text(cat_id: str | None, cat_text: str | None, labels: dict[str, str]) -> str | None:
@@ -866,6 +1019,18 @@ def wanted_for(brief: str | None, info: dict | None, cue_text: str | None) -> di
         if from_category["hits"]:
             from_brief = {**from_category, "source": "category"}
     return combine(from_brief, wanted_from_clip(info) if info else None)
+
+
+def target_length(clip_length: float | None, info: dict | None) -> float:
+    """The cut's length: the clip's (`clip_length`, else the measured duration), else DEFAULT_LENGTH; never more
+    than MAX_TARGET_LENGTH."""
+    if clip_length:
+        target = float(clip_length)
+    elif info and info.get("duration"):
+        target = float(info["duration"])
+    else:
+        target = DEFAULT_LENGTH
+    return min(target, MAX_TARGET_LENGTH)
 
 
 def _pick_backend() -> tuple[Any, str | None]:
@@ -925,13 +1090,15 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     restricted: set[str] | None = None
     hint_texts: list[str | None] = [brief]  # what the suggestions are read from: the brief, then the model's words
 
-    def finish(result: dict, detected: dict, used: str | None = None, conflict: dict | None = None) -> dict:
+    def finish(result: dict, detected: dict, used: str | None = None, conflict: dict | None = None,
+               from_clip: bool = False) -> dict:
         result["detected_category"] = detected
         result["category_used"] = used or req_id or detected.get("id") or OTHER_CATEGORY
         result["category_conflict"] = conflict
         result["category_confirm"] = category_confirm(detected, sent=req_id, confirmed=confirmed,
                                                       used=result["category_used"], texts=hint_texts,
-                                                      categories=categories, restricted=restricted)
+                                                      categories=categories, restricted=restricted,
+                                                      from_clip=from_clip)
         return result
 
     clip_abs = None
@@ -950,12 +1117,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
         return finish({"candidates": []}, by_words)
     ranked, signal = rank(songs, want, recent, rule_category)
 
-    if clip_length:
-        target = float(clip_length)
-    elif info and info.get("duration"):
-        target = float(info["duration"])
-    else:
-        target = DEFAULT_LENGTH
+    target = target_length(clip_length, info)
 
     explainer, backend = _pick_backend() if model_pick else (None, None)
     if not backend:
@@ -1011,10 +1173,13 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     if not outcome.get("ok"):
         line = PICK_TIMEOUT_REASON if outcome.get("failure") == "timeout" else PICK_ERROR_REASON
         candidates = [_feature_candidate(s, want, info, target, signal, line) for s in ranked[:MAX_CANDIDATES]]
-        explain_rec.update(status="failed", error=f"the model pick fell back to features ({outcome.get('failure')})",
+        # error: a stable code; message: what a person may read; detail: the technical text, for the log.
+        explain_rec.update(status="failed", error="pick_fallback", message=outcome.get("note") or line,
+                           detail=f"the model pick fell back to features ({outcome.get('failure')})",
                            songs=explainer.feature_songs(candidates), note=outcome.get("note"))
-        return finish({"candidates": candidates, "explain": explain_rec}, _with_id(from_look, by_words), used,
-                      conflict)
+        detected = _with_id(from_look, by_words)
+        return finish({"candidates": candidates, "explain": explain_rec}, detected, used, conflict,
+                      from_clip=from_look is not None and detected is from_look)
 
     by_id = {a["song_id"]: a for _, a in songs}
     # The category reported: the look's reading of the clip; else the pick's reading of the brief (only when
@@ -1034,8 +1199,9 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     candidates = []
     for p in picks:
         a = by_id[p["song_id"]]
-        candidates.append({"song_id": p["song_id"], "score": round(_clamp(float(p["fit"])), 2),
-                           "reasons": [p["reason"], tempo_reason(a, want, info)], "cut": cut_for(a, target)})
+        candidates.append(with_reason_fields(
+            {"song_id": p["song_id"], "score": round(_clamp(float(p["fit"])), 2),
+             "reasons": [p["reason"], tempo_reason(a, want, info)], "cut": cut_for(a, target)}))
     taken = {c["song_id"] for c in candidates}
     for s in ranked:
         if len(candidates) >= MAX_CANDIDATES:
@@ -1045,7 +1211,8 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     explain_rec.update(status="done", source="model",
                        songs=[{"song_id": p["song_id"], "fit": round(float(p["fit"]), 2), "reason": p["reason"]}
                               for p in picks])
-    return finish({"candidates": candidates, "explain": explain_rec}, detected, used, conflict)
+    return finish({"candidates": candidates, "explain": explain_rec}, detected, used, conflict,
+                  from_clip=from_look is not None and detected is from_look)
 
 
 def candidates_from_picks(picks: list[dict], brief: str | None = None, clip_path: str | None = None,
@@ -1072,12 +1239,7 @@ def candidates_from_picks(picks: list[dict], brief: str | None = None, clip_path
     want = wanted_for(brief, info, category_cue_text(req_id or by_words["id"], req_text, labels))
     songs = load_clear_songs()
     ranked, signal = rank(songs, want, None, req_id or by_words["id"])
-    if clip_length:
-        target = float(clip_length)
-    elif info and info.get("duration"):
-        target = float(info["duration"])
-    else:
-        target = DEFAULT_LENGTH
+    target = target_length(clip_length, info)
     by_id = {a["song_id"]: a for _, a in songs}
     kids = (req_id or detected_category) in FLAG_EXCLUDED_CATEGORIES
     kept: list[dict] = []
@@ -1090,8 +1252,9 @@ def candidates_from_picks(picks: list[dict], brief: str | None = None, clip_path
         if kids and song_flags(a):
             continue
         reasons = [r for r in (p.get("reason"), tempo_reason(a, want, info)) if isinstance(r, str) and r]
-        candidates.append({"song_id": sid, "score": round(_clamp(float(p.get("fit") or 0.0)), 2),
-                           "reasons": list(dict.fromkeys(reasons)), "cut": cut_for(a, target)})
+        candidates.append(with_reason_fields(
+            {"song_id": sid, "score": round(_clamp(float(p.get("fit") or 0.0)), 2),
+             "reasons": list(dict.fromkeys(reasons)), "cut": cut_for(a, target)}))
         kept.append(p)
     taken = {c["song_id"] for c in candidates}
     for s in ranked:

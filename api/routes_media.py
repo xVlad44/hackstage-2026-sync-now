@@ -5,8 +5,11 @@ missing seat answers 503 naming it instead of stopping the server.
 """
 from __future__ import annotations
 
+import functools
+import inspect
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -18,15 +21,72 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from starlette.datastructures import UploadFile
 
 from api import pins
-from api.jobs import SeatUnavailable, call_seat, explains, load_seat, media_url, recent_songs, store
+from api.jobs import (SeatUnavailable, call_seat, explains, load_seat, media_url, recent_songs, seat_message,
+                      store)
 from common.paths import data_dir, to_abs, to_rel
 
 router = APIRouter()
+log = logging.getLogger("sync_now.api")
+
+# The longest stretch of a clip that is used: the start screen asks for about ten seconds. A longer clip is cut to
+# its first MAX_CLIP_S seconds (a stream copy under data/clips/trimmed/) before it is matched and rendered, and the
+# answer says so in "clip_trimmed_to_s".
+MAX_CLIP_S = 15.0
+
+
+# ---------------------------------------------------------------- errors a person may read
+
+
+class MediaError(HTTPException):
+    """An error the phone may show: a stable `code`, a Romanian `message` that says what to do next, and the
+    technical text (`technical`), which goes to the log and to the answer's "detail", never into "message".
+
+    Answered as {"error", "message", "detail"} by the routes here (see `friendly`). It is an HTTPException whose
+    own detail is the Romanian message, so a caller outside these routes still shows a readable text."""
+
+    def __init__(self, status: int, code: str, message: str, technical: str | None = None):
+        super().__init__(status_code=status, detail=message)
+        self.code, self.message, self.technical = code, message, technical
+
+
+def error_response(exc: Exception) -> JSONResponse:
+    if isinstance(exc, SeatUnavailable):
+        log.warning("%s", exc)
+        return JSONResponse(status_code=503, content={"error": "seat_unavailable", "seat": exc.seat,
+                                                      "message": seat_message(exc.seat), "detail": exc.detail})
+    assert isinstance(exc, MediaError)
+    log.info("%s %s: %s", exc.status_code, exc.code, exc.technical or exc.message)
+    return JSONResponse(status_code=exc.status_code,
+                        content={"error": exc.code, "message": exc.message, "detail": exc.technical})
+
+
+def friendly(fn):
+    """Route decorator: MediaError and SeatUnavailable become {"error", "message", "detail"} answers."""
+    if inspect.iscoroutinefunction(fn):
+        @functools.wraps(fn)
+        async def run_async(*args, **kwargs):
+            try:
+                return await fn(*args, **kwargs)
+            except (MediaError, SeatUnavailable) as exc:
+                return error_response(exc)
+        return run_async
+
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except (MediaError, SeatUnavailable) as exc:
+            return error_response(exc)
+    return run
+
+
+CLIP_GONE = "Nu mai găsim clipul. Încarcă-l din nou sau alege un clip pregătit."
+UNREADABLE = "Nu am putut citi fișierul. Filmează din nou sau alege un clip pregătit."
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 CHUNK = 1024 * 1024
@@ -116,18 +176,18 @@ def resolve_clip(clip_id: str | None = None, clip_path: str | None = None) -> st
     """The clip's path relative to data/, or None when neither is given. 404 when it does not exist."""
     if clip_id:
         if not CLIP_ID_RE.match(clip_id):
-            raise HTTPException(400, f"bad clip_id: {clip_id!r}")
+            raise MediaError(400, "bad_clip_id", CLIP_GONE, f"bad clip_id: {clip_id!r}")
         hits = sorted(p for p in clips_dir().glob(f"{clip_id}.*") if p.is_file())
         if not hits:
-            raise HTTPException(404, f"no clip with id {clip_id!r}")
+            raise MediaError(404, "clip_not_found", CLIP_GONE, f"no clip with id {clip_id!r}")
         return to_rel(hits[0])
     if clip_path:
         base = clips_dir().resolve()
         target = to_abs(clip_path).resolve()
         if not target.is_relative_to(base):
-            raise HTTPException(400, "clip_path must point inside data/clips")
+            raise MediaError(400, "bad_clip_path", CLIP_GONE, "clip_path must point inside data/clips")
         if not target.is_file():
-            raise HTTPException(404, f"no clip at {clip_path!r}")
+            raise MediaError(404, "clip_not_found", CLIP_GONE, f"no clip at {clip_path!r}")
         return to_rel(target)
     return None
 
@@ -135,14 +195,80 @@ def resolve_clip(clip_id: str | None = None, clip_path: str | None = None) -> st
 def pick_preloaded(name: str | None) -> str:
     clips = list_preloaded()
     if not clips:
-        raise HTTPException(409, "no pre-loaded clips in data/clips/preloaded")
+        raise MediaError(409, "no_preloaded_clips",
+                         "Nu avem clipuri pregătite pe acest server. Filmează un clip ca să continui.",
+                         "no pre-loaded clips in data/clips/preloaded")
     if name:
         wanted = Path(name).name
         for p in clips:
             if wanted in (p.name, p.stem):
                 return to_rel(p)
-        raise HTTPException(404, f"no pre-loaded clip named {name!r}")
+        raise MediaError(404, "preloaded_not_found", "Clipul pregătit ales nu mai există. Alege altul din listă.",
+                         f"no pre-loaded clip named {name!r}")
     return to_rel(clips[0])
+
+
+def is_stand_in(path: Path) -> bool:
+    """True for a generated test pattern (tools/make_test_media.py), false for real footage. The generator writes
+    its clips as data/clips/test_*.mp4 and copies two of them into the pre-loaded folder under the names in
+    STAND_IN_CLIPS; a file with one of those names, a test_* name, or the same bytes as a data/clips/test_* file is
+    a stand-in."""
+    if path.name in STAND_IN_CLIPS or path.stem.startswith("test_"):
+        return True
+    try:
+        size = path.stat().st_size
+        sources = [p for p in clips_dir().glob("test_*") if p.is_file() and p.stat().st_size == size]
+    except OSError:
+        return False
+    if not sources:
+        return False
+    mine = pins.clip_sha1(path)
+    return mine is not None and any(pins.clip_sha1(p) == mine for p in sources)
+
+
+def trimmed_dir() -> Path:
+    return clips_dir() / "trimmed"
+
+
+def _trim_first(src: Path, seconds: float) -> Path | None:
+    """A stream copy of the first `seconds` of `src` under data/clips/trimmed/ (made once per source file and
+    reused), or None when ffmpeg fails."""
+    try:
+        st = src.stat()
+    except OSError:
+        return None
+    out = trimmed_dir() / f"{src.stem}.{st.st_size}.{st.st_mtime_ns}.first{seconds:g}s{src.suffix.lower()}"
+    if out.is_file() and out.stat().st_size > 0:
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(f".{uuid.uuid4().hex}{out.suffix}")
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src), "-t", f"{seconds:.3f}",
+           "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-map_metadata", "0", str(tmp)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+        if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+            log.warning("could not trim %s to %g s: %s", src.name, seconds, (proc.stderr or "").strip()[-300:])
+            return None
+        os.replace(tmp, out)
+        return out
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("could not trim %s to %g s: %s", src.name, seconds, exc)
+        return None
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def capped_clip(rel: str) -> tuple[str, float | None, float | None]:
+    """(the clip to match and render, the length to cut for, clip_trimmed_to_s). A clip longer than MAX_CLIP_S is
+    replaced by its first MAX_CLIP_S seconds; clip_trimmed_to_s is then MAX_CLIP_S, else None. When the copy
+    cannot be made the whole clip is used and the cut is still capped at MAX_CLIP_S."""
+    duration = probe_duration(to_abs(rel))
+    if duration is None or duration <= MAX_CLIP_S + 0.05:
+        return rel, duration, None
+    trimmed = _trim_first(to_abs(rel), MAX_CLIP_S)
+    if trimmed is None:
+        return rel, MAX_CLIP_S, MAX_CLIP_S
+    return to_rel(trimmed), min(probe_duration(trimmed) or MAX_CLIP_S, MAX_CLIP_S), MAX_CLIP_S
 
 
 def all_categories() -> list[dict]:
@@ -173,11 +299,16 @@ OTHER_CATEGORY = "other"
 CONFLICT_CONFIDENCE = 0.6
 
 # Who chose the songs (the explain record's "source"; the match log's "picked_by") and how the phone says it.
-PICKED_BY_LABELS = {
-    "model": "Ales de model",
-    "features": "Ales după măsurători audio",
-    "pin": "O rulare salvată din repetiție",
-}
+# A live model pick names what it read (picked_by_label); a saved run says it was picked at rehearsal and that the
+# cut and the montage are made now (true: a pin replays the saved songs, the CutSpecs and renders are fresh).
+MODEL_LABEL = "Piese alese de Claude"
+MODEL_FROM_WORDS = "din cuvintele tale"
+MODEL_FROM_FRAMES = "din cadrele clipului"
+MODEL_FROM_MEASURES = "din măsurătorile clipului"
+FEATURES_LABEL = "Piese alese după măsurători audio"
+PINNED_LABEL = "Piese alese de Claude la repetiție. Tăierea și montajul se fac acum."
+PINNED_FEATURES_LABEL = "Piese alese la repetiție, după măsurători audio. Tăierea și montajul se fac acum."
+PICKED_BY_LABELS = {"model": MODEL_LABEL, "features": FEATURES_LABEL, "pin": PINNED_LABEL}
 
 
 def picked_by(result: dict) -> str:
@@ -187,40 +318,87 @@ def picked_by(result: dict) -> str:
     return source if source in PICKED_BY_LABELS else "features"
 
 
-def _confirm_without_matcher(detected: dict, sent: str | None, confirmed: bool, used: str | None) -> dict:
+def pinned_label(result: dict) -> str:
+    """The saved run's label: PINNED_LABEL, or PINNED_FEATURES_LABEL when the rehearsal pick was the feature
+    ranking (the pin's own "picked_by")."""
+    explain = result.get("explain") if isinstance(result.get("explain"), dict) else {}
+    return PINNED_FEATURES_LABEL if explain.get("rehearsal_picked_by") == "features" else PINNED_LABEL
+
+
+def picked_by_label(result: dict, brief: str | None, clip_shown: bool) -> str:
+    """The sentence for who picked. A live model pick says what it read: the customer's words (a brief), the
+    clip's frames (the look saw them), both, or, with a clip but no frames and no words, its measurements."""
+    who = result.get("picked_by") or picked_by(result)
+    if who == "pin":
+        return pinned_label(result)
+    if who != "model":
+        return FEATURES_LABEL
+    explain = result.get("explain") if isinstance(result.get("explain"), dict) else {}
+    parts = [MODEL_FROM_WORDS] if brief else []
+    if explain.get("saw_frames"):
+        parts.append(MODEL_FROM_FRAMES)
+    elif clip_shown and not parts:
+        parts.append(MODEL_FROM_MEASURES)
+    return f"{MODEL_LABEL}, {' și '.join(parts)}" if parts else MODEL_LABEL
+
+
+def _basis(detected: dict, from_clip: bool) -> str:
+    """songbrain.match.confirm_basis, repeated for answers built without it."""
+    if not detected.get("id"):
+        return "none"
+    return "clip" if from_clip and detected.get("source") == "model" else "words"
+
+
+def _confirm_without_matcher(detected: dict, sent: str | None, confirmed: bool, used: str | None,
+                             from_clip: bool = False) -> dict:
     """category_confirm when songbrain.match cannot give it: the same rule, the detected category as the only
     suggestion."""
+    basis = _basis(detected, from_clip)
     if sent and (confirmed or used == sent):
-        return {"needed": False, "reason": None, "suggestions": []}
+        return {"needed": False, "reason": None, "suggestions": [], "basis": basis}
     cid, confidence = detected.get("id"), detected.get("confidence")
     if cid and isinstance(confidence, (int, float)) and confidence >= CONFLICT_CONFIDENCE:
-        return {"needed": False, "reason": None, "suggestions": []}
+        return {"needed": False, "reason": None, "suggestions": [], "basis": basis}
     return {"needed": True, "reason": "low_confidence" if cid else "no_signal",
-            "suggestions": [{"id": cid, "label": detected.get("label") or cid}] if cid else []}
+            "suggestions": [{"id": cid, "label": detected.get("label") or cid}] if cid else [], "basis": basis}
 
 
 def complete_category_fields(result: dict, brief: str | None, category: str | None, confirmed: bool,
                              categories: list[dict], texts: tuple = ()) -> None:
     """Make sure the answer holds detected_category, category_used (never null: "other" when nothing was sent or
-    told), category_conflict and category_confirm, whatever built it (the matcher, a pin saved before these
-    fields existed, a stand-in). What is already there is kept."""
+    told), category_conflict and category_confirm (with "basis"), whatever built it (the matcher, a pin saved
+    before these fields existed, a stand-in). What is already there is kept."""
     if not isinstance(result.get("detected_category"), dict):
         result["detected_category"] = dict(NO_DETECTION)
     detected = result["detected_category"]
     if not result.get("category_used"):
         result["category_used"] = category or detected.get("id") or OTHER_CATEGORY
     result.setdefault("category_conflict", None)  # {"sent", "detected"} when the clip showed another product
-    if isinstance(result.get("category_confirm"), dict):
-        return
-    try:
-        rule = load_seat("songbrain.match", "category_confirm")
-        result["category_confirm"] = rule(detected, sent=category, confirmed=confirmed,
-                                          used=result["category_used"], texts=[brief, *texts],
-                                          categories=categories)
-    except Exception:  # noqa: BLE001  the question is a help for the phone; never fail a match over it
-        logging.getLogger("sync_now.api").info("category_confirm from the API's own rule", exc_info=True)
-        result["category_confirm"] = _confirm_without_matcher(detected, category, confirmed,
-                                                              result["category_used"])
+    explain = result.get("explain") if isinstance(result.get("explain"), dict) else {}
+    from_clip = bool(explain.get("saw_frames"))  # a model reading with frames seen came from the look
+    if not isinstance(result.get("category_confirm"), dict):
+        try:
+            rule = load_seat("songbrain.match", "category_confirm")
+            result["category_confirm"] = rule(detected, sent=category, confirmed=confirmed,
+                                              used=result["category_used"], texts=[brief, *texts],
+                                              categories=categories, from_clip=from_clip)
+        except Exception:  # noqa: BLE001  the question is a help for the phone; never fail a match over it
+            log.info("category_confirm from the API's own rule", exc_info=True)
+            result["category_confirm"] = _confirm_without_matcher(detected, category, confirmed,
+                                                                  result["category_used"], from_clip)
+    result["category_confirm"].setdefault("basis", _basis(detected, from_clip))
+
+
+def complete_reason_fields(result: dict) -> None:
+    """Every candidate holds "reason_main" (the picker's own reason for a model or pin pick) and "reasons_more"
+    (the measured ones, secondary); answers built without them (an older matcher, a stand-in) get reasons[0] and
+    the rest."""
+    for cand in result.get("candidates") or []:
+        if not isinstance(cand, dict) or "reason_main" in cand:
+            continue
+        reasons = [r for r in cand.get("reasons") or [] if isinstance(r, str) and r]
+        cand["reason_main"] = reasons[0] if reasons else None
+        cand["reasons_more"] = reasons[1:]
 
 
 def _pin_picked_for_another(pin: dict, category: str | None) -> bool:
@@ -234,36 +412,44 @@ def _pin_picked_for_another(pin: dict, category: str | None) -> bool:
 
 
 def pinned_match(brief: str | None, clip_path: str | None, clip_length: float | None, category: str | None,
-                 categories: list[dict], confirmed: bool = False) -> dict | None:
+                 categories: list[dict], confirmed: bool = False, sent_clip: str | None = None) -> dict | None:
     """The replayed result when this exact scenario has a pin (api/pins.py), else None. Never fails a request: any
     error while reading or replaying a pin means the live pick answers. With `confirmed` (the customer corrected
-    the category), a pin whose songs were picked for the category its clip showed is not replayed."""
+    the category), a pin whose songs were picked for the category its clip showed is not replayed. The pin is
+    looked up by `sent_clip` (the clip as the customer sent it; default `clip_path`) and replayed on `clip_path`
+    (the clip that is used, perhaps its first MAX_CLIP_S seconds)."""
     try:
-        pin = pins.lookup(brief, clip_path, category)
+        pin = pins.lookup(brief, sent_clip or clip_path, category)
         if pin is None:
             return None
         if confirmed and _pin_picked_for_another(pin, category):
-            logging.getLogger("sync_now.api").info("pin %s skipped: picked for another category than the one "
-                                                   "the customer confirmed", pin.get("key"))
+            log.info("pin %s skipped: picked for another category than the one the customer confirmed",
+                     pin.get("key"))
             return None
         result = pins.replay(pin, brief, clip_path, clip_length, categories)
         if result is None:
-            logging.getLogger("sync_now.api").warning("pin %s ignored: none of its songs is still on offer",
-                                                      pin.get("key"))
+            log.warning("pin %s ignored: none of its songs is still on offer", pin.get("key"))
+        elif isinstance(result.get("explain"), dict):
+            result["explain"]["rehearsal_picked_by"] = pin.get("picked_by")  # who picked at rehearsal
         return result
     except Exception:  # noqa: BLE001  a pin is a shortcut; the live pick is always there behind it
-        logging.getLogger("sync_now.api").warning("pin lookup failed; picking live", exc_info=True)
+        log.warning("pin lookup failed; picking live", exc_info=True)
         return None
 
 
 def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip_length: float | None,
-              category: str | None = None, category_confirmed: bool = False) -> dict:
+              category: str | None = None, category_confirmed: bool = False,
+              sent_clip: str | None = None) -> dict:
     """Call the matcher with the category list and the songs shown by the last calls (`recent`), then remember
     this call's songs. The result always holds "detected_category", "category_used" (never null),
-    "category_conflict", "category_confirm", "picked_by", "picked_by_label" and "pinned".
+    "category_conflict", "category_confirm" (with "basis"), "picked_by", "picked_by_label", "pinned",
+    "pinned_label" and, per candidate, "reason_main" and "reasons_more".
 
     No category is the normal case: the matcher detects it. `category_confirmed` with a known category (the
     customer corrected it): that category is used whatever the clip shows.
+
+    `clip_path` is the clip the matcher reads; `sent_clip` the clip as the customer sent it (default the same),
+    which the pin lookup and the log use, so a pin keeps matching the customer's file when a long clip is trimmed.
 
     When the request's scenario has a pin (same brief normalised, same clip bytes, same category sent), the pin is
     replayed instead: no model call, no `recent` in or out; "picked_by" is "pin"."""
@@ -271,7 +457,8 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
     categories = all_categories()
     category = known_category(category, categories)
     confirmed = bool(category_confirmed and category)
-    replayed = pinned_match(brief, clip_path, clip_length, category, categories, confirmed)
+    sent_clip = sent_clip or clip_path
+    replayed = pinned_match(brief, clip_path, clip_length, category, categories, confirmed, sent_clip=sent_clip)
     if replayed is not None:
         # Pins saved before these fields existed replay too: everything new is filled here, at replay time.
         explain = replayed.get("explain") if isinstance(replayed.get("explain"), dict) else {}
@@ -279,9 +466,13 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
                                  texts=(explain.get("clip_summary"),))
         if confirmed:
             replayed["category_conflict"] = None
+        complete_reason_fields(replayed)
         replayed["picked_by"] = picked_by(replayed)
-        replayed["picked_by_label"] = PICKED_BY_LABELS[replayed["picked_by"]]
-        log_match(brief, clip_path, customer_kind, category, [], replayed, time.time() - started,
+        replayed["picked_by_label"] = picked_by_label(replayed, brief, clip_path is not None)
+        replayed["pinned_label"] = pinned_label(replayed)
+        if explain and not explain.get("note"):
+            explain["note"] = replayed["pinned_label"]  # the explanation screen says it is a saved run too
+        log_match(brief, sent_clip, customer_kind, category, [], replayed, time.time() - started,
                   pin_key=explain.get("pin_key"), category_confirmed=confirmed)
         return replayed
     kwargs: dict[str, Any] = {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind,
@@ -300,10 +491,12 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
         raise SeatUnavailable("songbrain.match.match", "returned no 'candidates' list")
     recent_songs.add([c.get("song_id") for c in result["candidates"] if isinstance(c, dict)])
     complete_category_fields(result, brief, category, confirmed, categories)
+    complete_reason_fields(result)
     result["picked_by"] = picked_by(result)
-    result["picked_by_label"] = PICKED_BY_LABELS[result["picked_by"]]
+    result["picked_by_label"] = picked_by_label(result, brief, clip_path is not None)
     result["pinned"] = False
-    log_match(brief, clip_path, customer_kind, category, recent, result, time.time() - started,
+    result["pinned_label"] = None
+    log_match(brief, sent_clip, customer_kind, category, recent, result, time.time() - started,
               category_confirmed=confirmed)
     return result
 
@@ -346,16 +539,22 @@ def log_match(brief: str | None, clip_path: str | None, customer_kind: str, cate
 # ---------------------------------------------------------------- clips
 
 
+TOO_LARGE = "Clipul are peste 200 MB. Filmează doar 10–15 secunde sau alege un clip pregătit."
+
+
 @router.post("/api/clips")
+@friendly
 async def upload_clip(request: Request) -> dict:
-    """Store a clip from the multipart field `file` (up to 200 MB). Returns clip_id, clip_path, duration."""
+    """Store a clip from the multipart field `file` (up to 200 MB). Returns clip_id, clip_path, duration.
+    Errors: {"error", "message" (Romanian, says what to do), "detail" (technical)}."""
     length = request.headers.get("content-length")
     if length and length.isdigit() and int(length) > MAX_UPLOAD_BYTES + CHUNK:
-        raise HTTPException(413, "the clip is larger than 200 MB")
+        raise MediaError(413, "file_too_large", TOO_LARGE, f"content-length {length} is over 200 MB")
     form = await request.form(max_files=1, max_fields=10)
     upload = form.get("file")
     if not isinstance(upload, UploadFile):
-        raise HTTPException(422, "send the video in the multipart field 'file'")
+        raise MediaError(422, "no_file", "Nu am primit niciun clip. Alege un clip și încearcă din nou.",
+                         "send the video in the multipart field 'file'")
 
     suffix = Path(upload.filename or "").suffix.lower()
     if suffix not in VIDEO_EXTS:
@@ -380,25 +579,31 @@ async def upload_clip(request: Request) -> dict:
         await upload.close()
     if written > MAX_UPLOAD_BYTES:
         dest.unlink(missing_ok=True)
-        raise HTTPException(413, "the clip is larger than 200 MB")
+        raise MediaError(413, "file_too_large", TOO_LARGE, f"{written} bytes read, over 200 MB")
     if written == 0:
         dest.unlink(missing_ok=True)
-        raise HTTPException(422, "the uploaded file is empty")
+        raise MediaError(422, "empty_file", "Fișierul primit este gol. Filmează din nou sau alege un clip pregătit.",
+                         "the uploaded file is empty")
     duration = await run_in_threadpool(probe_duration, dest)
     if duration is None:
         dest.unlink(missing_ok=True)
-        raise HTTPException(422, "the file is not a video ffprobe can read")
+        raise MediaError(422, "unreadable_video", UNREADABLE,
+                         f"ffprobe read no duration from the upload ({upload.filename!r}, "
+                         f"{upload.content_type!r}, {written} bytes)")
     rel = to_rel(dest)
-    return {"clip_id": clip_id, "clip_path": rel, "duration": duration, "url": media_url(rel), "bytes": written}
+    return {"clip_id": clip_id, "clip_path": rel, "duration": duration, "url": media_url(rel), "bytes": written,
+            "clip_trimmed_to_s": MAX_CLIP_S if duration > MAX_CLIP_S + 0.05 else None}
 
 
 @router.get("/api/preloaded-clips")
 def preloaded_clips() -> dict:
+    """The pre-loaded clips, real footage first, then the generated test patterns; each says `stand_in`."""
     out = []
     for p in list_preloaded():
         rel = to_rel(p)
         out.append({"name": p.stem, "file": p.name, "clip_path": rel, "url": media_url(rel),
-                    "duration": probe_duration(p)})
+                    "duration": probe_duration(p), "stand_in": is_stand_in(p)})
+    out.sort(key=lambda c: (c["stand_in"], c["file"]))
     return {"clips": out}
 
 
@@ -438,58 +643,71 @@ def _brief(text: str | None) -> str | None:
     return text or None
 
 
+NOTHING_TO_MATCH = "Scrie câteva cuvinte despre produs sau filmează un clip, apoi încearcă din nou."
+START_AGAIN = "Nu mai găsim această potrivire. Pornește din nou de la clip."
+
+
 @router.post("/api/match")
+@friendly
 def match(body: MatchBody) -> dict:
     brief = _brief(body.brief)
-    clip = resolve_clip(body.clip_id, body.clip_path)
-    if not brief and not clip:
-        raise HTTPException(422, "send a brief, a clip_id or a clip_path")
-    clip_length = probe_duration(to_abs(clip)) if clip else None
+    sent = resolve_clip(body.clip_id, body.clip_path)
+    if not brief and not sent:
+        raise MediaError(422, "nothing_to_match", NOTHING_TO_MATCH, "send a brief, a clip_id or a clip_path")
+    clip, clip_length, trimmed_to = capped_clip(sent) if sent else (None, None, None)
     t0 = time.perf_counter()
     result = run_match(brief, clip, customer_kind_id(body.customer_kind), clip_length, body.category,
-                       bool(body.category_confirmed))
+                       bool(body.category_confirmed), sent_clip=sent)
     result.setdefault("elapsed_s", round(time.perf_counter() - t0, 3))
+    result["clip_trimmed_to_s"] = trimmed_to
     return result
 
 
 @router.post("/api/render")
+@friendly
 def render(body: RenderBody) -> dict:
-    clip = resolve_clip(body.clip_id, body.clip_path)
-    if not clip:
-        raise HTTPException(422, "send a clip_id or a clip_path")
+    sent = resolve_clip(body.clip_id, body.clip_path)
+    if not sent:
+        raise MediaError(422, "no_clip", "Alege un clip ca să facem montajul.", "send a clip_id or a clip_path")
+    clip, _, trimmed_to = capped_clip(sent)
     job_id = store.submit(clip, body.cut, body.output)
-    return {"job_id": job_id}
+    return {"job_id": job_id, "clip_trimmed_to_s": trimmed_to}
 
 
 @router.get("/api/jobs/{job_id}")
+@friendly
 def get_job(job_id: str) -> dict:
+    """A RenderJob result. A failed job carries "error" (a stable code), "message" (Romanian, for the phone) and
+    "detail" (the technical text)."""
     job = store.get(job_id)
     if job is None:
-        raise HTTPException(404, f"no job {job_id!r}")
+        raise MediaError(404, "job_not_found", START_AGAIN, f"no job {job_id!r}")
     return job
 
 
 @router.post("/api/match-and-render")
+@friendly
 def match_and_render(body: MatchAndRenderBody) -> dict:
     """One call for the phone: match, then start a render for every candidate at once (decision 3)."""
     brief = _brief(body.brief)
-    clip = resolve_clip(body.clip_id, body.clip_path)
-    if not brief and not clip and not (body.preloaded or "").strip():
-        raise HTTPException(422, "send a brief, a clip_id, a clip_path or a pre-loaded clip's name")
-    used_preloaded = clip is None  # a pre-loaded clip named in the request also works with no brief
+    sent = resolve_clip(body.clip_id, body.clip_path)
+    if not brief and not sent and not (body.preloaded or "").strip():
+        raise MediaError(422, "nothing_to_match", NOTHING_TO_MATCH,
+                         "send a brief, a clip_id, a clip_path or a pre-loaded clip's name")
+    used_preloaded = sent is None  # a pre-loaded clip named in the request also works with no brief
     if used_preloaded:
-        clip = pick_preloaded(body.preloaded)  # decision 7: a typed brief plays over a pre-loaded clip
+        sent = pick_preloaded(body.preloaded)  # decision 7: a typed brief plays over a pre-loaded clip
     load_seat("sync.render", "render")  # fail fast, before the match, when the renderer is missing
-    clip_length = probe_duration(to_abs(clip))
+    clip, clip_length, trimmed_to = capped_clip(sent)  # a long clip: its first MAX_CLIP_S seconds
     t0 = time.perf_counter()
     # With a model configured the matcher asks it once, here, before any render starts (SYNC_NOW_PICK).
     kind = customer_kind_id(body.customer_kind)
     # The picker sees the customer's own clip. A pre-loaded clip is shown to it only when the request names one
     # that is real footage; the generated test patterns are stand-ins for a typed brief and tell it nothing.
     named = (body.preloaded or "").strip()
-    show_clip = not used_preloaded or (bool(named) and Path(clip).name not in STAND_IN_CLIPS)
+    show_clip = not used_preloaded or (bool(named) and not is_stand_in(to_abs(sent)))
     result = run_match(brief, clip if show_clip else None, kind, clip_length, body.category,
-                       bool(body.category_confirmed))
+                       bool(body.category_confirmed), sent_clip=sent if show_clip else None)
     picked = result.pop("explain", None)
     match_s = round(time.perf_counter() - t0, 3)
     for cand in result["candidates"]:
@@ -506,18 +724,20 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
     elif result["candidates"]:
         for_model = [{k: v for k, v in c.items() if k != "job_id"} for c in result["candidates"]]
         result["explain_id"] = explains.start(brief, clip, kind, for_model)
-    result["clip_path"] = clip
-    result["clip_url"] = media_url(clip)
+    result["clip_path"] = sent  # the clip as sent; the renders use its first MAX_CLIP_S s (clip_trimmed_to_s)
+    result["clip_url"] = media_url(sent)
+    result["clip_trimmed_to_s"] = trimmed_to
     result["preloaded"] = used_preloaded
     result["match_elapsed_s"] = match_s
     return result
 
 
 @router.get("/api/explain/{explain_id}")
+@friendly
 def get_explain(explain_id: str) -> dict:
     rec = explains.get(explain_id)
     if rec is None:
-        raise HTTPException(404, f"no explanation {explain_id!r}")
+        raise MediaError(404, "explain_not_found", START_AGAIN, f"no explanation {explain_id!r}")
     return rec
 
 
@@ -525,14 +745,16 @@ def get_explain(explain_id: str) -> dict:
 
 
 @router.api_route("/media/{kind}/{rel:path}", methods=["GET", "HEAD"])
+@friendly
 def media(kind: str, rel: str) -> FileResponse:
     """data/renders, data/cuts and data/clips. Starlette's FileResponse answers Range with 206."""
+    gone = "Fișierul nu mai există. Pornește din nou de la clip."
     if kind not in MEDIA_KINDS:
-        raise HTTPException(404, "not found")
+        raise MediaError(404, "not_found", gone, f"no media folder {kind!r}")
     base = (data_dir() / kind).resolve()
     target = (base / rel).resolve()
     if not target.is_relative_to(base) or not target.is_file():
-        raise HTTPException(404, "not found")
+        raise MediaError(404, "not_found", gone, f"no file {kind}/{rel}")
     ctype = CONTENT_TYPES.get(target.suffix.lower(), "application/octet-stream")
     return FileResponse(target, media_type=ctype, headers={"Cache-Control": "no-cache"})
 

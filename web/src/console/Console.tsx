@@ -1,25 +1,29 @@
-// The label's console: the requests waiting for agreement, today's figures, the live list of licence requests
-// (each opens to its clip and trail), the big campaigns prepared for the partnerships team, demand, the artists'
-// rules and brands, rights readiness and the song finder. Polls the API every two seconds (CONTRACTS decision 6,
-// no websockets). ?mock=1 swaps in built-in example data so the screen can be judged without the API
-// (?mock=1&mockfail=1 also makes every write fail, to judge the error state). ?artist=<name> opens one artist's view.
+// The label's console: the requests waiting for agreement (read on their own, oldest first), the big campaigns
+// prepared for the partnerships team right under them, today's measured figures, the list of requests and drafts
+// (search, status filters, 25 rows at a time; each row opens to its montage, trail and actions), customer kinds
+// since the start, demand, the artists' rules and brands, the songs' rights and the song finder.
+// Requests are read every two seconds (CONTRACTS decision 6, no websockets); the catalogue every minute and once
+// more when a part of the page fires "sn:catalogue-changed" after a write that changes it.
+// ?mock=1 swaps in built-in example data (?mock=1&mockfail=1 also makes every write fail). ?artist=<name> filters
+// the console to one artist. ?stage=1 is the projector's view: the queue, the big campaigns and the list, nothing else.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent } from "react";
+import type { Dispatch, MouseEvent, SetStateAction } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import "./console.css";
 import "./artist.css";
 import {
   apiSource,
+  artistKey,
   catalogueArtists,
+  countKinds,
   createMockSource,
   creditsInclude,
-  deriveSummary,
-  mergeSummary,
   saleCredit,
   CUSTOMER_KINDS,
+  SALES_LIMIT,
 } from "./data";
-import type { CatalogueSong, Money, Sale, Source, Split, Summary } from "./data";
+import type { CatalogueSong, CustomerKind, Money, Sale, Source, Split, Summary } from "./data";
 import {
   DASH,
   categoryLabel,
@@ -27,8 +31,10 @@ import {
   fmtMoney,
   fmtPct,
   fmtTime,
+  fmtWhen,
   kindLabel,
   kindPlural,
+  personDecisionText,
   plural,
   refusalText,
   rightsLabel,
@@ -36,12 +42,13 @@ import {
   tierLabel,
 } from "./words";
 import { useSaleActions } from "./requests/actions";
-import type { ActDone, ActKind, ActState } from "./requests/actions";
+import type { ActState } from "./requests/actions";
 import { ArtistPicker } from "./requests/ArtistView";
 import { SaleDetailPanel } from "./requests/Detail";
 import { describeUse, saleCategory, songArtist, songTitle } from "./requests/describe";
 import { LeadsSection } from "./requests/Leads";
-import { QueueSection } from "./requests/Queue";
+import { QueueSection, noteText } from "./requests/Queue";
+import type { DecideHandlers } from "./requests/Queue";
 import { NewTabIcon, Notice, Retry, StatusChip } from "./requests/ui";
 import TodaySection from "./sections/TodaySection";
 import DemandSection from "./sections/DemandSection";
@@ -51,7 +58,13 @@ import CatalogueTagsSection from "./sections/CatalogueTagsSection";
 import FindSongSection from "./sections/FindSongSection";
 
 const POLL_MS = 2000;
+const CATALOGUE_MS = 60_000;
+const CATALOGUE_RETRY_MS = 10_000;
 const NEW_MS = 6000;
+const PAGE = 25;
+const SONGS_FIRST = 12;
+/** Any part of the page fires this on `window` after a write that changes the catalogue (a rule, a price). */
+const CATALOGUE_CHANGED = "sn:catalogue-changed";
 
 // ---------- polling ----------
 
@@ -62,24 +75,39 @@ interface Res<T> {
 
 const empty = <T,>(): Res<T> => ({ data: null, failed: false });
 
+function settle<T>(set: Dispatch<SetStateAction<Res<T>>>, r: PromiseSettledResult<T> | undefined) {
+  if (!r) return;
+  set((p) => (r.status === "fulfilled" ? { data: r.value, failed: false } : { ...p, failed: true }));
+}
+
 function useConsoleData(source: Source) {
   const [sales, setSales] = useState<Res<Sale[]>>(empty);
+  const [pending, setPending] = useState<Res<Sale[]>>(empty);
+  const [leads, setLeads] = useState<Res<Sale[]>>(empty);
   const [summary, setSummary] = useState<Res<Summary>>(empty);
   const [catalogue, setCatalogue] = useState<Res<CatalogueSong[]>>(empty);
   const [lastOk, setLastOk] = useState<Date | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [catAttempt, setCatAttempt] = useState(0);
   const [retrying, setRetrying] = useState(false);
 
+  // Requests: the live list, the queue and the big campaigns each read on their own, every two seconds.
   useEffect(() => {
     let alive = true;
     let timer: number | undefined;
     const loop = async () => {
-      const [a, b, c] = await Promise.allSettled([source.sales(), source.summary(), source.catalogue()]);
+      const [a, b, c, d] = await Promise.allSettled([
+        source.sales(),
+        source.sales("pending_approval"),
+        source.sales("lead"),
+        source.summary(),
+      ]);
       if (!alive) return;
-      setSales((p) => (a.status === "fulfilled" ? { data: a.value, failed: false } : { ...p, failed: true }));
-      setSummary((p) => (b.status === "fulfilled" ? { data: b.value, failed: false } : { ...p, failed: true }));
-      setCatalogue((p) => (c.status === "fulfilled" ? { data: c.value, failed: false } : { ...p, failed: true }));
-      if (a.status === "fulfilled" || b.status === "fulfilled" || c.status === "fulfilled") setLastOk(new Date());
+      settle(setSales, a);
+      settle(setPending, b);
+      settle(setLeads, c);
+      settle(setSummary, d);
+      if ([a, b, c, d].some((r) => r.status === "fulfilled")) setLastOk(new Date());
       setRetrying(false);
       timer = window.setTimeout(loop, POLL_MS);
     };
@@ -90,12 +118,39 @@ function useConsoleData(source: Source) {
     };
   }, [source, attempt]);
 
-  const retry = () => {
+  // The catalogue changes rarely: every minute (sooner after a failure), and once after a write that changes it.
+  useEffect(() => {
+    let alive = true;
+    let timer: number | undefined;
+    const loop = async () => {
+      const [c] = await Promise.allSettled([source.catalogue()]);
+      if (!alive) return;
+      settle(setCatalogue, c);
+      if (c?.status === "fulfilled") setLastOk(new Date());
+      timer = window.setTimeout(loop, c?.status === "fulfilled" ? CATALOGUE_MS : CATALOGUE_RETRY_MS);
+    };
+    void loop();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [source, catAttempt]);
+
+  useEffect(() => {
+    const again = () => setCatAttempt((n) => n + 1);
+    window.addEventListener(CATALOGUE_CHANGED, again);
+    return () => window.removeEventListener(CATALOGUE_CHANGED, again);
+  }, []);
+
+  const retry = useCallback(() => {
     setRetrying(true);
     setAttempt((n) => n + 1);
-  };
+    setCatAttempt((n) => n + 1);
+  }, []);
+  /** Read the requests again now (after someone else decided first). */
+  const refresh = useCallback(() => setAttempt((n) => n + 1), []);
 
-  return { sales, summary, catalogue, lastOk, retry, retrying };
+  return { sales, pending, leads, summary, catalogue, lastOk, retry, retrying, refresh };
 }
 
 /** Marks rows that arrived after the first load, for a few seconds. */
@@ -180,82 +235,107 @@ function SplitCell({ split, price }: { split: Split | null; price: Money | null 
   );
 }
 
-// ---------- sections ----------
-
-export function Figures({ summary, loading }: { summary: Summary | null; loading: boolean }) {
-  if (loading) {
-    return (
-      <Notice glass>
-        <p role="status">Încărcăm cifrele de azi.</p>
-      </Notice>
-    );
-  }
-  const s = summary;
-  const issued = s?.issuedToday ?? null;
-  const requests = s?.requestsToday ?? null;
-  const refused = s?.refused ?? null;
-  const total = s?.exampleTotal ?? null;
-  const byKind = s?.byKind ?? null;
-  const kindSum = byKind ? CUSTOMER_KINDS.reduce((a, k) => a + (byKind[k] ?? 0), 0) : 0;
-  const ofRequests = requests !== null ? `, din ${fmtInt(requests)} ${plural(requests, "cerere", "cereri", "de cereri")} azi` : " azi";
-
+function SearchField({
+  label,
+  value,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+}) {
   return (
-    <div className="cn-figures">
-      <div className="cn-tile">
-        <p className="cn-tile__label">Licențe emise azi</p>
-        <p className="cn-tile__value">{fmtInt(issued)}</p>
-        <p className="cn-tile__unit">
-          {issued === null ? "drafturi de licență" : plural(issued, "draft de licență", "drafturi de licență", "de drafturi de licență")}
-          {ofRequests}
-        </p>
-      </div>
-      <div className="cn-tile">
-        <p className="cn-tile__label">Total exemplu azi</p>
-        <p className="cn-tile__value">
-          {total ? fmtMoney(total.amount, total.currency) : DASH} <span className="cn-tag">exemplu</span>
-        </p>
-        <p className="cn-tile__unit">
-          suma prețurilor exemplu din licențele emise{issued !== null ? ` (${fmtInt(issued)})` : ""}, nu bani încasați
-        </p>
-      </div>
-      <div className="cn-tile">
-        <p className="cn-tile__label">Refuzate de regulile artiștilor</p>
-        <p className="cn-tile__value">{fmtInt(refused)}</p>
-        <p className="cn-tile__unit">
-          {refused === null ? "cereri" : plural(refused, "cerere", "cereri", "de cereri")}
-          {requests !== null ? `, din ${fmtInt(requests)} azi` : " azi"}
-        </p>
-      </div>
-      <div className="cn-tile">
-        <p className="cn-tile__label">Cereri după tipul clientului</p>
-        {byKind ? (
-          <ul className="cn-kinds">
-            {CUSTOMER_KINDS.map((k) => {
-              const n = byKind[k] ?? null;
-              const share = n !== null && kindSum > 0 ? n / kindSum : 0;
-              return (
-                <li key={k} className="cn-kind" title={n !== null && kindSum > 0 ? `${fmtPct(share)} din cererile de azi` : undefined}>
-                  <span className="cn-kind__name">{kindPlural(k)}</span>
-                  <span className="cn-kind__n cn-num">
-                    {fmtInt(n)} <span className="cn-muted">{n === null ? "cereri" : plural(n, "cerere", "cereri", "de cereri")}</span>
-                  </span>
-                  <span className="cn-kind__track" aria-hidden="true">
-                    {share > 0 && <span className="cn-kind__bar" style={{ width: `${share * 100}%` }} />}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="cn-tile__unit">{DASH} cereri, serverul nu a trimis împărțirea pe tipuri</p>
-        )}
-      </div>
-    </div>
+    <label className="cn-search">
+      <span className="cn-label">{label}</span>
+      <input
+        type="search"
+        className="input cn-input"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        autoComplete="off"
+        spellCheck={false}
+      />
+    </label>
   );
 }
 
+// ---------- sections ----------
+
+/** Requests per kind of customer. Never "today": the server counts every request since the start; an artist's
+ *  view counts the rows the console has, and says so when the list is cut at the server's limit. */
+export function KindsSection({
+  counts,
+  cut,
+  loading,
+  artist,
+}: {
+  counts: Partial<Record<CustomerKind, number>> | null;
+  cut: boolean;
+  loading: boolean;
+  artist: string | null;
+}) {
+  const total = counts ? CUSTOMER_KINDS.reduce((a, k) => a + (counts[k] ?? 0), 0) : 0;
+  const scope = cut ? `Din ultimele ${SALES_LIMIT} de cereri` : "De la început";
+  return (
+    <section className="cn-section" aria-labelledby="cn-kinds-h">
+      <h2 id="cn-kinds-h">Cereri după tipul clientului</h2>
+      <p className="cn-sub">
+        {counts
+          ? `${scope}, toate stările: ${fmtInt(total)} ${plural(total, "cerere", "cereri", "de cereri")}${artist ? ` pentru piesele cu ${artist}` : ""}.`
+          : "De la început, toate stările."}
+      </p>
+      {loading && (
+        <Notice>
+          <p role="status">Încărcăm cererile.</p>
+        </Notice>
+      )}
+      {counts && total === 0 && (
+        <Notice>
+          <p>Nicio cerere încă. Prima apare aici în câteva secunde.</p>
+        </Notice>
+      )}
+      {counts && total > 0 && (
+        <ul className="cn-kinds">
+          {CUSTOMER_KINDS.map((k) => {
+            const n = counts[k] ?? 0;
+            const share = total > 0 ? n / total : 0;
+            return (
+              <li key={k} className="cn-kind">
+                <span className="cn-kind__name">{kindPlural(k)}</span>
+                <span className="cn-kind__n cn-num">
+                  {fmtInt(n)} <span className="cn-muted">{plural(n, "cerere", "cereri", "de cereri")}, {fmtPct(share)}</span>
+                </span>
+                <span className="cn-kind__track" aria-hidden="true">
+                  {share > 0 && <span className="cn-kind__bar" style={{ width: `${share * 100}%` }} />}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+type FilterId = "all" | "draft_issued" | "pending_approval" | "refused" | "revoked" | "lead";
+
+const FILTERS: { id: FilterId; label: string }[] = [
+  { id: "all", label: "Toate" },
+  { id: "draft_issued", label: "Drafturi emise" },
+  { id: "pending_approval", label: "Așteaptă acordul" },
+  { id: "refused", label: "Refuzate" },
+  { id: "revoked", label: "Drafturi retrase" },
+  { id: "lead", label: "Campanii mari" },
+];
+
+const passes = (s: Sale, f: FilterId) => f === "all" || s.status === f;
+
 export function SalesSection({
   sales,
+  cut,
   failed,
   songs,
   fresh,
@@ -264,9 +344,13 @@ export function SalesSection({
   source,
   acts,
   onRevoke,
+  handlers,
+  gone,
   artist,
 }: {
   sales: Sale[] | null;
+  /** The server's list stopped at SALES_LIMIT rows: there are older ones. */
+  cut: boolean;
   failed: boolean;
   songs: Map<string, CatalogueSong>;
   fresh: Set<string>;
@@ -275,9 +359,16 @@ export function SalesSection({
   source: Source;
   acts: Record<string, ActState>;
   onRevoke: (sale: Sale) => void;
+  handlers: DecideHandlers;
+  gone: Set<string>;
   artist: string | null;
 }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<FilterId>("all");
+  const [shown, setShown] = useState(PAGE);
+  const focusNext = useRef<string | null>(null);
+
   const toggle = useCallback((id: string) => {
     setOpen((prev) => {
       const next = new Set(prev);
@@ -287,15 +378,42 @@ export function SalesSection({
     });
   }, []);
 
+  useEffect(() => {
+    setShown(PAGE);
+  }, [query, filter, artist]);
+
+  // After "Arată încă 25" the focus goes to the first row that was added.
+  useEffect(() => {
+    const id = focusNext.current;
+    if (!id) return;
+    focusNext.current = null;
+    document.getElementById(`cn-open-${id}`)?.focus();
+  }, [shown]);
+
+  const searched = useMemo(() => {
+    if (!sales) return null;
+    const q = artistKey(query);
+    if (!q) return sales;
+    return sales.filter((s) =>
+      artistKey([s.customer_name, songTitle(s, songs), songArtist(s, songs), s.licence_id].filter(Boolean).join(" ")).includes(q),
+    );
+  }, [sales, query, songs]);
+  const counts = useMemo(
+    () => FILTERS.map((f) => (searched ? searched.filter((s) => passes(s, f.id)).length : 0)),
+    [searched],
+  );
+  const matched = useMemo(() => searched?.filter((s) => passes(s, filter)) ?? null, [searched, filter]);
+  const visible = matched ? matched.slice(0, shown) : null;
+  const narrowed = query.trim() !== "" || filter !== "all";
+
   return (
     <section className="cn-section" aria-labelledby="cn-sales-h">
       <div className="cn-section__head">
         <div>
-          <h2 id="cn-sales-h">Licențe, live</h2>
+          <h2 id="cn-sales-h">Cereri și drafturi</h2>
           <p className="cn-sub">
-            Cele mai noi sus.{" "}
-            {sales ? `${fmtInt(sales.length)} ${plural(sales.length, "cerere", "cereri", "de cereri")} în listă${artist ? `, pentru piesele cu ${artist}` : ""}. ` : ""}
-            Deschide un rând pentru clip și istoric. Fiecare preț e un exemplu, fiecare licență e un draft.
+            Cele mai noi sus{artist ? `, doar piesele cu ${artist}` : ""}. Deschide un rând pentru montaj, istoric și
+            decizie. Fiecare preț este un exemplu, fiecare document emis este un draft de licență.
           </p>
         </div>
         <SplitLegend />
@@ -309,13 +427,13 @@ export function SalesSection({
 
       {!sales && !failed && (
         <Notice>
-          <p role="status">Încărcăm vânzările de la server.</p>
+          <p role="status">Încărcăm cererile.</p>
         </Notice>
       )}
 
       {!sales && failed && (
         <Notice>
-          <p>Lista de vânzări nu a putut fi citită de la server.</p>
+          <p>Cererile nu au putut fi citite de la server.</p>
           <Retry onRetry={onRetry} retrying={retrying} />
         </Notice>
       )}
@@ -325,29 +443,83 @@ export function SalesSection({
           <p>
             {artist
               ? `Nicio cerere încă pentru piesele cu ${artist}.`
-              : "Nicio licență încă. Prima apare aici când cineva cere una."}
+              : "Nicio cerere încă. Prima apare aici în câteva secunde."}
           </p>
         </Notice>
       )}
 
       {sales && sales.length > 0 && (
+        <>
+          <div className="cn-find">
+            <SearchField
+              label="Caută o cerere"
+              value={query}
+              onChange={setQuery}
+              placeholder="Brand, piesă, artist sau număr de draft"
+            />
+            <div className="chips cn-filters" role="group" aria-label="Arată după stare">
+              {FILTERS.map((f, i) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  className={`chip cn-filter${filter === f.id ? " is-on" : ""}`}
+                  aria-pressed={filter === f.id}
+                  onClick={() => setFilter(f.id)}
+                >
+                  {f.label} <span className="cn-num cn-filter__n">{fmtInt(counts[i] ?? 0)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="cn-small">
+            {matched && visible && matched.length > visible.length
+              ? `Se văd primele ${fmtInt(visible.length)} din ${fmtInt(matched.length)} de cereri.`
+              : matched
+                ? `${fmtInt(matched.length)} ${plural(matched.length, "cerere", "cereri", "de cereri")}.`
+                : ""}
+            {cut ? ` Ultimele ${SALES_LIMIT} de cereri: căutarea și filtrele lucrează doar pe acestea.` : ""}
+          </p>
+        </>
+      )}
+
+      {matched && matched.length === 0 && sales && sales.length > 0 && (
+        <Notice>
+          <p>{query.trim() ? `Nicio cerere nu se potrivește cu „${query.trim()}”.` : "Nicio cerere în această stare."}</p>
+          {narrowed && (
+            <button
+              type="button"
+              className="cn-btn"
+              onClick={() => {
+                setQuery("");
+                setFilter("all");
+              }}
+            >
+              Arată toate cererile
+            </button>
+          )}
+        </Notice>
+      )}
+
+      {visible && visible.length > 0 && (
         <table className="cn-table cn-table--sales">
-          <caption className="cn-sr">Cererile de licență, cele mai noi primele. Fiecare rând se deschide.</caption>
+          <caption className="cn-sr">Cererile și drafturile, cele mai noi primele. Fiecare rând se deschide.</caption>
           <thead>
             <tr>
-              <th scope="col">Ora</th>
+              <th scope="col">Când</th>
               <th scope="col">Client</th>
               <th scope="col">Categorie</th>
               <th scope="col">Piesa</th>
               <th scope="col">Utilizare</th>
-              <th scope="col" className="cn-r">Preț exemplu</th>
+              <th scope="col" className="cn-r">
+                Preț exemplu
+              </th>
               <th scope="col">Împărțire</th>
               <th scope="col">Stare</th>
               <th scope="col">Detalii</th>
             </tr>
           </thead>
           <tbody>
-            {sales.map((s) => (
+            {visible.map((s) => (
               <SaleRow
                 key={s.sale_id}
                 sale={s}
@@ -358,10 +530,27 @@ export function SalesSection({
                 source={source}
                 act={acts[s.sale_id] ?? null}
                 onRevoke={onRevoke}
+                handlers={handlers}
+                gone={gone.has(s.sale_id)}
               />
             ))}
           </tbody>
         </table>
+      )}
+
+      {matched && visible && matched.length > visible.length && (
+        <div className="cn-more">
+          <button
+            type="button"
+            className="cn-btn"
+            onClick={() => {
+              focusNext.current = matched[shown]?.sale_id ?? null;
+              setShown((n) => n + PAGE);
+            }}
+          >
+            Arată încă {fmtInt(Math.min(PAGE, matched.length - visible.length))}
+          </button>
+        </div>
       )}
     </section>
   );
@@ -376,6 +565,8 @@ function SaleRow({
   source,
   act,
   onRevoke,
+  handlers,
+  gone,
 }: {
   sale: Sale;
   isNew: boolean;
@@ -385,6 +576,8 @@ function SaleRow({
   source: Source;
   act: ActState | null;
   onRevoke: (sale: Sale) => void;
+  handlers: DecideHandlers;
+  gone: boolean;
 }) {
   const use = describeUse(sale);
   const title = songTitle(sale, songs);
@@ -393,7 +586,14 @@ function SaleRow({
   const lead = sale.status === "lead";
   const revoked = sale.status === "revoked";
   const song = sale.song_id ? songs.get(sale.song_id) : undefined;
-  const songRules = song?.refused_categories?.length ? song.refused_categories.map(categoryLabel).join(", ") : null;
+  // The song's "Niciodată" list, only on a request the rule itself refused (not one a person refused).
+  const songRules =
+    refused && sale.decision?.rule === "refused" && song?.refused_categories?.length
+      ? song.refused_categories.map(categoryLabel).join(", ")
+      : null;
+  const by = sale.decision?.by ?? null;
+  const decidedLine =
+    by === "label" || by === "artist" ? sale.decision?.by_label ?? personDecisionText(by, sale.status) : null;
   const detailId = `cn-detail-${sale.sale_id}`;
   const brand = sale.customer_name ?? DASH;
 
@@ -410,12 +610,12 @@ function SaleRow({
         className={`cn-row cn-row--openable${isNew ? " cn-row--new" : ""}${refused ? " cn-row--refused" : ""}${revoked ? " cn-row--revoked" : ""}${open ? " cn-row--open" : ""}`}
         onClick={onRowClick}
       >
-        <td data-label="Ora">
-          <span className="cn-num">{fmtTime(sale.created_at)}</span>
+        <td data-label="Când">
+          <span className="cn-num">{fmtWhen(sale.created_at)}</span>
           {isNew && (
             <span className="cn-new">
               <span className="cn-dot" aria-hidden="true" />
-              nou
+              nouă
             </span>
           )}
           {sale.licence_id && <span className="cn-id cn-num">{sale.licence_id}</span>}
@@ -444,9 +644,9 @@ function SaleRow({
             </>
           ) : (
             <>
-              <span className="cn-num">{DASH}</span>
-              {refused && <span className="cn-small">fără preț, refuzat</span>}
-              {lead && <span className="cn-small">fără preț automat, pentru echipa de parteneriate</span>}
+              <span className="cn-num cn-muted">{DASH}</span>
+              {refused && <span className="cn-small">fără preț</span>}
+              {lead && <span className="cn-small">fără preț exemplu automat</span>}
             </>
           )}
         </td>
@@ -455,7 +655,11 @@ function SaleRow({
         </td>
         <td data-label="Stare">
           <StatusChip sale={sale} />
-          {refused && songRules && (
+          {decidedLine && <span className="cn-small">{decidedLine}</span>}
+          {sale.decision?.rule === "brand_approved" && sale.decision.customer_line && (
+            <span className="cn-small">{sale.decision.customer_line}</span>
+          )}
+          {songRules && (
             <span className="cn-small">
               Regula pentru {title}: fără {songRules}
             </span>
@@ -465,10 +669,11 @@ function SaleRow({
         <td data-label="Detalii">
           <button
             type="button"
+            id={`cn-open-${sale.sale_id}`}
             className="cn-btn cn-btn--small"
             aria-expanded={open}
             aria-controls={detailId}
-            aria-label={`${open ? "Închide" : "Deschide"} cererea ${brand}: clipul și istoricul`}
+            aria-label={`${open ? "Închide" : "Deschide"} cererea ${brand}: montajul, istoricul și decizia`}
             onClick={() => onToggle(sale.sale_id)}
           >
             {open ? "Închide" : "Deschide"}
@@ -478,7 +683,16 @@ function SaleRow({
       {open && (
         <tr className="cn-detail-row">
           <td colSpan={9}>
-            <SaleDetailPanel id={detailId} sale={sale} source={source} songs={songs} act={act} onRevoke={onRevoke} />
+            <SaleDetailPanel
+              id={detailId}
+              sale={sale}
+              source={source}
+              songs={songs}
+              act={act}
+              onRevoke={onRevoke}
+              handlers={handlers}
+              gone={gone}
+            />
           </td>
         </tr>
       )}
@@ -499,26 +713,34 @@ function RightsDot({ rights }: { rights: string | null }) {
 export function CatalogueSection({
   songs,
   failed,
-  summary,
   onRetry,
   retrying,
   artist,
 }: {
   songs: CatalogueSong[] | null;
   failed: boolean;
-  summary: Summary | null;
   onRetry: () => void;
   retrying: boolean;
   artist: string | null;
 }) {
-  const clear = songs ? songs.filter((s) => s.rights === "clear").length : 0;
+  const [query, setQuery] = useState("");
+  const [all, setAll] = useState(false);
+  const verified = songs ? songs.filter((s) => s.rights === "clear").length : 0;
+  const matched = useMemo(() => {
+    if (!songs) return null;
+    const q = artistKey(query);
+    return q ? songs.filter((s) => artistKey(`${s.title ?? s.song_id} ${s.artist ?? ""}`).includes(q)) : songs;
+  }, [songs, query]);
+  const visible = matched ? (all ? matched : matched.slice(0, SONGS_FIRST)) : null;
+  const n = matched?.length ?? 0;
+
   return (
     <section className="cn-section" aria-labelledby="cn-cat-h">
-      <h2 id="cn-cat-h">Gata de licențiat?</h2>
+      <h2 id="cn-cat-h">Drepturile pieselor</h2>
       <p className="cn-sub">
         {songs && songs.length
-          ? `${fmtInt(clear)} din ${fmtInt(songs.length)} ${plural(songs.length, "piesă are", "piese au", "de piese au")} drepturile clare${artist ? ` (piesele cu ${artist})` : ""}. Doar acestea sunt oferite clienților. Stare exemplu, pentru demo.`
-          : "Doar piesele cu drepturile clare sunt oferite clienților. Stare exemplu, pentru demo."}
+          ? `${fmtInt(verified)} din ${fmtInt(songs.length)} ${plural(songs.length, "piesă are", "piese au", "de piese au")} drepturile verificate${artist ? ` (piesele cu ${artist})` : ""}. Doar acestea sunt oferite clienților. Stare exemplu, pentru demo.`
+          : "Doar piesele cu drepturile verificate sunt oferite clienților. Stare exemplu, pentru demo."}
       </p>
       {!songs && !failed && (
         <Notice>
@@ -540,45 +762,60 @@ export function CatalogueSection({
           </p>
         </Notice>
       )}
-      {songs && songs.length > 0 && (
+      {songs && songs.length > SONGS_FIRST && (
+        <div className="cn-find">
+          <SearchField label="Caută o piesă" value={query} onChange={setQuery} placeholder="Titlu sau artist" />
+        </div>
+      )}
+      {songs && songs.length > 0 && matched && n === 0 && (
+        <Notice>
+          <p>Nicio piesă nu se potrivește cu „{query.trim()}”.</p>
+          <button type="button" className="cn-btn" onClick={() => setQuery("")}>
+            Șterge căutarea
+          </button>
+        </Notice>
+      )}
+      {visible && visible.length > 0 && (
         <table className="cn-table">
-          <caption className="cn-sr">Pregătirea drepturilor pe piese</caption>
+          <caption className="cn-sr">Drepturile pe piese</caption>
           <thead>
             <tr>
               <th scope="col">Piesa</th>
               <th scope="col">Drepturi</th>
               <th scope="col">Nivel</th>
-              <th scope="col" className="cn-r">Tempo</th>
-              <th scope="col" className="cn-r">Licențe azi</th>
+              <th scope="col" className="cn-r">
+                Tempo
+              </th>
             </tr>
           </thead>
           <tbody>
-            {songs.map((s) => {
-              const bySong = summary?.bySong ?? null;
-              const c = bySong?.[s.song_id];
-              const issued = c ? c.issued ?? c.total : bySong ? 0 : null;
-              return (
-                <tr key={s.song_id} className="cn-row">
-                  <td data-label="Piesa">
-                    <span className="cn-strong">{s.title ?? s.song_id}</span>
-                    {s.artist && <span className="cn-small">{s.artist}</span>}
-                    <span className="cn-id cn-num">{s.song_id}</span>
-                  </td>
-                  <td data-label="Drepturi">
-                    <RightsDot rights={s.rights} />
-                  </td>
-                  <td data-label="Nivel">{tierLabel(s.tier)}</td>
-                  <td data-label="Tempo" className="cn-r">
-                    <span className="cn-num">{s.tempo_bpm !== null ? `${fmtInt(s.tempo_bpm)} BPM` : DASH}</span>
-                  </td>
-                  <td data-label="Licențe azi" className="cn-r">
-                    <span className="cn-num">{fmtInt(issued)}</span>
-                  </td>
-                </tr>
-              );
-            })}
+            {visible.map((s) => (
+              <tr key={s.song_id} className="cn-row">
+                <td data-label="Piesa">
+                  <span className="cn-strong">{s.title ?? s.song_id}</span>
+                  {s.artist && <span className="cn-small">{s.artist}</span>}
+                </td>
+                <td data-label="Drepturi">
+                  <RightsDot rights={s.rights} />
+                </td>
+                <td data-label="Nivel">{tierLabel(s.tier)}</td>
+                <td data-label="Tempo" className="cn-r">
+                  <span className="cn-num">{s.tempo_bpm !== null ? `${fmtInt(s.tempo_bpm)} BPM` : DASH}</span>
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
+      )}
+      {matched && n > SONGS_FIRST && (
+        <div className="cn-more">
+          <p className="cn-small">
+            {all ? `Toate cele ${fmtInt(n)} de piese.` : `Primele ${SONGS_FIRST} din ${fmtInt(n)} ${plural(n, "piesă", "piese", "de piese")}.`}
+          </p>
+          <button type="button" className="cn-btn" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+            {all ? `Arată doar primele ${SONGS_FIRST}` : "Arată toate"}
+          </button>
+        </div>
       )}
     </section>
   );
@@ -600,26 +837,21 @@ function readMockFlag(): boolean {
   return readFlag("mock");
 }
 
-function actionAnnouncement(kind: ActKind, before: Sale, after: Sale): string {
-  const brand = before.customer_name ?? "cererea";
-  if (kind === "approve") return `Aprobată: ${brand}.${after.licence_id ? ` Draft ${after.licence_id} emis.` : ""}`;
-  if (kind === "refuse") return `Refuzată: ${brand}.`;
-  return `Draftul ${after.licence_id ?? before.licence_id ?? ""} pentru ${brand} a fost retras.`;
-}
-
 export default function Console() {
   const mock = useMemo(readMockFlag, []);
   const source = useMemo<Source>(
     () => (mock ? createMockSource({ failWrites: readFlag("mockfail") }) : apiSource),
     [mock],
   );
-  const { sales, summary, catalogue, lastOk, retry, retrying } = useConsoleData(source);
+  const { sales, pending, leads, summary, catalogue, lastOk, retry, retrying, refresh } = useConsoleData(source);
   const { fresh, announce } = useNewRows(sales.data);
-  const { sales: live, acts, run, done } = useSaleActions(source, sales.data);
+  const { acts, run, send, cancel, apply, gone, note } = useSaleActions(source, refresh);
 
-  // The artist view lives in the address (?artist=INNA), so a reload or a shared link keeps it.
+  // The artist filter lives in the address (?artist=INNA), so a reload or a shared link keeps it. The stage
+  // (?stage=1) never filters.
   const [params, setParams] = useSearchParams();
-  const artist = params.get("artist")?.trim() || null;
+  const stage = params.get("stage") === "1";
+  const artist = stage ? null : params.get("artist")?.trim() || null;
   const setArtist = useCallback(
     (a: string | null) => {
       setParams(
@@ -637,98 +869,99 @@ export default function Console() {
 
   const songs = useMemo(() => new Map((catalogue.data ?? []).map((s) => [s.song_id, s] as const)), [catalogue.data]);
   const artists = useMemo(() => catalogueArtists(catalogue.data ?? []), [catalogue.data]);
-
-  const mine = useMemo(
-    () => (live ? (artist ? live.filter((s) => creditsInclude(saleCredit(s, songs), artist)) : live) : null),
-    [live, artist, songs],
+  const forArtist = useCallback(
+    (list: Sale[] | null) => (list && artist ? list.filter((s) => creditsInclude(saleCredit(s, songs), artist)) : list),
+    [artist, songs],
   );
-  const queue = useMemo(() => mine?.filter((s) => s.status === "pending_approval") ?? null, [mine]);
-  const leads = useMemo(() => mine?.filter((s) => s.status === "lead") ?? null, [mine]);
+
+  const live = useMemo(() => apply(sales.data), [apply, sales.data]);
+  const mine = useMemo(() => forArtist(live), [forArtist, live]);
+  const queue = useMemo(
+    () => forArtist(apply(pending.data))?.filter((s) => s.status === "pending_approval" && !gone.has(s.sale_id)) ?? null,
+    [forArtist, apply, pending.data, gone],
+  );
+  const bigOnes = useMemo(
+    () => forArtist(apply(leads.data))?.filter((s) => s.status === "lead") ?? null,
+    [forArtist, apply, leads.data],
+  );
   const mySongs = useMemo(
     () => (catalogue.data ? (artist ? catalogue.data.filter((s) => creditsInclude(s.artist, artist)) : catalogue.data) : null),
     [catalogue.data, artist],
   );
+  const cut = (sales.data?.length ?? 0) >= SALES_LIMIT;
 
-  // The label's figures come from /api/summary with the list filling gaps; an artist's view counts its own rows.
-  const merged = useMemo(() => {
-    if (artist) return mine ? deriveSummary(mine) : null;
-    return mergeSummary(summary.data, live ? deriveSummary(live) : null);
-  }, [artist, mine, summary.data, live]);
+  // Customer kinds since the start: the server's count for the label; an artist's view counts the rows it has.
+  const kinds = useMemo(() => {
+    const api = summary.data?.byKind;
+    if (!artist && api && Object.keys(api).length) return { counts: api, cut: false };
+    return mine ? { counts: countKinds(mine), cut } : null;
+  }, [artist, summary.data, mine, cut]);
 
-  const [actionNote, setActionNote] = useState("");
-  const [lastDecision, setLastDecision] = useState<ActDone | null>(null);
-  useEffect(() => {
-    if (!done) return;
-    setActionNote(actionAnnouncement(done.kind, done.before, done.after));
-    if (done.kind !== "revoke") setLastDecision(done);
-  }, [done]);
-
-  const decide = useCallback((s: Sale, kind: "approve" | "refuse", remember: boolean) => run(s, kind, remember), [run]);
+  // A decision carries the song's credit, so its confirmation can name whose songs a remembered brand covers.
+  const handlers = useMemo<DecideHandlers>(() => {
+    const credited = (s: Sale): Sale => (s.artist ? s : { ...s, artist: saleCredit(s, songs) });
+    return {
+      onDecide: (s, kind, remember) => run(credited(s), kind, remember),
+      onCancel: cancel,
+      onResend: (s, kind, remember) => send(credited(s), kind, remember),
+    };
+  }, [run, cancel, send, songs]);
   const revoke = useCallback((s: Sale) => run(s, "revoke"), [run]);
 
-  const nothingYet = !sales.data && !summary.data && !catalogue.data;
-  const allFailed = sales.failed && summary.failed && catalogue.failed;
-  const listLoading = !sales.data && !sales.failed;
+  const nothingYet = !sales.data && !pending.data && !summary.data && !catalogue.data;
+  const allFailed = sales.failed && pending.failed && summary.failed;
   const otherScreen = (path: string) => (mock ? `${path}?mock=1` : path);
 
   return (
-    <main className="cn">
-      <header className="cn-head">
-        <div className="cn-head__title">
-          <nav className="ac-tabs" aria-label="Consola">
-            <Link className="ac-tab" to={mock ? "/console/artist?mock=1" : "/console/artist"}>
-              Consola artistului
-            </Link>
-            <span className="ac-tab is-on" aria-current="page">
-              Licențe, live
-            </span>
-          </nav>
-          <h1>Consola casei de discuri</h1>
-          <p className="cn-sub">
-            {artist
-              ? `Vederea pentru ${artist}: cererile, coada de acord și campaniile mari pentru piesele unde apare.`
-              : "Ce așteaptă acordul, ce s-a licențiat azi, cum se împarte fiecare preț exemplu și ce au refuzat regulile artiștilor."}
-          </p>
-        </div>
-        <div className="cn-head__tools">
-          <ArtistPicker artists={artists} value={artist} onChange={setArtist} loading={!catalogue.data && !catalogue.failed} />
-          <nav className="cn-links" aria-label="Alte ecrane">
-            <a className="cn-btn cn-link" href={otherScreen("/stage")} target="_blank" rel="noopener noreferrer">
-              Scenă <NewTabIcon />
-              <span className="cn-sr"> (se deschide într-o filă nouă)</span>
-            </a>
-            <a className="cn-btn cn-link" href={otherScreen("/launcher")} target="_blank" rel="noopener noreferrer">
-              Lansator <NewTabIcon />
-              <span className="cn-sr"> (se deschide într-o filă nouă)</span>
-            </a>
-          </nav>
-          <p className="cn-live" aria-live="off">
-            <span className={`cn-dot${allFailed ? " cn-dot--off" : ""}`} aria-hidden="true" />
-            {mock
-              ? "Date de exemplu, nu de la server"
-              : allFailed
-                ? "Fără legătură cu serverul"
-                : lastOk
-                  ? `Live, actualizat la ${fmtTime(lastOk.toISOString())}`
-                  : "Ne conectăm la server"}
-            <span className="cn-small">se reîmprospătează la fiecare 2 secunde</span>
-          </p>
-        </div>
-      </header>
+    <main className={`cn${stage ? " cn--stage" : ""}`}>
+      {stage ? (
+        <h1 className="cn-sr">Consola casei de discuri</h1>
+      ) : (
+        <header className="cn-head">
+          <div className="cn-head__title">
+            <nav className="ac-tabs" aria-label="Consola">
+              <Link className="ac-tab" to={mock ? "/console/artist?mock=1" : "/console/artist"}>
+                Consola artistului
+              </Link>
+              <span className="ac-tab is-on" aria-current="page">
+                Casa de discuri
+              </span>
+            </nav>
+            <h1>Consola casei de discuri</h1>
+            <p className="cn-sub">
+              {artist
+                ? `Filtrată după ${artist}: cererile, acordurile și campaniile mari pentru piesele unde apare.`
+                : "Ce așteaptă acordul, ce drafturi s-au emis, cum se împarte fiecare preț exemplu și ce au refuzat regulile artiștilor."}
+            </p>
+          </div>
+          <div className="cn-head__tools">
+            <ArtistPicker artists={artists} value={artist} onChange={setArtist} loading={!catalogue.data && !catalogue.failed} />
+            <p className="cn-live">
+              <span className={`cn-dot${allFailed ? " cn-dot--off" : ""}`} aria-hidden="true" />
+              {mock
+                ? "Date de exemplu, nu de la server"
+                : allFailed
+                  ? "Fără legătură cu serverul"
+                  : lastOk
+                    ? `Live, actualizat la ${fmtTime(lastOk.toISOString())}`
+                    : "Ne conectăm la server"}
+            </p>
+          </div>
+        </header>
+      )}
 
       <p className="cn-sr" aria-live="polite">
         {announce}
       </p>
       <p className="cn-sr" aria-live="polite">
-        {actionNote}
+        {note ? noteText(note) : ""}
       </p>
 
       {allFailed && nothingYet ? (
         <section className="cn-down" aria-labelledby="cn-down-h">
           <h2 id="cn-down-h">Consola nu ajunge la server</h2>
           <p>
-            Nu primim vânzările, cifrele și catalogul. Verifică dacă API-ul rulează pe laptopul de demo. Încercăm singuri din nou la
-            fiecare 2 secunde.
+            Nu primim cererile și catalogul. Verifică dacă serverul rulează pe laptopul de demo. Încercăm singuri din nou.
           </p>
           <Retry onRetry={retry} retrying={retrying} />
         </section>
@@ -746,26 +979,34 @@ export default function Console() {
 
           <QueueSection
             items={queue}
-            loading={listLoading}
-            failed={sales.failed}
-            stale={sales.failed && !!sales.data}
+            loading={!pending.data && !pending.failed}
+            failed={pending.failed}
+            stale={pending.failed && !!pending.data}
             onRetry={retry}
             retrying={retrying}
             songs={songs}
             acts={acts}
-            onDecide={decide}
-            done={lastDecision}
+            handlers={handlers}
+            note={note}
+            artist={artist}
+            stage={stage}
+          />
+
+          <LeadsSection
+            items={bigOnes}
+            loading={!leads.data && !leads.failed}
+            failed={leads.failed}
+            onRetry={retry}
+            retrying={retrying}
+            songs={songs}
             artist={artist}
           />
 
-          <section className="cn-today" aria-label="Cifrele de azi">
-            {artist && <p className="cn-small">Cifrele de mai jos: doar cererile pentru piesele cu {artist}, numărate din listă.</p>}
-            <Figures summary={merged} loading={!merged && !summary.failed && !sales.failed} />
-          </section>
-          <TodaySection artist={artist} />
+          {!stage && <TodaySection artist={artist} />}
 
           <SalesSection
             sales={mine}
+            cut={cut}
             failed={sales.failed}
             songs={songs}
             fresh={fresh}
@@ -774,36 +1015,55 @@ export default function Console() {
             source={source}
             acts={acts}
             onRevoke={revoke}
+            handlers={handlers}
+            gone={gone}
             artist={artist}
           />
 
-          <LeadsSection
-            items={leads}
-            loading={listLoading}
-            failed={sales.failed}
-            onRetry={retry}
-            retrying={retrying}
-            songs={songs}
-            artist={artist}
-          />
+          {!stage && (
+            <>
+              <KindsSection
+                counts={kinds?.counts ?? null}
+                cut={kinds?.cut ?? false}
+                loading={!kinds && !summary.failed && !sales.failed}
+                artist={artist}
+              />
 
-          <DemandSection artist={artist} />
+              <DemandSection artist={artist} />
 
-          <RulesSection artist={artist} />
-          <BrandsSection artist={artist} />
+              <RulesSection artist={artist} />
+              <BrandsSection artist={artist} />
 
-          <CatalogueSection
-            songs={mySongs}
-            failed={catalogue.failed}
-            summary={merged}
-            onRetry={retry}
-            retrying={retrying}
-            artist={artist}
-          />
-          <CatalogueTagsSection artist={artist} />
+              <CatalogueSection
+                songs={mySongs}
+                failed={catalogue.failed}
+                onRetry={retry}
+                retrying={retrying}
+                artist={artist}
+              />
+              <CatalogueTagsSection artist={artist} />
 
-          <FindSongSection artist={artist} />
+              <FindSongSection artist={artist} />
+            </>
+          )}
         </>
+      )}
+
+      {!stage && (
+        <footer className="cn-foot">
+          <p>
+            Pentru echipa demo:{" "}
+            <a className="cn-foot__link" href={otherScreen("/stage")} target="_blank" rel="noopener noreferrer">
+              Scenă <NewTabIcon />
+              <span className="cn-sr"> (se deschide într-o filă nouă)</span>
+            </a>
+            ,{" "}
+            <a className="cn-foot__link" href={otherScreen("/launcher")} target="_blank" rel="noopener noreferrer">
+              Lansator <NewTabIcon />
+              <span className="cn-sr"> (se deschide într-o filă nouă)</span>
+            </a>
+          </p>
+        </footer>
       )}
     </main>
   );

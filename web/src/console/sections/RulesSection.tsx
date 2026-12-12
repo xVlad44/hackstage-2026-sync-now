@@ -1,9 +1,12 @@
-// "Regulile artiștilor": per song and industry, a licence is issued at once (Automat), waits for the artist (Doar
-// cu acord) or is refused (Niciodată); plus the artist's own example price per song. Reads and writes /api/rules
-// (docs/artist-controls-api.md) through the shared feed in rulesApi.ts, which refreshes every 5 seconds. A cell
-// or price field that is being used or saved keeps what the person sees until they leave it.
+// "Regulile artiștilor": per song and category, a draft is issued at once (Automat), waits for agreement (Doar cu
+// acord) or is refused (Niciodată); plus the artist's own example price per song. The label administers these rules
+// here on the artists' behalf; the artist changes them from the artist console. Reads and writes /api/rules
+// (docs/artist-controls-api.md) through the shared feed in rulesApi.ts. A cell or price field that is being used or
+// saved keeps what the person sees until they leave it. Every rule change says what changed, old and new, for 8
+// seconds with "Anulează", which writes the old value back; the bulk change asks first, says how many songs lose a
+// different rule, and its undo restores the snapshot it replaced.
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent } from 'react'
 import { isMock } from '../../api'
 import { plural } from '../words'
@@ -22,28 +25,49 @@ import {
   useRulesFeed,
 } from './rulesApi'
 import type { Category, Mode, SongRules } from './rulesApi'
-import { Busy, Note, Shape, ShapeRadios, omit, useFlash } from './rulesParts'
+import { Busy, Note, Shape, ShapeRadios, Toast, omit, useFlash } from './rulesParts'
 import type { RadioOption } from './rulesParts'
 import './rules.css'
 
-// The industries a label looks at first: betting, alcohol, tobacco, politics (ids from GET /api/rules).
+// The categories a label looks at first: betting, alcohol, tobacco, politics (ids from GET /api/rules).
 const SENSITIVE = ['betting', 'alcohol', 'tobacco', 'politics']
 const FIRST_SONGS = 12
+const UNDO_MS = 8000
+const RESULT_MS = 5000
 
 const nf = new Intl.NumberFormat('ro-RO')
 const songsWord = (n: number) => `${nf.format(n)} ${plural(n, 'piesă', 'piese', 'de piese')}`
-const industriesWord = (n: number) => `${nf.format(n)} ${plural(n, 'industrie', 'industrii', 'de industrii')}`
+const categoriesWord = (n: number) => `${nf.format(n)} ${plural(n, 'categorie', 'categorii', 'de categorii')}`
 const cellKey = (songId: string, cat: string) => `${songId}|${cat}`
 
 const RIGHTS_LINE: Record<string, string> = {
   to_check: 'Drepturi de verificat',
-  excluded: 'Exclusă din ofertă',
+  excluded: 'Scoasă din catalog',
 }
 
 const MEANING: Record<Mode, string> = {
   auto: 'draftul de licență se emite pe loc',
   approval: 'cererea așteaptă acordul în consolă',
   refused: 'cererea e refuzată pe loc, cu regula numită',
+}
+
+type SongRef = Pick<SongRules, 'song_id' | 'title'>
+
+/** One cell to write back on "Anulează": the song, and the rule it had before. */
+interface Restore {
+  songId: string
+  title: string
+  from: Mode
+}
+
+interface ToastState {
+  /** A new change makes a new toast; the result of its undo keeps the same one. */
+  id: number
+  text: string
+  cat: Category | null
+  /** Cells to write back; empty: nothing to undo. */
+  restore: Restore[]
+  phase: 'offer' | 'undoing' | 'result'
 }
 
 function priceText(s: SongRules): string {
@@ -57,6 +81,9 @@ function parsePrice(t: string): number | null | 'bad' {
   const n = Number(v)
   return n >= PRICE_MIN && n <= PRICE_MAX ? n : 'bad'
 }
+
+/** Ctrl+Z on a Mac is Cmd+Z. */
+const undoKeys = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘Z' : 'Ctrl+Z'
 
 export default function RulesSection({ artist }: SectionProps) {
   const mock = useMemo(() => isMock(), [])
@@ -81,7 +108,9 @@ export default function RulesSection({ artist }: SectionProps) {
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkMsg, setBulkMsg] = useState('')
   const [announce, setAnnounce] = useState('')
+  const [toast, setToast] = useState<ToastState | null>(null)
   const tokens = useRef(0)
+  const toastIds = useRef(0)
   const latest = useRef<Record<string, number>>({})
   const confirmRef = useRef<HTMLButtonElement>(null)
   const applyRef = useRef<HTMLButtonElement>(null)
@@ -90,8 +119,8 @@ export default function RulesSection({ artist }: SectionProps) {
     if (bulkAsk) confirmRef.current?.focus()
   }, [bulkAsk])
 
-  const modeLabel = (m: Mode) => data?.modeLabels[m] ?? MODE_LABEL[m]
   const modeLabels = data?.modeLabels
+  const modeLabel = useCallback((m: Mode | null) => (m ? modeLabels?.[m] ?? MODE_LABEL[m] : 'fără regulă'), [modeLabels])
   const modeOptions = useMemo<RadioOption<Mode>[]>(
     () => MODES.map((id) => ({ id, label: modeLabels?.[id] ?? MODE_LABEL[id], shape: id })),
     [modeLabels],
@@ -122,9 +151,41 @@ export default function RulesSection({ artist }: SectionProps) {
   const hidden = filtered.length - visible.length
   const bulkCategory = allCategories.find((c) => c.id === bulkCat) ?? first[0] ?? null
 
+  // Songs the bulk change would move off a different rule, by the rule they have now.
+  const losing = useMemo(() => {
+    const by: Record<Mode, number> = { auto: 0, approval: 0, refused: 0 }
+    let n = 0
+    if (bulkCategory) {
+      for (const s of filtered) {
+        const now = s.categories[bulkCategory.id]
+        if (now && now !== bulkMode) {
+          by[now] += 1
+          n += 1
+        }
+      }
+    }
+    return { n, by }
+  }, [filtered, bulkCategory, bulkMode])
+
+  // ---------- the toast ----------
+
+  const offer = (text: string, cat: Category | null, restore: Restore[]) => {
+    const id = ++toastIds.current
+    setToast({ id, text, cat, restore, phase: restore.length ? 'offer' : 'result' })
+    setAnnounce(restore.length ? `${text} Poți anula în 8 secunde, cu butonul Anulează sau ${undoKeys}.` : text)
+  }
+
+  const settle = (id: number, text: string) => {
+    setToast((t) => (t && t.id === id ? { ...t, text, restore: [], phase: 'result' } : t))
+    setAnnounce(text)
+  }
+
+  const closeToast = useCallback(() => setToast(null), [])
+
   // ---------- cells ----------
 
-  const pick = (s: SongRules, c: Category, mode: Mode) => {
+  /** Saves one cell. `from` is what the cell showed before; `undoOf` is the toast this write undoes. */
+  const pick = (s: SongRef, c: Category, mode: Mode, from: Mode | null, undoOf: number | null = null) => {
     const k = cellKey(s.song_id, c.id)
     const token = ++tokens.current
     latest.current[k] = token
@@ -132,7 +193,16 @@ export default function RulesSection({ artist }: SectionProps) {
     setHeld((h) => (h && h.key === k ? { key: k, mode } : h))
     saveSongRules(s.song_id, { categories: { [c.id]: mode } })
       .then(() => {
-        if (latest.current[k] === token) setAnnounce(`Salvat: ${c.label}, ${modeLabel(mode)}, pentru ${s.title}.`)
+        if (latest.current[k] !== token) return
+        if (undoOf !== null) {
+          settle(undoOf, `Anulat: ${s.title}, ${c.label} e din nou ${modeLabel(mode)}.`)
+        } else {
+          offer(
+            `Regulă schimbată: ${s.title}, ${c.label}: ${modeLabel(from)} → ${modeLabel(mode)}.`,
+            c,
+            from ? [{ songId: s.song_id, title: s.title, from }] : [],
+          )
+        }
       })
       .catch((e: unknown) => {
         if (latest.current[k] !== token) return
@@ -140,9 +210,67 @@ export default function RulesSection({ artist }: SectionProps) {
         setHeld((h) => (h && h.key === k ? { key: k, mode: now } : h))
         const back = now ? modeLabel(now) : 'regula de dinainte'
         showCellMsg(k, `Nu s-a salvat: ${errorText(e)} A rămas ${back}.`)
-        setAnnounce(`${c.label} pentru ${s.title} nu s-a salvat. A rămas ${back}.`)
+        if (undoOf !== null) settle(undoOf, `Nu s-a anulat: ${s.title}, ${c.label} a rămas ${back}. ${errorText(e)}`)
+        else setAnnounce(`${c.label} pentru ${s.title} nu s-a salvat. A rămas ${back}.`)
       })
       .finally(() => setPending((p) => (p[k]?.token === token ? omit(p, k) : p)))
+  }
+
+  /** Writes back what the toast's change replaced: one cell, or the snapshot of a bulk change. */
+  const undo = () => {
+    const t = toast
+    if (!t || t.phase !== 'offer' || !t.cat || !t.restore.length) return
+    const cat = t.cat
+    const only = t.restore.length === 1 ? t.restore[0] : undefined
+    if (only) {
+      const r = only
+      setToast({ ...t, phase: 'undoing' })
+      const now = currentRules()?.songs.find((x) => x.song_id === r.songId)?.categories[cat.id] ?? null
+      pick({ song_id: r.songId, title: r.title }, cat, r.from, now, t.id)
+      return
+    }
+    setToast({ ...t, phase: 'undoing' })
+    const token = ++tokens.current
+    const keys = t.restore.map((r) => cellKey(r.songId, cat.id))
+    keys.forEach((k) => {
+      latest.current[k] = token
+    })
+    setPending((p) => {
+      const next = { ...p }
+      t.restore.forEach((r) => {
+        next[cellKey(r.songId, cat.id)] = { mode: r.from, token }
+      })
+      return next
+    })
+    void Promise.allSettled(t.restore.map((r) => saveSongRules(r.songId, { categories: { [cat.id]: r.from } }))).then(
+      (results) => {
+        const failed = results.filter((x): x is PromiseRejectedResult => x.status === 'rejected')
+        const done = results.length - failed.length
+        settle(
+          t.id,
+          failed[0]
+            ? `Anulat doar pentru ${nf.format(done)} din ${songsWord(results.length)}, ${cat.label}. Celelalte au rămas cum le-ai schimbat. ${errorText(failed[0].reason)}`
+            : `Anulat: ${cat.label} are din nou regula de dinainte la ${songsWord(done)}.`,
+        )
+        setPending((p) => {
+          let next = p
+          keys.forEach((k) => {
+            if (next[k]?.token === token) next = omit(next, k)
+          })
+          return next
+        })
+      },
+    )
+  }
+
+  const onSectionKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return
+    const el = e.target
+    // A text field keeps its own undo.
+    if ((el instanceof HTMLInputElement && el.type !== 'radio') || el instanceof HTMLTextAreaElement) return
+    if (!toast || toast.phase !== 'offer') return
+    e.preventDefault()
+    undo()
   }
 
   const cellFocus = (k: string, mode: Mode | null) => setHeld((h) => (h && h.key === k ? h : { key: k, mode }))
@@ -166,7 +294,7 @@ export default function RulesSection({ artist }: SectionProps) {
           options={modeOptions}
           value={mode}
           busy={!!p}
-          onChange={(m) => pick(s, c, m)}
+          onChange={(m) => pick(s, c, m, mode)}
           onFocus={() => cellFocus(k, mode)}
           onBlur={(e) => cellBlur(k, e)}
         />
@@ -175,7 +303,11 @@ export default function RulesSection({ artist }: SectionProps) {
           <span>{mode ? modeLabel(mode) : '—'}</span>
           {p && <span className="ru-cell__note">se salvează</span>}
         </span>
-        {msg && <span className="ru-msg">{msg}</span>}
+        {msg && (
+          <span className="ru-msg" role="alert">
+            {msg}
+          </span>
+        )}
       </td>
     )
   }
@@ -255,7 +387,7 @@ export default function RulesSection({ artist }: SectionProps) {
         <span className="ru-price__row">
           <input
             id={inputId}
-            className="ru-input ru-input--price"
+            className="input ru-input ru-input--price"
             type="text"
             inputMode="numeric"
             autoComplete="off"
@@ -288,7 +420,7 @@ export default function RulesSection({ artist }: SectionProps) {
     )
   }
 
-  // ---------- one industry for every song shown ----------
+  // ---------- one category for every song shown ----------
 
   const focusApply = () => requestAnimationFrame(() => applyRef.current?.focus())
 
@@ -297,6 +429,13 @@ export default function RulesSection({ artist }: SectionProps) {
     if (!cat || !filtered.length || bulkBusy) return
     const mode = bulkMode
     const targets = filtered
+    // The snapshot this change replaces: each song's rule for the category now, from the freshest feed.
+    const fresh = new Map((currentRules()?.songs ?? []).map((s) => [s.song_id, s] as const))
+    const snapshot: Restore[] = []
+    for (const s of targets) {
+      const from = (fresh.get(s.song_id) ?? s).categories[cat.id]
+      if (from && from !== mode) snapshot.push({ songId: s.song_id, title: s.title, from })
+    }
     const token = ++tokens.current
     const keys = targets.map((s) => cellKey(s.song_id, cat.id))
     keys.forEach((k) => {
@@ -314,10 +453,12 @@ export default function RulesSection({ artist }: SectionProps) {
     })
     const label = modeLabel(mode)
     let message: string
+    let saved: Restore[] = []
     try {
       if (!q) {
         // No search: the engine's bulk call covers exactly these songs (all, or the artist's).
         const changed = await saveAllRules({ [cat.id]: mode }, artist)
+        saved = snapshot
         message = `Gata: ${cat.label}, ${label}, pentru ${songsWord(changed ?? targets.length)}.`
       } else {
         // A search narrows the list below what the bulk call can target, so each song is saved on its own.
@@ -325,6 +466,8 @@ export default function RulesSection({ artist }: SectionProps) {
           targets.map((s) => saveSongRules(s.song_id, { categories: { [cat.id]: mode } })),
         )
         const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+        const ok = new Set(targets.filter((_, i) => results[i]?.status === 'fulfilled').map((s) => s.song_id))
+        saved = snapshot.filter((r) => ok.has(r.songId))
         const done = results.length - failed.length
         message = failed[0]
           ? `${cat.label}, ${label}: salvat pentru ${nf.format(done)} din ${songsWord(results.length)}. Celelalte au rămas cum erau. ${errorText(failed[0].reason)}`
@@ -342,9 +485,23 @@ export default function RulesSection({ artist }: SectionProps) {
     })
     setBulkBusy(false)
     setBulkMsg(message)
-    setAnnounce(message)
+    if (saved.length) {
+      const olds = new Set(saved.map((r) => r.from))
+      const one = olds.size === 1 ? [...olds][0] : undefined
+      const old = one ? modeLabel(one) : 'reguli diferite'
+      offer(`Regulă schimbată: ${songsWord(saved.length)}, ${cat.label}: ${old} → ${label}.`, cat, saved)
+    } else {
+      setAnnounce(message)
+    }
     focusApply()
   }
+
+  const losingText = (() => {
+    if (!bulkCategory) return ''
+    if (!losing.n) return `Toate au deja ${modeLabel(bulkMode)}: nicio piesă nu își schimbă regula.`
+    const parts = MODES.filter((m) => losing.by[m] > 0).map((m) => `${nf.format(losing.by[m])} ${modeLabel(m)}`)
+    return `${songsWord(losing.n)} ${plural(losing.n, 'pierde', 'pierd', 'pierd')} o altă regulă (${parts.join(', ')}). Poți anula 8 secunde după aplicare.`
+  })()
 
   const retry = (
     <button type="button" className="cn-btn" onClick={retryRules} disabled={feed.retrying}>
@@ -388,7 +545,7 @@ export default function RulesSection({ artist }: SectionProps) {
       </Note>
     )
   } else {
-    const counts = `${nf.format(visible.length)} din ${songsWord(filtered.length)} · ${nf.format(columns.length)} din ${industriesWord(allCategories.length)}`
+    const counts = `${nf.format(visible.length)} din ${songsWord(filtered.length)} · ${nf.format(columns.length)} din ${categoriesWord(allCategories.length)}`
     body = (
       <>
         {feed.error && (
@@ -428,7 +585,7 @@ export default function RulesSection({ artist }: SectionProps) {
               aria-controls={`${uid}-grid`}
               onClick={() => setAllCats((v) => !v)}
             >
-              {allCats ? 'Doar industriile sensibile' : `Toate industriile (${nf.format(allCategories.length)})`}
+              {allCats ? 'Doar categoriile sensibile' : `Toate categoriile (${nf.format(allCategories.length)})`}
             </button>
           )}
           <p className="ru-count">{counts}</p>
@@ -447,10 +604,9 @@ export default function RulesSection({ artist }: SectionProps) {
               </p>
             </div>
             <label className="ru-field">
-              <span className="cn-label">Industria</span>
-              <span className="ru-select-wrap">
+              <span className="cn-label">Categoria</span>
+              <span className="cn-select ru-select">
                 <select
-                  className="input ru-input ru-select"
                   value={bulkCategory.id}
                   disabled={bulkBusy}
                   onChange={(e) => {
@@ -484,7 +640,7 @@ export default function RulesSection({ artist }: SectionProps) {
               <ShapeRadios
                 words
                 name={`${uid}-bulk-mode`}
-                label="Regula pentru industria aleasă"
+                label="Regula pentru categoria aleasă"
                 options={modeOptions}
                 value={bulkMode}
                 onChange={(m) => {
@@ -494,12 +650,17 @@ export default function RulesSection({ artist }: SectionProps) {
               />
             </div>
             {bulkAsk ? (
-              <div className="ru-confirm">
-                <p>
-                  {bulkCategory.label} devine {modeLabel(bulkMode)} pentru {songsWord(filtered.length)}.
-                </p>
+              <div className="ru-confirm" role="group" aria-labelledby={`${uid}-ask`} aria-describedby={`${uid}-lose`}>
+                <div className="ru-confirm__text">
+                  <p id={`${uid}-ask`} className="cn-strong">
+                    {bulkCategory.label} devine {modeLabel(bulkMode)} pentru {songsWord(filtered.length)}.
+                  </p>
+                  <p id={`${uid}-lose`} className="ru-confirm__lose">
+                    {losingText}
+                  </p>
+                </div>
                 <div className="ru-confirm__btns">
-                  <button ref={confirmRef} type="button" className="cn-btn ru-primary" onClick={() => void runBulk()}>
+                  <button ref={confirmRef} type="button" className="cn-btn" onClick={() => void runBulk()}>
                     Da, aplică
                   </button>
                   <button
@@ -518,7 +679,7 @@ export default function RulesSection({ artist }: SectionProps) {
               <button
                 ref={applyRef}
                 type="button"
-                className="cn-btn ru-primary"
+                className="cn-btn ru-apply"
                 disabled={bulkBusy}
                 onClick={() => setBulkAsk(true)}
               >
@@ -550,7 +711,7 @@ export default function RulesSection({ artist }: SectionProps) {
             <div className="ru-scroll" role="region" aria-labelledby={`${uid}-cap`} tabIndex={0}>
               <table id={`${uid}-grid`} className={`ru-grid${allCats ? ' ru-grid--wide' : ''}`}>
                 <caption id={`${uid}-cap`} className="cn-sr">
-                  Regulile pe piese și industrii, {counts}
+                  Regulile pe piese și categorii, {counts}
                 </caption>
                 <thead>
                   <tr>
@@ -602,13 +763,13 @@ export default function RulesSection({ artist }: SectionProps) {
   }
 
   return (
-    <section className="cn-section ru-section" aria-labelledby={`${uid}-h`}>
+    <section className="cn-section ru-section" aria-labelledby={`${uid}-h`} onKeyDown={onSectionKey}>
       <div className="cn-section__head">
         <div>
           <h2 id={`${uid}-h`}>Regulile artiștilor</h2>
           <p className="cn-sub">
-            Pe fiecare piesă și industrie, artistul alege dacă licența se emite automat, doar cu acordul său sau
-            niciodată.{artist ? ` Piesele lui ${artist}.` : ''} Se actualizează la fiecare 5 secunde.
+            Regulile artiștilor, administrate aici de casa de discuri în numele lor. Artistul le schimbă din consola
+            lui.{artist ? ` Piesele lui ${artist}.` : ''}
           </p>
         </div>
         <span className="cn-tag">Reguli exemplu</span>
@@ -617,6 +778,18 @@ export default function RulesSection({ artist }: SectionProps) {
       <p className="cn-sr" aria-live="polite">
         {announce}
       </p>
+      {toast && (
+        <Toast
+          key={toast.id}
+          text={toast.text}
+          action={toast.phase === 'result' ? undefined : 'Anulează'}
+          busy={toast.phase === 'undoing'}
+          hint={toast.phase === 'result' ? undefined : `sau ${undoKeys}`}
+          onAction={undo}
+          ms={toast.phase === 'undoing' ? null : toast.phase === 'offer' ? UNDO_MS : RESULT_MS}
+          onClose={closeToast}
+        />
+      )}
     </section>
   )
 }

@@ -1,5 +1,8 @@
 // "Ce piesă e în acest clip?" The label drops a video or audio file in; the laptop says which of its songs is under
-// it, which seconds of the song, and whether a draft licence exists for that song. Only the dropped file is checked.
+// it, which seconds of the song, and how many drafts exist for that song. A draft for the song is held by some
+// brand; nothing says it is this clip's brand, so the screen never reads as "this post is licensed". When the song
+// has no draft and is on offer, the label can work out the example price for the reference use; nothing leaves this
+// screen. The recognition's own status sits in a closed "Pentru echipa tehnică" disclosure.
 // Calls: findSongApi.ts. Styles: findsong.css (fs-), on top of console.css (cn-) and glass.css.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -29,14 +32,28 @@ function plural(n: number, one: string, few: string, many: string): string {
 
 const count = (n: number, one: string, few: string, many: string) => `${intFmt.format(n)} ${plural(n, one, few, many)}`
 const songsLabel = (n: number) => count(n, 'piesă', 'piese', 'de piese')
-const secondsLabel = (n: number) => count(n, 'secundă', 'secunde', 'de secunde')
-const draftsLabel = (n: number) => count(n, 'licență draft', 'licențe draft', 'de licențe draft')
+const draftsLabel = (n: number) => count(n, 'draft', 'drafturi', 'de drafturi')
 const mb = (bytes: number) => `${mbFmt.format(bytes / (1024 * 1024))} MB`
+const secOne = new Intl.NumberFormat('ro-RO', { maximumFractionDigits: 1 })
 
+/** A length: "9,6 s", "41 s", "3 min". */
 function lengthLabel(s: number): string {
-  const t = Math.max(0, Math.round(s))
-  if (t < 120) return secondsLabel(t)
-  return count(Math.round(t / 60), 'minut', 'minute', 'de minute')
+  const t = Math.max(0, s)
+  if (t < 10) return `${secOne.format(t)} s`
+  if (t < 120) return `${Math.round(t)} s`
+  return `${Math.round(t / 60)} min`
+}
+
+/** Seconds of the song: "1:44–1:53". */
+const span = (a: number | null, b: number | null) => `${clock(a)}–${clock(b)}`
+
+// The rights words of the whole product: verificate, de verificat, scoasă din catalog.
+const RIGHTS_WORDS: Record<string, string> = {
+  clear: 'drepturi verificate',
+  to_check: 'drepturi de verificat',
+  excluded: 'scoasă din catalog',
+  not_in_catalogue: 'nu este în catalogul casei de discuri',
+  unknown: 'drepturile nu au putut fi verificate',
 }
 
 /** 48.2 -> "0:48", 3725 -> "1:02:05". */
@@ -77,13 +94,6 @@ function sureness(c: number | null): Sure {
   if (c !== null && c >= 0.75) return { key: 'high', text: 'potrivire sigură' }
   if (c === null || c >= 0.45) return { key: 'mid', text: 'potrivire probabilă' }
   return { key: 'low', text: 'potrivire slabă' }
-}
-
-const OFFER_FOR: Record<string, string> = {
-  local_brand: 'o marcă locală',
-  festival_sponsor: 'un sponsor de festival',
-  creator_brand_deal: 'o colaborare creator–brand',
-  agency: 'o agenție',
 }
 
 const fold = (s: string) =>
@@ -134,15 +144,29 @@ function summary(r: DetectResult, artist: string | null): string {
   if (!r.found || !s) return 'Nu am găsit nicio piesă din catalog în acest fișier.'
   const parts = [`Am găsit ${s.title}${s.artist ? `, de ${s.artist}` : ''}.`]
   if (s.songStart !== null && s.songEnd !== null) {
-    parts.push(`În piesă, de la ${clock(s.songStart)} la ${clock(s.songEnd)}.`)
+    parts.push(`În piesă, ${span(s.songStart, s.songEnd)}.`)
   }
   const sure = sureness(s.confidence).text
   parts.push(`${sure.charAt(0).toUpperCase()}${sure.slice(1)}.`)
   if (artist && s.artist && byOtherArtist(artist, s.artist)) parts.push(otherArtistText(s.artist, artist))
-  if (!r.draftsChecked) parts.push('Nu am putut verifica licențele draft.')
-  else if (r.hasDraft) parts.push(`${draftsLabel(r.drafts.length)} pentru această piesă.`)
-  else parts.push('Nicio licență draft pentru această piesă.')
+  if (!r.draftsChecked) parts.push('Nu am putut verifica drafturile de licență.')
+  else if (r.hasDraft) parts.push(`${draftsHeading(r.drafts.length)}. ${NOT_WHOSE}`)
+  else parts.push('Niciun draft de licență pentru această piesă.')
   return parts.join(' ')
+}
+
+const NOT_WHOSE = 'Nu putem spune al cui este clipul.'
+
+/** Why a found song has no example price, in the product's rights words. */
+function rightsWords(r: DetectResult): string | null {
+  const own = r.rights ? RIGHTS_WORDS[r.rights] : undefined
+  if (own) return own
+  return r.rightsLabel ? r.rightsLabel.toLocaleLowerCase('ro') : null
+}
+
+/** "Există 3 drafturi pentru această piesă, de la orice brand" */
+function draftsHeading(n: number): string {
+  return `${n === 1 ? 'Există un draft' : `Există ${draftsLabel(n)}`} pentru această piesă, de la orice brand`
 }
 
 function liveText(phase: Phase, artist: string | null): string {
@@ -420,8 +444,8 @@ export default function FindSongSection({ artist }: SectionProps) {
         <div>
           <h2 id={headId}>Ce piesă e în acest clip?</h2>
           <p className="cn-sub">
-            Îți spunem ce piesă din catalog se aude în fișier, în ce secunde din piesă și dacă există deja o licență
-            draft pentru ea.
+            Îți spunem ce piesă din catalog se aude în fișier, în ce secunde din piesă și câte drafturi de licență
+            există pentru ea.
           </p>
         </div>
       </div>
@@ -466,7 +490,10 @@ export default function FindSongSection({ artist }: SectionProps) {
                   Verificarea are nevoie de server. Acum vezi date de exemplu, așa că nu comparăm fișiere.
                 </p>
               ) : (
-                <IndexLine index={index} />
+                <details className="fs-tech">
+                  <summary className="fs-tech__sum">Pentru echipa tehnică</summary>
+                  <IndexLine index={index} />
+                </details>
               )}
             </div>
 
@@ -543,37 +570,36 @@ function IndexLine({ index }: { index: IndexApi }) {
   let text: ReactNode
   let small: string | null = null
   if (running) {
-    text = 'Reconstruim indexul pieselor din catalog'
+    text = 'Pregătim din nou recunoașterea audio'
     small = 'Durează de obicei sub un minut.'
   } else if (state === 'failed') {
-    text = 'Nu am putut citi indexul pieselor.'
+    text = 'Nu am putut citi starea recunoașterii audio.'
   } else if (!status) {
-    text = 'Citim indexul pieselor'
+    text = 'Citim starea recunoașterii audio'
   } else {
     const n = status.songsIndexed ?? 0
     const avail = status.songsAvailable
     if (n === 0) {
-      text = 'Indexul e gol: nicio piesă încă.'
-      small = 'Se construiește la prima verificare, sau acum, cu butonul alăturat.'
+      text = 'Recunoaștere audio: nicio piesă pregătită încă.'
+      small = 'Se pregătește la prima verificare, sau acum, cu butonul alăturat.'
     } else {
       text = (
         <>
-          {rebuild === 'done' && 'Index reconstruit: '}
-          <span className="cn-num">{songsLabel(n)}</span> în index
+          Recunoaștere audio: <span className="cn-num">{songsLabel(n)}</span> pregătite
           {avail !== null && avail > n ? `, din ${intFmt.format(avail)} disponibile` : ''}
         </>
       )
       small = status.builtAt ? `actualizat ${when(status.builtAt, ' la ')}` : null
     }
-    if (rebuild === 'failed') small = 'Indexul nu a putut fi reconstruit. Încearcă din nou.'
+    if (rebuild === 'failed') small = 'Recunoașterea nu a putut fi pregătită din nou. Încearcă din nou.'
   }
 
   const say = running
-    ? 'Reconstruim indexul pieselor.'
+    ? 'Pregătim din nou recunoașterea audio.'
     : rebuild === 'done'
-      ? `Index reconstruit: ${songsLabel(status?.songsIndexed ?? 0)}.`
+      ? `Recunoaștere audio pregătită: ${songsLabel(status?.songsIndexed ?? 0)}.`
       : rebuild === 'failed'
-        ? 'Indexul nu a putut fi reconstruit.'
+        ? 'Recunoașterea nu a putut fi pregătită din nou.'
         : ''
 
   return (
@@ -595,7 +621,7 @@ function IndexLine({ index }: { index: IndexApi }) {
           aria-describedby={lineId}
         >
           {running && <span className="fs-busy" aria-hidden="true" />}
-          {running ? 'Reconstruim indexul' : 'Reconstruiește indexul'}
+          {running ? 'Pregătim din nou' : 'Pregătește din nou recunoașterea'}
         </button>
       )}
       <span className="cn-sr" aria-live="polite">
@@ -619,8 +645,8 @@ function Expect() {
           <dd>de unde până unde se aude în piesă</dd>
         </div>
         <div>
-          <dt>Licența</dt>
-          <dd>dacă există deja un draft pentru piesă, sau o ofertă de pregătit</dd>
+          <dt>Drafturile</dt>
+          <dd>câte drafturi de licență există pentru piesă, de la orice brand; dacă nu există, un preț exemplu</dd>
         </div>
       </dl>
     </div>
@@ -642,9 +668,9 @@ function Working({
   if (uploading) {
     detail = `${mb(phase.loaded)} din ${mb(phase.total)}, ${pct}%`
   } else if (songs === 0) {
-    detail = 'Prima verificare construiește și indexul pieselor, așa că durează mai mult.'
+    detail = 'Prima verificare pregătește și recunoașterea pieselor, așa că durează mai mult.'
   } else {
-    const against = songs === null ? '' : songs === 1 ? 'Cu singura piesă din index. ' : `Cu cele ${songsLabel(songs)} din index. `
+    const against = songs === null ? '' : songs === 1 ? 'Cu singura piesă pregătită. ' : `Cu cele ${songsLabel(songs)} pregătite. `
     detail = `${against}De obicei câteva secunde, mai mult pentru un video lung.`
   }
   return (
@@ -697,7 +723,7 @@ function Found({
 }) {
   const sure = sureness(song.confidence)
   const other = artist && song.artist && byOtherArtist(artist, song.artist) ? otherArtistText(song.artist, artist) : null
-  const span = song.songStart !== null && song.songEnd !== null ? Math.max(0, Math.round(song.songEnd - song.songStart)) : null
+  const length = song.songStart !== null && song.songEnd !== null ? Math.max(0, song.songEnd - song.songStart) : null
   return (
     <div className="fs-found fs-pop">
       <div className="fs-found__top">
@@ -719,18 +745,12 @@ function Found({
       <dl className="fs-facts">
         <div className="fs-fact fs-fact--main">
           <dt>În piesă</dt>
-          <dd className="fs-span">
-            <span className="fs-w">de la</span> <span className="fs-t">{clock(song.songStart)}</span>{' '}
-            <span className="fs-w">la</span> <span className="fs-t">{clock(song.songEnd)}</span>
-          </dd>
-          {span !== null && <dd className="cn-small">{secondsLabel(span)} din piesă</dd>}
+          <dd className="fs-t cn-num">{span(song.songStart, song.songEnd)}</dd>
+          {length !== null && <dd className="cn-small">{lengthLabel(length)} din piesă</dd>}
         </div>
         <div className="fs-fact">
           <dt>În fișier</dt>
-          <dd className="fs-span">
-            <span className="fs-w">de la</span> <span className="fs-t">{clock(song.clipStart)}</span>{' '}
-            <span className="fs-w">la</span> <span className="fs-t">{clock(song.clipEnd)}</span>
-          </dd>
+          <dd className="fs-t cn-num">{span(song.clipStart, song.clipEnd)}</dd>
           <dd className="cn-small fs-file">
             {file.name}
             {result.clipSeconds !== null ? `, ${lengthLabel(result.clipSeconds)} de sunet` : ''}
@@ -745,18 +765,19 @@ function Found({
           <p className="fs-nodraft">
             <span className="cn-dot fs-dot--open" aria-hidden="true" />
             {result.draftsChecked
-              ? 'Nicio licență draft pentru această piesă'
-              : 'Nu am putut verifica dacă există o licență draft pentru această piesă'}
+              ? 'Niciun draft de licență pentru această piesă'
+              : 'Nu am putut verifica dacă există drafturi de licență pentru această piesă'}
           </p>
           {!result.offerable ? (
             <p className="cn-small">
-              Piesa nu e în ofertă acum{result.rightsLabel ? `: ${result.rightsLabel.toLocaleLowerCase('ro')}` : ''}. Nu se pregătește o ofertă.
+              Nu calculăm un preț exemplu pentru această piesă
+              {rightsWords(result) ? `: ${rightsWords(result)}` : ''}.
             </p>
           ) : offerOpen ? (
             <Offer song={song} offer={result.offer} headRef={offerHead} />
           ) : (
-            <button type="button" className="btn btn-primary fs-primary" onClick={onOffer}>
-              Pregătește oferta
+            <button type="button" className="cn-btn cn-btn--go" onClick={onOffer}>
+              Calculează prețul exemplu
             </button>
           )}
         </div>
@@ -770,10 +791,13 @@ function Drafts({ drafts }: { drafts: DetectDraft[] }) {
   const more = drafts.length - shown.length
   return (
     <div className="fs-drafts">
-      <h4 className="fs-h4">
-        <span className="cn-dot fs-dot--draft" aria-hidden="true" />
-        {draftsLabel(drafts.length)} pentru această piesă
-      </h4>
+      <div>
+        <h4 className="fs-h4">
+          <span className="cn-dot fs-dot--draft" aria-hidden="true" />
+          {draftsHeading(drafts.length)}
+        </h4>
+        <p className="fs-whose">{NOT_WHOSE}</p>
+      </div>
       <ul className="fs-draftlist">
         {shown.map((d, i) => (
           <li key={d.saleId ?? d.licenceId ?? i} className="fs-draft">
@@ -805,11 +829,10 @@ function Offer({
   headRef: RefObject<HTMLHeadingElement | null>
 }) {
   const headId = useId()
-  const forWhom = offer?.customerKind ? (OFFER_FOR[offer.customerKind] ?? 'acest tip de client') : 'o marcă locală'
   return (
     <div className="fs-offer" role="group" aria-labelledby={headId}>
       <h4 className="fs-h4" id={headId} ref={headRef} tabIndex={-1}>
-        Ofertă pregătită
+        Preț exemplu calculat
       </h4>
       <p className="fs-offer__song">
         <span className="cn-strong">{song.title}</span>
@@ -823,16 +846,12 @@ function Offer({
             </span>
             <span className="cn-tag">exemplu</span>
           </p>
-          <p className="cn-small">Preț exemplu pentru {forWhom}.</p>
+          <p className="cn-small">Prețul grilei pentru folosirea de referință a piesei.</p>
         </>
       ) : (
         <p className="cn-small">Prețul exemplu nu a putut fi calculat acum.</p>
       )}
-      <p className="cn-small">Nu am trimis nimic nimănui. Oferta e doar pregătită aici.</p>
-      <a className="cn-btn fs-linkbtn" href="/" target="_blank" rel="noopener noreferrer">
-        Deschide fluxul clientului
-        <span className="cn-sr"> (se deschide într-o filă nouă)</span>
-      </a>
+      <p className="fs-offer__stay">Prețul exemplu e doar calculat aici. Nu s-a trimis niciun mesaj.</p>
     </div>
   )
 }
@@ -849,7 +868,10 @@ function NotFound({
   onOther: () => void
 }) {
   const what = result.clipSeconds !== null ? `${lengthLabel(result.clipSeconds)} de sunet din ${file.name}` : file.name
-  const against = result.songsIndexed !== null ? ` cu ${songsLabel(result.songsIndexed)} din index` : ' cu piesele din index'
+  const against =
+    result.songsIndexed !== null
+      ? ` cu ${result.songsIndexed === 1 ? 'singura piesă pregătită' : `cele ${songsLabel(result.songsIndexed)} pregătite`} pentru recunoaștere`
+      : ' cu piesele pregătite pentru recunoaștere'
   return (
     <div className="fs-none fs-pop">
       <p className="fs-none__title">

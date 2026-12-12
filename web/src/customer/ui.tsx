@@ -19,7 +19,7 @@ export function PlayIcon() {
   )
 }
 
-/** Single choice as chips (radio group). */
+/** Single choice as chips: one radio group, named once by its visible label. */
 export function ChipChoice({
   legend,
   options,
@@ -33,10 +33,13 @@ export function ChipChoice({
   onChange: (v: string) => void
   name: string
 }) {
+  const labelId = useId()
   return (
-    <fieldset className="field">
-      <legend className="label">{legend}</legend>
-      <div className="chips" role="radiogroup" aria-label={legend}>
+    <div className="field" role="radiogroup" aria-labelledby={labelId}>
+      <span className="label" id={labelId}>
+        {legend}
+      </span>
+      <div className="chips">
         {options.map((o) => {
           const on = o.value === value
           return (
@@ -55,7 +58,7 @@ export function ChipChoice({
           )
         })}
       </div>
-    </fieldset>
+    </div>
   )
 }
 
@@ -95,7 +98,7 @@ export function ChipMulti({
   )
 }
 
-/** Two to four mutually exclusive options in one row. */
+/** Two to four mutually exclusive options in one row: one radio group, named once by its visible label. */
 export function Segmented({
   legend,
   options,
@@ -107,10 +110,13 @@ export function Segmented({
   value: string
   onChange: (v: string) => void
 }) {
+  const labelId = useId()
   return (
-    <fieldset className="field">
-      <legend className="label">{legend}</legend>
-      <div className="segs" role="radiogroup" aria-label={legend}>
+    <div className="field" role="radiogroup" aria-labelledby={labelId}>
+      <span className="label" id={labelId}>
+        {legend}
+      </span>
+      <div className="segs">
         {options.map((o) => {
           const on = o.value === value
           return (
@@ -128,10 +134,11 @@ export function Segmented({
           )
         })}
       </div>
-    </fieldset>
+    </div>
   )
 }
 
+/** A count with − and +. At an end the button stays focusable (aria-disabled) and does nothing. */
 export function Stepper({
   label,
   value,
@@ -139,31 +146,54 @@ export function Stepper({
   max,
   unit,
   onChange,
+  children,
 }: {
   label: string
   value: number
   min: number
   max: number
+  /** The whole count in words: n => "3 clipuri". */
   unit: (n: number) => string
   onChange: (n: number) => void
+  /** A line under the stepper (a warning near a limit). */
+  children?: ReactNode
 }) {
   const labelId = useId()
+  const atMin = value <= min
+  const atMax = value >= max
   return (
     <div className="field">
       <span className="label" id={labelId}>
         {label}
       </span>
       <div className="stepper" role="group" aria-labelledby={labelId}>
-        <button type="button" className="step-btn" aria-label="Mai puține" disabled={value <= min} onClick={() => onChange(value - 1)}>
+        <button
+          type="button"
+          className="step-btn"
+          aria-label="Mai puține"
+          aria-disabled={atMin}
+          onClick={() => {
+            if (!atMin) onChange(value - 1)
+          }}
+        >
           −
         </button>
         <output className="num stepper-value" aria-live="polite">
-          {value} {unit(value)}
+          {unit(value)}
         </output>
-        <button type="button" className="step-btn" aria-label="Mai multe" disabled={value >= max} onClick={() => onChange(value + 1)}>
+        <button
+          type="button"
+          className="step-btn"
+          aria-label="Mai multe"
+          aria-disabled={atMax}
+          onClick={() => {
+            if (!atMax) onChange(value + 1)
+          }}
+        >
           +
         </button>
       </div>
+      {children}
     </div>
   )
 }
@@ -189,6 +219,18 @@ export function Notice({ tone = 'idle', title, children }: { tone?: Tone; title:
       {children}
     </div>
   )
+}
+
+/** Moves the keyboard and the screen reader to the first heading inside `scope` (made focusable, no ring). */
+export function focusHeading(scope: ParentNode | null | undefined): void {
+  const h = scope?.querySelector<HTMLElement>('h1')
+  if (!h) return
+  if (!h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1')
+  try {
+    h.focus({ preventScroll: true })
+  } catch {
+    h.focus()
+  }
 }
 
 export function BackButton({ onClick, children = 'Înapoi' }: { onClick: () => void; children?: ReactNode }) {

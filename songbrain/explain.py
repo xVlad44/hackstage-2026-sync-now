@@ -117,6 +117,9 @@ def song_facts(candidate: dict) -> dict:
         "cut_section": cut_section(analysis, start, end),
         "cut_start_s": round(start, 2),
         "cut_end_s": round(end, 2),
+        # As a person reads them (the prompt asks the model to write them so): "0:29–0:39", "9,6 s".
+        "cut_time": _match.span_text(start, end),
+        "cut_length": _match.length_text(end - start),
     }
 
 

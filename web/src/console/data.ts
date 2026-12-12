@@ -28,9 +28,13 @@ export interface SaleUse {
 }
 
 export interface SaleDecision {
-  by: string | null; // "rules" | "label"
+  by: string | null; // "rules" | "label" | "artist"
+  /** The engine's Romanian words for who decided, when it sends them. */
+  by_label: string | null;
   rule: string | null; // "auto" | "approval" | "refused" | "brand_approved" | "brand_blocked" | "rights" | "handoff"
   at: string | null;
+  /** The engine's line for a draft issued because the brand is validated (rule "brand_approved"). */
+  customer_line: string | null;
 }
 
 export interface Sale {
@@ -54,6 +58,13 @@ export interface Sale {
   // Added 12 Dec (artist controls, sale lifecycle); older rows may lack any of them.
   pending_reason: string | null;
   decision: SaleDecision | null;
+  /** The artist's rule for this request's category as it is now ("refused" once it was set to "Niciodată"). */
+  rule_now: string | null;
+  decided_at: string | null;
+  /** "account" when the request came from a signed-in account; only then can the brand be remembered. */
+  identity: string | null;
+  /** The engine's line about the brand after a decision with remember_brand. */
+  brand_note: string | null;
   lead_reasons: string[];
   seconds_to_draft: number | null;
   seed: boolean | null;
@@ -170,8 +181,8 @@ function list(v: unknown, key: string): unknown[] {
 function readDecision(v: unknown): SaleDecision | null {
   const o = obj(v);
   if (!o) return null;
-  const d = { by: str(o.by), rule: str(o.rule), at: str(o.at) };
-  return d.by || d.rule || d.at ? d : null;
+  const d = { by: str(o.by), by_label: str(o.by_label), rule: str(o.rule), at: str(o.at), customer_line: str(o.customer_line) };
+  return d.by || d.by_label || d.rule || d.at || d.customer_line ? d : null;
 }
 
 /** One sale object, or null when it is not an object. `i` names a row that has no id. */
@@ -212,6 +223,10 @@ export function readSale(item: unknown, i = 0): Sale | null {
     refusal_reason: str(o.refusal_reason),
     pending_reason: str(o.pending_reason),
     decision: readDecision(o.decision),
+    rule_now: str(o.rule_now),
+    decided_at: str(o.decided_at),
+    identity: str(o.identity),
+    brand_note: pick(o, ["brand_note", "decision.brand_note"], str),
     lead_reasons: strList(o.lead_reasons) ?? [],
     seconds_to_draft: num(o.seconds_to_draft),
     seed: bool(o.seed),
@@ -272,16 +287,18 @@ export function eventsFromSale(s: Sale): SaleEvent[] {
   const out: SaleEvent[] = [];
   const at = s.created_at;
   const d = s.decision;
-  const byLabelDecision = d?.by === "label";
+  // A person decided: the label in this console or the artist in theirs (decision.by says which).
+  const person = d?.by === "label" || d?.by === "artist" ? d.by : null;
+  const decidedAt = s.decided_at ?? d?.at ?? null;
   out.push({ at, kind: "requested", label: "Cerere primită", by: "brand", text: null });
   if (s.status === "pending_approval") {
     out.push({ at, kind: "waiting", label: "Așteaptă acordul", by: "rules", text: s.pending_reason });
   }
-  if (byLabelDecision) {
+  if (person) {
     out.push({ at, kind: "waiting", label: "Așteaptă acordul", by: "rules", text: null });
-    if (s.licence_id) out.push({ at: d?.at ?? null, kind: "approved", label: "Aprobată", by: "label", text: null });
+    if (s.licence_id) out.push({ at: decidedAt, kind: "approved", label: "Aprobată", by: person, text: null });
     else if (s.status === "refused") {
-      out.push({ at: d?.at ?? null, kind: "refused", label: "Refuzată", by: "label", text: s.refusal_reason });
+      out.push({ at: decidedAt, kind: "refused", label: "Refuzată", by: person, text: s.refusal_reason });
     }
   } else if (s.status === "refused") {
     out.push({ at: d?.at ?? at, kind: "refused", label: "Refuzată", by: "rules", text: s.refusal_reason });
@@ -297,10 +314,10 @@ export function eventsFromSale(s: Sale): SaleEvent[] {
   }
   if (s.licence_id) {
     out.push({
-      at: s.issued_at ?? (byLabelDecision ? d?.at ?? null : at),
+      at: s.issued_at ?? (person ? decidedAt : at),
       kind: "draft_issued",
       label: "Draft emis",
-      by: byLabelDecision ? "label" : "rules",
+      by: person ?? "rules",
       text: `Draft ${s.licence_id}.`,
     });
   }
@@ -473,7 +490,12 @@ export function saleCredit(sale: Sale, songs: Map<string, CatalogueSong>): strin
 // ---------- HTTP (same origin) ----------
 
 export class ApiError extends Error {
-  constructor(public readonly status: number | null, message: string) {
+  /** `code` is the server's machine word for the failure ("not_waiting", "rule_now_refused"), when it sent one. */
+  constructor(
+    public readonly status: number | null,
+    message: string,
+    public readonly code: string | null = null,
+  ) {
     super(message);
   }
 }
@@ -500,6 +522,10 @@ function serverMessage(body: unknown): string | null {
   return pick(o, ["detail.message", "message"], str) ?? (typeof o.detail === "string" ? str(o.detail) : null);
 }
 
+function serverCode(body: unknown): string | null {
+  return pick(obj(body), ["detail.error", "error"], str);
+}
+
 /** A POST whose failures carry a message for the screen (the server's own, else a Romanian fallback). */
 async function postJson(path: string, body: unknown, timeoutMs = 8000): Promise<unknown> {
   const ctrl = new AbortController();
@@ -517,7 +543,9 @@ async function postJson(path: string, body: unknown, timeoutMs = 8000): Promise<
     } catch {
       parsed = null;
     }
-    if (!res.ok) throw new ApiError(res.status, serverMessage(parsed) ?? `Serverul a răspuns cu eroarea ${res.status}.`);
+    if (!res.ok) {
+      throw new ApiError(res.status, serverMessage(parsed) ?? `Serverul a răspuns cu eroarea ${res.status}.`, serverCode(parsed));
+    }
     return parsed;
   } catch (e) {
     if (e instanceof ApiError) throw e;
@@ -527,13 +555,19 @@ async function postJson(path: string, body: unknown, timeoutMs = 8000): Promise<
   }
 }
 
+/** The live list asks for the newest this many; a status filter asks for up to LIST_MAX (the server's ceiling). */
+export const SALES_LIMIT = 200;
+export const LIST_MAX = 1000;
+
 export interface Source {
-  sales(): Promise<Sale[]>;
+  /** GET /api/sales: the newest SALES_LIMIT rows, or every row with `status` (up to LIST_MAX). */
+  sales(status?: SaleStatus): Promise<Sale[]>;
   summary(): Promise<Summary>;
   catalogue(): Promise<CatalogueSong[]>;
   /** GET /api/sales/{sale_id}: the sale and its trail. */
   saleDetail(saleId: string): Promise<SaleDetail>;
-  /** POST /api/sales/{sale_id}/decision. Resolves to the updated sale (null when the answer had none). */
+  /** POST /api/sales/{sale_id}/decision, as the label (`by: "label"`). Resolves to the updated sale (null when the
+   *  answer had none). A 409 carries `code`: "rule_now_refused", or another word when someone decided first. */
   decide(saleId: string, decision: Decision, rememberBrand: boolean): Promise<Sale | null>;
   /** POST /api/sales/{sale_id}/revoke, by the label. */
   revoke(saleId: string): Promise<Sale | null>;
@@ -542,12 +576,18 @@ export interface Source {
 const salePath = (id: string) => `/api/sales/${encodeURIComponent(id)}`;
 
 export const apiSource: Source = {
-  sales: async () => readSales(await getJson("/api/sales")),
+  sales: async (status) =>
+    readSales(
+      await getJson(
+        status ? `/api/sales?status=${encodeURIComponent(status)}&limit=${LIST_MAX}` : `/api/sales?limit=${SALES_LIMIT}`,
+      ),
+    ),
   summary: async () => readSummary(await getJson("/api/summary")),
   catalogue: async () => readCatalogue(await getJson("/api/catalogue")),
   saleDetail: async (id) => readSaleDetail(await getJson(salePath(id), 6000)),
   decide: async (id, decision, rememberBrand) =>
-    readSaleDetail(await postJson(`${salePath(id)}/decision`, { decision, remember_brand: rememberBrand })).sale,
+    readSaleDetail(await postJson(`${salePath(id)}/decision`, { decision, remember_brand: rememberBrand, by: "label" }))
+      .sale,
   revoke: async (id) => readSaleDetail(await postJson(`${salePath(id)}/revoke`, { by: "label" })).sale,
 };
 
@@ -599,6 +639,13 @@ export function mergeSummary(api: Summary | null, derived: Summary | null): Summ
     byKind: a?.byKind && Object.keys(a.byKind).length ? a.byKind : d?.byKind ?? null,
     bySong: a?.bySong && Object.keys(a.bySong).length ? a.bySong : d?.bySong ?? null,
   };
+}
+
+/** Requests per kind of customer over the rows given (every date, every status). */
+export function countKinds(sales: Sale[]): Partial<Record<CustomerKind, number>> {
+  const out: Partial<Record<CustomerKind, number>> = {};
+  for (const k of CUSTOMER_KINDS) out[k] = sales.filter((s) => s.customer_kind === k).length;
+  return out;
 }
 
 // ---------- built-in example data (?mock=1) ----------
@@ -655,6 +702,11 @@ interface MockTemplate {
   /** The detail answer carries no trail, so the screen's fallback is exercised. */
   noTrail?: boolean;
   revoked?: boolean;
+  /** The artist has since set the category to "Niciodată": approving answers 409 rule_now_refused. */
+  ruleNow?: string;
+  /** Not from a signed-in account: the brand cannot be remembered. */
+  guest?: boolean;
+  customerLine?: string;
 }
 
 const PENDING_BETTING = "Așteaptă acordul artistului pentru categoria Pariuri și jocuri de noroc";
@@ -670,6 +722,9 @@ const MOCK_TEMPLATES: MockTemplate[] = [
   { kind: "creator_brand_deal", name: "Partidul Exemplu", category: "politics", song: "demo-01", platforms: ["instagram"], paid: false, territory: "RO", videos: 1, amount: 0, status: "refused", reason: "Refuzat: artistul nu acceptă mesaje politice", rule: "refused", noVideo: true },
   { kind: "local_brand", name: "Patiseria Test", category: "food", song: "demo-02", platforms: ["tiktok"], paid: false, territory: "RO", videos: 1, amount: 129, status: "draft_issued", rule: "auto", revoked: true },
   { kind: "agency", name: "Agenția Nord Exemplu", category: "fitness", song: "demo-01", platforms: ["tiktok", "instagram", "facebook"], paid: true, territory: "CEE", videos: 8, amount: 0, status: "lead", rule: "handoff", leadReasons: ["8 clipuri, peste maximul de 5 pentru o cerere directă", "Artistul apare în campanie"] },
+  { kind: "agency", name: "Loto Imaginar", category: "betting", song: "demo-02", platforms: ["instagram"], paid: true, territory: "RO", videos: 1, amount: 280, status: "pending_approval", reason: PENDING_BETTING, rule: "approval", ruleNow: "refused", guest: true },
+  { kind: "local_brand", name: "Cote Fictive", category: "betting", song: "demo-01", platforms: ["tiktok"], paid: false, territory: "RO", videos: 1, amount: 310, status: "draft_issued", rule: "brand_approved",
+    customerLine: "Brand validat pentru piesele lui Ana Exemplu: draftul s-a emis fără așteptare." },
 ];
 
 const MOCK_SPLIT: Record<string, Split> = {
@@ -704,7 +759,10 @@ function mockSale(n: number, at: Date, seed: boolean): Obj {
     status: revoked ? "revoked" : t.status,
     refusal_reason: refused ? t.reason ?? null : null,
     pending_reason: t.status === "pending_approval" ? t.reason ?? null : null,
-    decision: { by: "rules", rule: t.rule ?? "auto", at: created },
+    decision: { by: "rules", rule: t.rule ?? "auto", at: created, customer_line: t.customerLine ?? null },
+    rule_now: t.ruleNow ?? null,
+    identity: t.guest ? "guest" : "account",
+    decided_at: t.status === "pending_approval" || t.status === "lead" ? null : created,
     lead_reasons: t.leadReasons ?? [],
     flow_started_at: issued ? new Date(at.getTime() - (38 + (n % 5) * 7) * 1000).toISOString() : null,
     issued_at: issued ? created : null,
@@ -762,16 +820,18 @@ function mockTrail(row: Obj): Obj[] {
   return out;
 }
 
+const firstOf = (row: Obj) => splitArtists(typeof row.artist === "string" ? row.artist : null)[0] ?? "artistului";
+
 export interface MockOptions {
   /** Every write fails, so the error state on a row can be judged (?mock=1&mockfail=1). */
   failWrites?: boolean;
 }
 
-/** Example source: nine past requests, then a new one about every nine seconds. Decisions and withdrawals are
- *  kept in memory for as long as the page is open. */
+/** Example source: ten past requests (two from yesterday), then a new one about every nine seconds. Decisions and
+ *  withdrawals are kept in memory for as long as the page is open. */
 export function createMockSource(opts: MockOptions = {}): Source {
   const start = Date.now();
-  const seed = 9;
+  const seed = MOCK_TEMPLATES.length;
   const changes = new Map<string, Obj>(); // sale_id -> fields changed by a decision or a withdrawal
   const later = new Map<string, Obj[]>(); // sale_id -> events written after the request
   let nextLicence = 501;
@@ -780,7 +840,10 @@ export function createMockSource(opts: MockOptions = {}): Source {
     const extra = Math.min(40, Math.floor((Date.now() - start) / 9000));
     const rows: Obj[] = [];
     for (let i = 0; i < seed + extra; i++) {
-      const when = i < seed ? new Date(start - (seed - i) * 7 * 60_000) : new Date(start + (i - seed + 1) * 9000);
+      const when =
+        i < seed
+          ? new Date(start - (seed - i) * 7 * 60_000 - (i < 2 ? 86_400_000 : 0))
+          : new Date(start + (i - seed + 1) * 9000);
       const row = mockSale(i, when, i < seed);
       rows.push({ ...row, ...(changes.get(String(row.sale_id)) ?? {}) });
     }
@@ -799,7 +862,8 @@ export function createMockSource(opts: MockOptions = {}): Source {
   const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
   return {
-    sales: () => delay(readSales(rowsAt())),
+    sales: (status) =>
+      delay(readSales(status ? rowsAt().filter((r) => r.status === status) : rowsAt().slice(0, SALES_LIMIT))),
     // The example summary leaves fields out on purpose, so the derived path is exercised too.
     summary: () => delay(readSummary({})),
     catalogue: () => delay(readCatalogue(MOCK_CATALOGUE)),
@@ -816,34 +880,49 @@ export function createMockSource(opts: MockOptions = {}): Source {
       if (opts.failWrites) return fail();
       const row = find(id);
       if (row.status !== "pending_approval") {
-        throw new ApiError(409, `Cererea ${id} nu așteaptă o decizie.`);
+        throw new ApiError(409, `Cererea ${id} nu așteaptă o decizie.`, "not_waiting");
+      }
+      const approve = decision === "approve";
+      if (approve && row.rule_now === "refused") {
+        throw new ApiError(
+          409,
+          "Artistul a trecut între timp categoria pe „Niciodată”. Cererea nu mai poate fi aprobată; o poți refuza.",
+          "rule_now_refused",
+        );
       }
       const at = nowIso();
       const rule = String(obj(row.decision)?.rule ?? "approval");
-      const approve = decision === "approve";
       const licence = approve ? `SN-2026-${pad(nextLicence++, 4)}` : null;
       const change: Obj = approve
-        ? { status: "draft_issued", licence_id: licence, pending_reason: null, issued_at: at, decision: { by: "label", rule, at },
+        ? { status: "draft_issued", licence_id: licence, pending_reason: null, issued_at: at, decided_at: at,
+            decision: { by: "label", by_label: "Casa de discuri", rule, at },
             seconds_to_draft: Math.round((Date.now() - new Date(String(row.created_at)).getTime()) / 1000) }
-        : { status: "refused", pending_reason: null, decision: { by: "label", rule, at },
-            refusal_reason: rule === "rights" ? "Refuzat de casa de discuri la verificarea drepturilor" : "Refuzat de artist la aprobare" };
+        : { status: "refused", pending_reason: null, decided_at: at, decision: { by: "label", by_label: "Casa de discuri", rule, at },
+            refusal_reason: rule === "rights" ? "Refuzată de casa de discuri la verificarea drepturilor" : "Refuzată de casa de discuri" };
       changes.set(id, { ...(changes.get(id) ?? {}), ...change });
       const ev: Obj[] = [];
       if (approve) {
         ev.push(mockEvent("approved", at, "label", "Aprobată în consola casei de discuri."));
-        if (rememberBrand) ev.push(mockEvent("brand_validated", at, "label", `Brandul ${String(row.customer_name)} este validat pentru această piesă.`));
+        if (rememberBrand) ev.push(mockEvent("brand_validated", at, "label", `Brandul ${String(row.customer_name)} este validat pentru piesele lui ${firstOf(row)}.`));
         ev.push(mockEvent("draft_issued", at, "label", `Draft ${licence}, ${num(obj(row.price)?.amount) ?? 0} EUR, exemplu.`));
       } else {
         ev.push(mockEvent("refused", at, "label", String(change.refusal_reason)));
+        if (rememberBrand) ev.push(mockEvent("brand_blocked", at, "label", `Brandul ${String(row.customer_name)} este blocat pentru piesele lui ${firstOf(row)}.`));
       }
+      // The note comes only with the decision's answer, as from the server.
+      const brandNote = !rememberBrand
+        ? null
+        : approve
+          ? `Cererile viitoare ale brandului ${String(row.customer_name)} pentru piesele lui ${firstOf(row)} primesc draftul fără așteptare în categoriile „Doar cu acord”.`
+          : `Cererile viitoare ale brandului ${String(row.customer_name)} pentru piesele lui ${firstOf(row)} sunt refuzate.`;
       later.set(id, [...(later.get(id) ?? []), ...ev]);
-      return delay(readSale(find(id)), 600);
+      return delay(readSale({ ...find(id), brand_note: brandNote }), 600);
     },
     revoke: async (id) => {
       if (opts.failWrites) return fail();
       const row = find(id);
       if (row.status !== "draft_issued") {
-        throw new ApiError(409, `Doar un draft emis se poate retrage. Cererea ${id} nu este un draft emis.`);
+        throw new ApiError(409, `Doar un draft emis se poate retrage. Cererea ${id} nu este un draft emis.`, "not_revocable");
       }
       const at = nowIso();
       changes.set(id, { ...(changes.get(id) ?? {}), status: "revoked", revoked_at: at, revoked_by: "label" });

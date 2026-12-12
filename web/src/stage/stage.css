@@ -1,7 +1,13 @@
-/* SYNC NOW: the projector page (/stage, 1920 x 1080 first, holds at 1440 x 900) and the team launcher (/launcher,
-   390 first). Tokens from theme.css only. Glass, pills and motion reuse glass.css: .panel, .chip, .status, .btn,
-   .notice and the sn-rise / sn-pop keyframes. Rules that must beat glass.css start with :root, as glass.css does.
-   Everything readable stays readable under prefers-reduced-motion (theme.css switches the motion off). */
+/* SYNC NOW: the projector page (/stage, 1920 x 1080 first, compact below 960 px of height) and the team launcher
+   (/launcher, 390 first). Tokens from theme.css only. Glass, pills and motion reuse glass.css: .panel, .chip,
+   .status, .btn, .notice and the sn-rise / sn-pop keyframes. Rules that must beat glass.css start with :root, as
+   glass.css does. Everything readable stays readable under prefers-reduced-motion (theme.css switches the motion
+   off; the flight is not drawn at all then).
+
+   Layout arithmetic (window inner size; frames = window - stage padding - strip - gap - caption):
+   1920 x 1080, full strip  : 1080 - 40 - 236 - 16 = 788; caption 34 + 8 -> frames 746 (phone screen 726)
+   1440 x  900, compact row : 900 - 32 - 128 - 12 = 728; caption 30 + 6 -> frames 692 (phone screen 672)
+   1280 x  720, compact row : 720 - 24 - 128 - 10 = 558; caption 30 + 6 -> frames 522 (phone screen 502) */
 
 /* =========================================================================================================
    /stage
@@ -21,10 +27,12 @@
 
 :root .st-strip {
   display: grid;
-  grid-template-columns: clamp(340px, 26vw, 520px) minmax(0, 0.9fr) minmax(0, 1.1fr);
+  grid-template-columns: minmax(0, 33fr) minmax(0, 28fr) minmax(0, 39fr);
   align-items: start;
   gap: calc(var(--space) * 6);
+  min-height: 236px;
   padding: calc(var(--space) * 5) calc(var(--space) * 6);
+  z-index: 5;
   animation: sn-rise 0.7s var(--ease-out) backwards;
 }
 
@@ -44,19 +52,18 @@
   color: var(--ink);
 }
 
-/* pills in the strip are read from the back of the room */
-:root .st-strip .status,
-:root .st-caption .status {
+/* pills in the strip are read from the back of the room: 16 px, ink */
+:root .st-strip .status {
   font-size: 16px;
   font-weight: 600;
+  line-height: 1.25;
   padding: calc(var(--space) * 1.5) calc(var(--space) * 3.5);
   gap: calc(var(--space) * 2);
   white-space: normal;
   color: var(--ink);
 }
 
-:root .st-strip .status .dot,
-:root .st-caption .status .dot {
+:root .st-strip .status .dot {
   width: 10px;
   height: 10px;
 }
@@ -65,22 +72,40 @@
 
 .st-watch {
   display: grid;
-  gap: calc(var(--space) * 2.5);
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    'label label'
+    'value meta';
+  grid-template-rows: auto minmax(144px, auto);
+  align-items: center;
+  column-gap: calc(var(--space) * 6);
+  row-gap: calc(var(--space) * 2);
   min-width: 0;
 }
 
-.st-watch__row {
+.st-watch__label {
+  grid-area: label;
+}
+
+.st-watch__value {
+  grid-area: value;
+  min-width: 0;
+}
+
+.st-watch__meta {
+  grid-area: meta;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(var(--space) * 2) calc(var(--space) * 4);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--space) * 2);
   min-width: 0;
 }
 
 .st-time {
+  display: block;
   font-family: var(--display);
   font-weight: 700;
-  font-size: clamp(64px, 5.4vw, 112px);
+  font-size: clamp(64px, 5.4vw, 104px);
   line-height: 0.95;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -88,13 +113,11 @@
   white-space: nowrap;
 }
 
-.st-time.is-muted {
-  color: var(--muted);
-}
-
+/* "Gata de start", "Fără draft", "Draft retras": calm words, not a number */
 .st-time--word {
-  font-size: clamp(44px, 3.6vw, 72px);
-  line-height: 1;
+  font-size: clamp(36px, 2.5vw, 48px);
+  line-height: 1.05;
+  white-space: normal;
 }
 
 /* fixed cells: the value never shifts sideways while it ticks, whatever the font's own figures do */
@@ -118,29 +141,25 @@
   white-space: pre;
 }
 
-:root .st-strip .st-pin {
-  font-size: 18px;
-}
-
-.st-watch__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(var(--space) * 2) calc(var(--space) * 3);
-}
-
-.st-source {
+.st-facts {
   font-size: 16px;
-  color: var(--muted);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
 }
 
 /* ---------- counters ---------- */
 
 .st-counters {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: calc(var(--space) * 5);
+  gap: calc(var(--space) * 2.5);
   align-content: start;
+}
+
+.st-counter-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(var(--space) * 4);
 }
 
 .st-counter {
@@ -156,14 +175,15 @@
   font-size: 16px;
   font-weight: 600;
   line-height: 1.25;
+  letter-spacing: 0;
   color: var(--ink);
 }
 
 .st-counter__value {
   font-family: var(--display);
   font-weight: 700;
-  font-size: clamp(40px, 3vw, 60px);
-  font-size: clamp(32px, 28cqi, 60px);
+  font-size: 44px;
+  font-size: clamp(32px, 30cqi, 56px);
   line-height: 1;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -171,11 +191,13 @@
   color: var(--ink);
 }
 
-.st-counter__value.is-empty {
-  color: var(--muted);
+.st-counter__sub {
+  font-size: 16px;
+  line-height: 1.3;
+  color: var(--ink);
 }
 
-.st-counter__unit {
+.st-unit {
   font-family: var(--body);
   font-size: 0.4em;
   font-weight: 600;
@@ -183,19 +205,25 @@
   white-space: pre;
 }
 
-.st-counter__sub {
-  font-size: 15px;
-  line-height: 1.3;
+.st-counter__fig.is-empty,
+.st-line__fig.is-empty {
   color: var(--muted);
 }
 
+/* the compact strip's three lines; hidden in the full strip */
+.st-counter-lines {
+  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .st-counters__note {
-  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: calc(var(--space) * 2) calc(var(--space) * 3);
-  font-size: 15px;
+  font-size: 16px;
 }
 
 /* ---------- scenes ---------- */
@@ -207,11 +235,21 @@
 }
 
 .st-scene-row {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: calc(var(--space) * 2);
   min-width: 0;
+}
+
+/* in the full strip the scene buttons sit in the row itself; the menu button is for the compact strip */
+.st-scene-list {
+  display: contents;
+}
+
+:root .st-menu-btn {
+  display: none;
 }
 
 .st-note {
@@ -220,13 +258,19 @@
 }
 
 :root .st-scene,
-:root .st-restart {
+:root .st-restart,
+:root .st-menu-btn {
   min-height: var(--touch);
   max-width: 100%;
-  padding: calc(var(--space) * 1.5) calc(var(--space) * 4.5);
-  font-size: 17px;
+  padding: calc(var(--space) * 1.5) calc(var(--space) * 4);
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.2;
+}
+
+:root .st-restart,
+:root .st-menu-btn {
+  gap: calc(var(--space) * 1.5);
 }
 
 :root .st-scene {
@@ -248,7 +292,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 500;
 }
 
@@ -273,10 +317,27 @@
   content: none;
 }
 
+/* what the running scene should do next, for the presenter */
+.st-expect {
+  max-width: 68ch;
+  font-size: 16px;
+  line-height: 1.35;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.st-expect__scene {
+  display: none;
+  font-weight: 600;
+}
+
 :root .st-small-btn {
   min-height: var(--touch);
   padding: 0 calc(var(--space) * 4);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -311,15 +372,21 @@
   animation: sn-rise 0.7s var(--ease-out) 0.12s backwards;
 }
 
+/* one line, always the same height: the pill that parks here never moves the frame below it */
 .st-caption {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: calc(var(--space) * 2) calc(var(--space) * 3);
+  gap: calc(var(--space) * 3);
+  min-width: 0;
   min-height: 34px;
   font-size: 18px;
   font-weight: 600;
   line-height: 1.2;
+}
+
+.st-caption > span:first-child {
+  flex: none;
 }
 
 /* the phone: 390 wide like the real one, an ink edge with the token radius tripled; no notch, no status bar */
@@ -345,24 +412,17 @@
   border-radius: calc(var(--radius) * 3 - var(--space) * 2.5);
 }
 
-/* the console: one glass frame around the label's page */
+/* the console: a plain flat frame (a hairline, no blur, no shadow); the console's own sections are the glass */
 .st-console {
   position: relative;
   min-height: 0;
-  padding: calc(var(--space) * 1.5);
-  border-radius: calc(var(--radius) + var(--space) * 1.5);
-  background: linear-gradient(135deg, var(--glass-1), var(--glass-2));
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line);
+  background: var(--bg);
 }
 
-.st-console iframe {
-  border-radius: var(--radius);
-}
-
-/* ---------- the request travels from the phone to the console ---------- */
+/* ---------- a new request travels from the phone to the console ---------- */
 
 .st-gutter {
   position: relative;
@@ -387,23 +447,20 @@
   border-left: 10px solid color-mix(in srgb, var(--a) 45%, transparent);
 }
 
-/* At rest the pill sits on the console's edge, so with the motion off it still says what arrived. */
+/* a cobalt dot runs along the wire and goes out at the console's edge; no text rides on it */
 .st-flight {
   position: absolute;
   top: 50%;
-  left: 100%;
-  transform: translate(-50%, -50%);
-  padding: calc(var(--space) * 2.5) calc(var(--space) * 4.5);
-  border-radius: var(--radius-chip);
+  left: calc(var(--space) * 3);
+  width: 14px;
+  height: 14px;
+  margin-top: -8px;
+  border-radius: 50%;
   background: var(--a);
-  color: var(--btn-ink);
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-  box-shadow: var(--glass-shadow);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--a) 22%, transparent);
+  opacity: 0;
   pointer-events: none;
-  animation: st-fly 1.5s var(--ease-out) backwards;
+  animation: st-fly 1.1s var(--ease-out) both;
 }
 
 /* the console's edge lights up once as the request lands */
@@ -414,29 +471,44 @@
   box-shadow: inset 0 0 0 3px var(--a);
   opacity: 0;
   pointer-events: none;
-  animation: st-land 1.6s var(--ease-out) 1.2s backwards;
+  animation: st-land 1.4s var(--ease-out) 0.9s both;
+}
+
+/* what arrived, parked beside the console's caption: never over the console's own text */
+.st-parked {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: calc(var(--space) * 1.25) calc(var(--space) * 3.5);
+  border-radius: var(--radius-chip);
+  background: var(--a);
+  color: var(--btn-ink);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  animation: st-park 0.5s var(--spring) 0.95s backwards;
 }
 
 @keyframes st-fly {
   0% {
     opacity: 0;
-    transform: translate(calc(-50% - 300px), -50%) scale(0.92);
+    left: calc(var(--space) * 3);
+    transform: scale(0.6);
   }
-  18% {
+  15% {
     opacity: 1;
-    transform: translate(calc(-50% - 270px), -50%) scale(1);
+    transform: scale(1);
   }
-  80% {
+  85% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-  }
-  90% {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1.05);
+    left: calc(100% - var(--space) * 4 - 14px);
+    transform: scale(1);
   }
   100% {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+    left: calc(100% - var(--space) * 4 - 14px);
+    transform: scale(0.6);
   }
 }
 
@@ -452,49 +524,31 @@
   }
 }
 
-/* ---------- 1440 x 900 and other short screens: a little tighter ---------- */
-
-@media (max-height: 960px) {
-  .st-stage {
-    gap: calc(var(--space) * 3);
-    padding: calc(var(--space) * 4) calc(var(--space) * 5);
+@keyframes st-park {
+  from {
+    opacity: 0;
+    transform: translateX(-24px) scale(0.94);
   }
-
-  :root .st-strip {
-    padding: calc(var(--space) * 4) calc(var(--space) * 5);
-  }
-
-  .st-time {
-    font-size: clamp(56px, 5vw, 88px);
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 
-/* ---------- 1366 x 768, 1280 x 720 projectors: the strip gives its height to the frames ---------- */
-
-@media (max-height: 800px) {
-  .st-time {
-    font-size: clamp(48px, 4vw, 64px);
-  }
-
-  .st-scenes {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: calc(var(--space) * 2) calc(var(--space) * 3);
-  }
-
-  .st-caption {
-    min-height: 0;
-    font-size: 16px;
+@media (prefers-reduced-motion: reduce) {
+  .st-flight,
+  .st-landed {
+    display: none;
   }
 }
 
-/* ---------- narrower laptops: the scenes go under the stopwatch and the counters ---------- */
+/* ---------- full strip on a narrower screen (tall enough): the scenes go under the stopwatch and counters ---------- */
 
-@media (max-width: 1379px) {
+@media (max-width: 1379px) and (min-height: 960px) {
   :root .st-strip {
-    grid-template-columns: clamp(320px, 32vw, 440px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
     row-gap: calc(var(--space) * 4);
+    min-height: 0;
   }
 
   .st-scenes {
@@ -506,9 +560,226 @@
   }
 }
 
-/* ---------- not a projector (a tablet, a phone, a short window): stack and scroll, never break ---------- */
+/* ---------- below 960 px of height (1440 x 900, 1366 x 768, 1280 x 720): one compact row ---------- */
 
-@media (max-width: 1099px), (max-height: 639px) {
+@media (max-height: 959px) and (min-height: 600px) and (min-width: 1100px) {
+  .st-stage {
+    gap: calc(var(--space) * 3);
+    padding: calc(var(--space) * 4) calc(var(--space) * 5);
+  }
+
+  :root .st-strip {
+    grid-template-columns: minmax(0, 1.35fr) auto minmax(240px, 1fr);
+    align-items: center;
+    gap: calc(var(--space) * 4);
+    min-height: 128px;
+    padding: calc(var(--space) * 2.5) calc(var(--space) * 4);
+    /* the scene menu hangs below the strip */
+    overflow: visible;
+  }
+
+  :root .st-strip::after {
+    content: none;
+  }
+
+  .st-counters,
+  .st-scenes {
+    padding-left: calc(var(--space) * 4);
+  }
+
+  .st-zone-label {
+    font-size: 16px;
+  }
+
+  :root .st-strip .status {
+    font-size: 15px;
+    line-height: 1.2;
+    padding: calc(var(--space) * 0.75) calc(var(--space) * 3);
+  }
+
+  .st-watch {
+    grid-template-areas:
+      'label meta'
+      'value meta';
+    grid-template-rows: auto auto;
+    align-content: center;
+    column-gap: calc(var(--space) * 4);
+    row-gap: 2px;
+  }
+
+  .st-watch__label {
+    align-self: end;
+  }
+
+  .st-watch__value {
+    align-self: start;
+  }
+
+  .st-watch__meta {
+    gap: calc(var(--space) * 1);
+  }
+
+  .st-time {
+    font-size: clamp(44px, 3.6vw, 56px);
+  }
+
+  .st-time--word {
+    font-size: clamp(24px, 2vw, 32px);
+    white-space: nowrap;
+  }
+
+  .st-facts {
+    font-size: 15px;
+  }
+
+  /* counters: three lines instead of three columns */
+  .st-counters {
+    gap: 0;
+  }
+
+  .st-counters__head,
+  .st-counter-grid {
+    display: none;
+  }
+
+  .st-counter-lines {
+    display: grid;
+    gap: calc(var(--space) * 1);
+  }
+
+  .st-counter-lines li {
+    display: flex;
+    align-items: baseline;
+    gap: calc(var(--space) * 2);
+    white-space: nowrap;
+  }
+
+  .st-line__fig {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 26px;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+
+  .st-line__text {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+
+  .st-counters__note {
+    display: none;
+    font-size: 15px;
+  }
+
+  .st-counters__note.is-blank {
+    display: flex;
+  }
+
+  .st-counters:has(.st-counters__note.is-blank) .st-counter-lines {
+    display: none;
+  }
+
+  /* scenes: a menu button and "De la capăt"; the running scene's expectation under them */
+  .st-scenes {
+    gap: calc(var(--space) * 1.5);
+    align-content: center;
+  }
+
+  .st-scenes__head {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  :root .st-menu-btn {
+    display: inline-flex;
+  }
+
+  :root .st-scene,
+  :root .st-restart,
+  :root .st-menu-btn {
+    font-size: 15px;
+    padding: calc(var(--space) * 1.5) calc(var(--space) * 3.5);
+  }
+
+  .st-scene-list {
+    display: none;
+    position: absolute;
+    top: calc(100% + var(--space) * 2);
+    right: 0;
+    z-index: 30;
+    width: min(440px, 90vw);
+    gap: calc(var(--space) * 1.5);
+    padding: calc(var(--space) * 2);
+    border-radius: var(--radius-card);
+    border: 1px solid var(--line);
+    background: var(--bg);
+    box-shadow: var(--glass-shadow);
+    animation: sn-pop 0.3s var(--ease-out) backwards;
+  }
+
+  .st-scenes.is-open .st-scene-list {
+    display: grid;
+  }
+
+  .st-scenes.is-open .st-caret {
+    transform: rotate(180deg);
+  }
+
+  :root .st-scene-list .st-scene {
+    width: 100%;
+    max-width: none;
+  }
+
+  .st-scene-list .st-scene__why {
+    max-width: none;
+    white-space: normal;
+  }
+
+  .st-expect {
+    font-size: 15px;
+    line-height: 1.25;
+    -webkit-line-clamp: 3;
+  }
+
+  .st-expect__scene {
+    display: inline;
+  }
+
+  .st-col {
+    gap: calc(var(--space) * 1.5);
+  }
+
+  .st-caption {
+    min-height: 30px;
+    font-size: 16px;
+  }
+
+  .st-parked {
+    font-size: 15px;
+    padding: calc(var(--space) * 1) calc(var(--space) * 3);
+  }
+}
+
+/* 1366 x 768, 1280 x 720: the last pixels of padding go to the frames */
+@media (max-height: 800px) and (min-height: 600px) and (min-width: 1100px) {
+  .st-stage {
+    gap: calc(var(--space) * 2.5);
+    padding: calc(var(--space) * 3) calc(var(--space) * 4);
+  }
+}
+
+/* ---------- not a projector (a tablet, a phone, a very short window): stack and scroll, never break ---------- */
+
+@media (max-width: 1099px), (max-height: 599px) {
   .st-stage {
     height: auto;
     min-height: 100vh;
@@ -520,6 +791,7 @@
 
   :root .st-strip {
     grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
     padding: calc(var(--space) * 4);
   }
 
@@ -530,6 +802,10 @@
     border-left: 0;
     padding-top: calc(var(--space) * 4);
     border-top: 1px solid var(--line);
+  }
+
+  .st-watch {
+    grid-template-rows: auto auto;
   }
 
   .st-body {
@@ -546,6 +822,10 @@
     grid-template-rows: auto auto;
   }
 
+  .st-caption {
+    flex-wrap: wrap;
+  }
+
   .st-phone {
     justify-self: center;
     width: min(calc(390px + var(--space) * 5), 100%);
@@ -558,7 +838,15 @@
 }
 
 @media (max-width: 560px) {
-  .st-counters {
+  .st-watch {
+    grid-template-areas:
+      'label'
+      'value'
+      'meta';
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .st-counter-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: calc(var(--space) * 4);
   }
@@ -634,7 +922,31 @@
   gap: calc(var(--space) * 3);
 }
 
-:root .st-cards.list {
+/* "Numără de la": the time the projector's counters start from */
+.st-since {
+  display: grid;
+  gap: calc(var(--space) * 2);
+}
+
+.st-since__label {
+  font-weight: 600;
+}
+
+.st-since__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--space) * 2);
+}
+
+:root .st-since__input {
+  width: auto;
+  min-width: 9.5em;
+  font-variant-numeric: tabular-nums;
+}
+
+:root .st-cards.list,
+:root .st-accounts__list {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -665,6 +977,10 @@
   gap: calc(var(--space) * 2);
 }
 
+:root .st-card .status {
+  white-space: normal;
+}
+
 .st-card__brand {
   font-weight: 600;
 }
@@ -685,6 +1001,31 @@
   gap: calc(var(--space) * 2);
 }
 
+/* "Telefonul, fără scenă": one row per demo account */
+.st-accounts {
+  display: grid;
+  gap: calc(var(--space) * 3);
+}
+
+.st-accounts h2 {
+  font-size: 22px;
+}
+
+.st-accounts__list {
+  display: grid;
+}
+
+.st-account {
+  display: grid;
+  gap: var(--space);
+}
+
+:root .st-account .btn-quiet {
+  width: auto;
+  justify-self: start;
+  padding: 0 calc(var(--space) * 1);
+}
+
 @media (min-width: 560px) {
   .st-card__actions {
     grid-template-columns: 1fr 1fr;
@@ -693,5 +1034,11 @@
   :root .st-launch .st-launch__stage {
     width: auto;
     justify-self: start;
+  }
+
+  .st-account {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: calc(var(--space) * 3);
   }
 }

@@ -1,19 +1,42 @@
-// Small pieces the artist's console shares between the page, the song column and the board. Styles in artist.css.
+// Small pieces the artist's console shares between the page, the song column and the board. Styles in artist.css;
+// the shapes come from the label console (sections/rulesParts.tsx, rules.css), so a rule reads the same in both.
 
+import { MODES } from "../artistData";
 import type { Mode } from "../artistData";
+import { Shape } from "../sections/rulesParts";
 
-/** The colour of a mode, always next to its word: green Automat, cobalt Doar cu acord, fuchsia Niciodată. */
-export function Dot({ mode }: { mode: Mode | "mixed" }) {
-  return <span className={`ac-dot ac-dot--${mode}`} aria-hidden="true" />;
+/** A mode's mark: its shape (full disc Automat, half disc Doar cu acord, struck circle Niciodată) in its colour,
+ *  always next to its word. "mixed" (songs differ) is a dashed ring. */
+export function Mark({ mode }: { mode: Mode | "mixed" }) {
+  if (mode === "mixed") return <span className="ac-mark ac-mark--mixed" aria-hidden="true" />;
+  return (
+    <span className={`ac-mark ac-mark--${mode}`} aria-hidden="true">
+      <Shape kind={mode} />
+    </span>
+  );
 }
 
-/** One bar split by how many industries sit in each mode. */
+/** One bar split by how many categories sit in each mode; a constant width, so it compares song to song. */
 export function Meter({ c }: { c: Record<Mode, number> }) {
   return (
-    <span className="ac-meter" role="img" aria-label={`${c.auto} automat, ${c.approval} cu acord, ${c.refused} niciodată`}>
+    <span className="ac-meter" role="img" aria-label={`${c.auto} automat, ${c.approval} doar cu acord, ${c.refused} niciodată`}>
       <span className="ac-meter-auto" style={{ flexGrow: c.auto }} />
       <span className="ac-meter-approval" style={{ flexGrow: c.approval }} />
       <span className="ac-meter-refused" style={{ flexGrow: c.refused }} />
     </span>
+  );
+}
+
+/** What the meter's colours mean, with the shapes. */
+export function Legend() {
+  return (
+    <ul className="ac-legend" aria-label="Ce înseamnă fiecare regulă">
+      {MODES.map((m) => (
+        <li key={m.id}>
+          <Mark mode={m.id} />
+          {m.label}
+        </li>
+      ))}
+    </ul>
   );
 }

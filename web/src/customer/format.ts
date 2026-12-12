@@ -3,13 +3,15 @@
 const dec1 = new Intl.NumberFormat('ro-RO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const int = new Intl.NumberFormat('ro-RO', { maximumFractionDigits: 0 })
 
-/** 48.5 -> "0:48,5" */
+/** 104.1 -> "1:44": a place in a song, whole seconds (a customer reads no decimals in a time). */
 export function clock(seconds: number): string {
-  const s = Math.max(0, seconds)
-  const m = Math.floor(s / 60)
-  const rest = s - m * 60
-  const [whole = '0', frac = '0'] = rest.toFixed(1).split('.')
-  return `${m}:${whole.padStart(2, '0')},${frac}`
+  const s = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/** A passage of a song: "1:44–1:53". */
+export function span(start: number, end: number): string {
+  return `${clock(start)}–${clock(end)}`
 }
 
 /** 15.2 -> "15,2 s" */
@@ -30,6 +32,13 @@ export function megabytes(bytes: number): string {
 }
 
 export function percent(part: number, total: number): string {
-  if (total <= 0) return '0 %'
-  return `${int.format(Math.min(100, Math.floor((part / total) * 100)))} %`
+  if (total <= 0) return '0%'
+  return `${int.format(Math.min(100, Math.floor((part / total) * 100)))}%`
+}
+
+/** 1 clip, 2 clipuri, 20 de clipuri. */
+export function clips(n: number): string {
+  if (n === 1) return '1 clip'
+  const tail = n % 100
+  return n >= 20 && (tail === 0 || tail >= 20) ? `${n} de clipuri` : `${n} clipuri`
 }

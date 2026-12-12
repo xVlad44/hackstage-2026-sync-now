@@ -1,12 +1,19 @@
-/* The artist's console (ArtistConsole.tsx). Tokens from theme.css; the glass (glass.css) and the pointer layer
-   (interact.css) apply through the shared classes panel, pane, option, chip, btn and input. */
+/* The artist's console (ArtistConsole.tsx). Tokens from theme.css only; tints are mixed from them. The glass
+   (glass.css) and the pointer layer (interact.css) apply through the shared classes panel, pane, option, btn and
+   input. Glass goes two layers deep at most: the detail pane holds flat lanes, the lanes hold glass cards, and what
+   sits inside a card (the "Mută la" choices, the question) is flat. The shapes of the modes are the label
+   console's (sections/rules.css). Shell values follow the label console: max 1440, 24px gutter, h1 34, h2 22. */
 
 .ac {
-  max-width: 1320px;
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 28px 32px 96px;
+  padding: 24px var(--gutter-console) 96px;
   display: grid;
   gap: 24px;
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 16px;
+  line-height: 1.4;
 }
 
 .ac > * {
@@ -14,11 +21,19 @@
 }
 
 .ac > :nth-child(2) {
-  animation-delay: 0.08s;
+  animation-delay: 0.06s;
 }
 
 .ac > :nth-child(3) {
-  animation-delay: 0.16s;
+  animation-delay: 0.12s;
+}
+
+.ac > :nth-child(4) {
+  animation-delay: 0.18s;
+}
+
+.ac > :nth-child(n + 5) {
+  animation-delay: 0.24s;
 }
 
 .ac .btn {
@@ -28,20 +43,14 @@
   font-size: 15px;
 }
 
-.ac-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px 32px;
-}
+/* ---------- the label console's tab bar (Console.tsx still uses it) ---------- */
 
 .ac-tabs {
   display: inline-flex;
   gap: 4px;
   padding: 4px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--glass-1);
   border: 1px solid var(--glass-border);
   margin-bottom: 14px;
 }
@@ -49,49 +58,91 @@
 .ac-tab {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  padding: 0 16px;
+  min-height: 44px;
+  padding: 0 18px;
   border-radius: 999px;
   font-size: 14px;
   font-weight: 600;
   color: var(--muted);
   text-decoration: none;
-  transition: background-color 0.25s, color 0.25s;
+  transition:
+    background-color 0.25s,
+    color 0.25s;
 }
 
 .ac-tab:hover {
   color: var(--ink);
-  background: rgba(255, 255, 255, 0.8);
+  background: var(--glass-1);
 }
 
 .ac-tab.is-on {
   background: var(--ink);
-  color: #ffffff;
+  color: var(--btn-ink);
+}
+
+/* ---------- top: the artist picker and, apart, the way to the label's console ---------- */
+
+.ac-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.ac-picker {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ac-picker-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ac-out {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.ac-out:hover {
+  color: var(--a);
+}
+
+.ac-head {
+  display: grid;
+  gap: 6px;
 }
 
 .ac-h1 {
   font-family: var(--display);
-  font-size: clamp(32px, 3.4vw, 52px);
-  line-height: 1.02;
-  letter-spacing: -0.03em;
+  font-size: 34px;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
 }
 
 .ac-h2 {
   font-family: var(--display);
   font-size: 22px;
+  line-height: 1.15;
   letter-spacing: -0.01em;
-}
-
-.ac-h2--big {
-  font-size: 40px;
-  letter-spacing: -0.03em;
 }
 
 .ac-h3 {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-family: var(--body);
+  font-size: 15px;
   font-weight: 700;
   margin-bottom: 10px;
 }
@@ -103,15 +154,19 @@
 
 .ac-empty {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
   padding: 6px 0;
+}
+
+.ac-num {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
 }
 
 .ac-live {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 6px;
 }
 
 .ac-live-dot {
@@ -119,7 +174,6 @@
   height: 8px;
   border-radius: 50%;
   background: var(--ok);
-  box-shadow: 0 0 0 0 rgba(0, 166, 118, 0.5);
   animation: sn-ring-ok 2s ease-out infinite;
 }
 
@@ -128,123 +182,160 @@
   animation: none;
 }
 
-.ac-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-family: var(--body);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-  background: rgba(255, 255, 255, 0.7);
-  border: 1px solid var(--line);
-}
-
 .ac-count {
   display: inline-flex;
-  min-width: 22px;
-  height: 22px;
+  min-width: 24px;
+  height: 24px;
   align-items: center;
   justify-content: center;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: 999px;
-  font-size: 12px;
-  background: rgba(18, 18, 18, 0.06);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
   color: var(--ink);
 }
 
+/* a text button with a full touch target */
 .ac-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
   background: none;
   border: 0;
-  padding: 0;
   color: var(--a);
+  font-size: 14px;
   font-weight: 600;
-  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .ac-link:hover {
-  text-decoration: underline;
+  color: var(--ink);
 }
 
 .ac-x {
-  width: 28px;
-  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 18px;
+  font-size: 20px;
   line-height: 1;
-  transition: background-color 0.2s, color 0.2s, transform 0.4s var(--spring);
+  transition:
+    background-color 0.2s,
+    color 0.2s;
 }
 
 .ac-x:hover {
-  background: rgba(18, 18, 18, 0.07);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
   color: var(--ink);
-  transform: rotate(90deg);
 }
 
-/* the three modes: green, cobalt, fuchsia, always with their word */
-.ac-dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
+/* ---------- the modes: a shape in its colour, always next to its word ---------- */
+
+.ac-mark {
+  display: inline-flex;
   flex: none;
+  align-items: center;
 }
 
-.ac-dot--auto {
-  background: var(--ok);
+.ac-mark--auto {
+  color: var(--ok);
 }
 
-.ac-dot--approval {
-  background: var(--a);
+.ac-mark--approval {
+  color: var(--a);
 }
 
-.ac-dot--refused {
-  background: var(--b);
+.ac-mark--refused {
+  color: var(--b);
 }
 
-.ac-dot--mixed {
-  background: rgba(18, 18, 18, 0.3);
+.ac-mark--mixed {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px dashed var(--muted);
+}
+
+.ac-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ac-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .ac-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   padding: 4px 12px;
   border-radius: 999px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  background: rgba(47, 91, 255, 0.1);
-  color: var(--a);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--a) 10%, transparent);
+}
+
+/* ---------- today's figures ---------- */
+
+.ac-figures {
+  display: grid;
+  gap: 8px;
 }
 
 .ac-stats {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin: 0;
 }
 
 .ac-stats > div {
-  padding: 10px 18px;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.6);
+  min-width: 150px;
+  padding: 12px 18px;
+  border-radius: var(--radius-card);
+  background: linear-gradient(135deg, var(--glass-1), var(--glass-2));
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-hi),
+    var(--glass-shadow);
+  animation: sn-pop 0.6s var(--spring) backwards;
 }
 
 .ac-stats dt {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 
 .ac-stats dd {
-  margin: 0;
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ac-stat-n {
   font-family: var(--display);
   font-size: 24px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- the requests that wait ---------- */
@@ -262,169 +353,149 @@
   gap: 8px 20px;
 }
 
-.ac-stack {
-  position: relative;
+/* sized like the label console's request card (requests/Queue.tsx) */
+.ac-req {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  align-items: start;
+  gap: 16px 24px;
   max-width: 980px;
-  padding-bottom: 24px;
-}
-
-.ac-stack > .ac-req {
-  position: relative;
-  z-index: 2;
+  padding: 20px;
   animation: sn-rise 0.6s var(--spring) backwards;
 }
 
-.ac-peek {
-  position: absolute;
-  left: 24px;
-  right: 24px;
-  bottom: 12px;
-  height: 40px;
-  border-radius: 0 0 28px 28px;
-  background: rgba(255, 255, 255, 0.55);
-  border: 1px solid var(--glass-border);
-  z-index: 1;
-}
-
-.ac-peek--2 {
-  left: 48px;
-  right: 48px;
-  bottom: 0;
-  z-index: 0;
-  opacity: 0.7;
-}
-
-.ac-req {
+.ac-req-clip {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: 28px;
-  padding: 28px;
-  border-radius: 32px;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+
+.ac-req-noclip {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 9 / 16;
+  border-radius: var(--radius-video);
+  border: 1px dashed var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  padding: 12px;
 }
 
 .ac-req-body {
   display: grid;
-  gap: 8px;
+  gap: 12px;
   align-content: start;
+  min-width: 0;
 }
 
 .ac-req-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin-bottom: 6px;
 }
 
 .ac-req-who {
   font-family: var(--display);
-  font-size: 34px;
-  letter-spacing: -0.02em;
+  font-size: 20px;
+  line-height: 1.2;
 }
 
-.ac-req-use {
-  font-size: 14px;
-  line-height: 1.5;
+.ac-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 16px;
+  margin: 0;
 }
 
-.ac-req-price {
+.ac-facts dt {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.ac-facts dd {
+  margin: 0;
+  font-size: 15px;
+  min-width: 0;
+}
+
+.ac-why {
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--ink);
+  font-size: 15px;
+}
+
+.ac-why-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* the rule changed while the request waited: words and the "never" shape, not colour alone */
+.ac-req-now {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-family: var(--display);
-  font-size: 34px;
-  font-weight: 700;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--b);
+  background: color-mix(in srgb, var(--b) 8%, transparent);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .ac-check {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  min-height: 40px;
-  font-size: 14px;
-  cursor: pointer;
+  min-height: 44px;
+  padding: 10px 0 0;
+  font-size: 15px;
 }
 
 .ac-check input {
+  flex: none;
   width: 20px;
   height: 20px;
+  margin: 1px 0 0;
   accent-color: var(--a);
   cursor: pointer;
+}
+
+.ac-check label {
+  cursor: pointer;
+}
+
+.ac-check-note {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 2px;
 }
 
 .ac-req-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 4px;
 }
 
 .ac-req-actions .btn {
-  min-height: 52px;
-  min-width: 160px;
-}
-
-.ac-req-clip {
-  position: relative;
-  aspect-ratio: 9 / 16;
-  border-radius: 22px;
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  background:
-    radial-gradient(circle at 30% 25%, rgba(255, 210, 63, 0.9), transparent 45%),
-    radial-gradient(circle at 75% 70%, rgba(255, 79, 139, 0.85), transparent 50%),
-    linear-gradient(160deg, #3c6cff, #1a1f4d);
-  box-shadow: 0 24px 50px rgba(30, 40, 90, 0.25);
-}
-
-.ac-req-clip video {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.ac-req-play {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--a);
-  font-size: 18px;
-}
-
-.ac-req-clip-label {
-  position: absolute;
-  left: 12px;
-  bottom: 12px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #ffffff;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
+  min-height: 48px;
+  min-width: 140px;
 }
 
 .ac-done {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   padding: 16px 20px;
+  font-size: 15px;
   font-weight: 600;
   max-width: 980px;
-}
-
-.ac-done-mark {
-  width: 36px;
-  height: 36px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--ok);
-  color: #ffffff;
-  font-size: 17px;
-  animation: sn-pop 0.6s var(--spring) backwards;
 }
 
 /* ---------- the songs ---------- */
@@ -442,7 +513,7 @@
   align-items: start;
 }
 
-/* the song column: "Toate piesele" pinned, the search, one page of songs, the pager */
+/* the song column: "Toate piesele mele" pinned, the legend, the search, one page of songs, the pager */
 .ac-songlist {
   display: grid;
   gap: 10px;
@@ -451,7 +522,7 @@
 }
 
 /* it follows the page only where the whole column fits on screen, so the pager is never cut off */
-@media (min-width: 901px) and (min-height: 940px) {
+@media (min-width: 901px) and (min-height: 980px) {
   .ac-songlist {
     position: sticky;
     top: 20px;
@@ -505,12 +576,8 @@
   animation-delay: 0.15s;
 }
 
-.ac-songpage > li:nth-child(7) {
+.ac-songpage > li:nth-child(n + 7) {
   animation-delay: 0.18s;
-}
-
-.ac-songpage > li:nth-child(n + 8) {
-  animation-delay: 0.21s;
 }
 
 .ac .ac-songcard {
@@ -518,12 +585,13 @@
   gap: 6px;
   text-align: left;
   padding: 12px 16px;
+  min-width: 0;
 }
 
 .ac .ac-songcard--all {
   gap: 8px;
   padding: 14px 16px;
-  background: linear-gradient(150deg, rgba(47, 91, 255, 0.1), rgba(255, 255, 255, 0.5));
+  background: linear-gradient(150deg, color-mix(in srgb, var(--a) 12%, transparent), var(--glass-2));
 }
 
 .ac-songcard-top {
@@ -537,8 +605,9 @@
 .ac-song {
   font-family: var(--display);
   font-weight: 700;
-  font-size: 17px;
+  font-size: 16px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ac-songcard-price {
@@ -553,6 +622,25 @@
   color: var(--muted);
 }
 
+/* a song that is not on offer: no price, its state in words */
+.ac-songcard-off {
+  flex: none;
+  padding: 1px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ac .ac-songcard.is-off .ac-song {
+  color: var(--muted);
+}
+
+.ac .ac-songcard.is-off .ac-meter {
+  opacity: 0.5;
+}
+
 .ac-songcard-meta {
   display: flex;
   align-items: center;
@@ -560,13 +648,25 @@
   min-width: 0;
 }
 
-.ac-songcard-meta .ac-meter {
-  flex: 1 1 40px;
+/* the meter has one width on every card, so the bars compare */
+.ac-songcard-meta .ac-meter,
+.ac-songcard--all .ac-meter {
+  flex: none;
+  width: 96px;
 }
 
 .ac-songcard-counts {
-  flex: none;
-  font-size: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ac-songcard-note {
+  font-size: 13px;
   color: var(--muted);
 }
 
@@ -574,15 +674,25 @@
   padding: 10px 4px;
 }
 
+/* the count on its own line, the two buttons under it, so long words never squeeze */
 .ac-pager {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 1fr 1fr;
   align-items: center;
   gap: 8px;
 }
 
+.ac-pager-count {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .ac .ac-pager .btn {
-  padding: 0 16px;
+  padding: 0 12px;
   font-size: 14px;
 }
 
@@ -594,13 +704,6 @@
 .ac .ac-pager .btn:disabled:hover,
 .ac .ac-pager .btn:disabled:active {
   transform: none;
-}
-
-.ac-pager-count {
-  text-align: center;
-  font-size: 13px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 
 .ac-meter {
@@ -629,37 +732,44 @@
 
 .ac-detail {
   display: grid;
-  gap: 24px;
-  padding: 32px;
-  border-radius: 32px;
+  gap: 20px;
+  padding: 28px;
+  border-radius: var(--radius-card);
+  min-width: 0;
 }
 
 .ac-detail-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 20px;
-}
-
-.ac-detail-price {
-  display: grid;
-  gap: 6px;
-}
-
-.ac-price {
   display: grid;
   gap: 4px;
 }
 
-.ac-price-input {
+/* ---------- the price ---------- */
+
+.ac-price {
+  display: grid;
+  gap: 6px;
+}
+
+.ac-price-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ac-price-row {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
+
+.ac-price-input {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
 .ac-price-input .input {
-  width: 120px;
+  width: 140px;
   min-height: 48px;
   padding: 0 14px;
   font-family: var(--display);
@@ -667,24 +777,37 @@
   font-size: 22px;
 }
 
-.ac-price-input .input::placeholder {
-  color: var(--muted);
-  font-weight: 500;
+.ac .ac-price-input .input[aria-invalid='true'] {
+  border-color: var(--a);
+  box-shadow:
+    inset 0 0 0 1px var(--a),
+    var(--glass-shadow);
 }
 
-.ac-price-unit,
-.ac-price-src {
-  font-size: 12px;
+.ac-price-unit {
+  font-size: 13px;
   color: var(--muted);
   white-space: nowrap;
 }
 
-.ac-price-src--bad {
-  color: #c4134f;
-  font-weight: 600;
+.ac-price-grid {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
 }
 
-/* ---------- the board: one lane per mode, one card per industry ---------- */
+.ac-price-error {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ac-price-ref {
+  max-width: 72ch;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------- the board: one flat lane per mode, one glass card per category ---------- */
 
 .ac-board {
   display: grid;
@@ -698,10 +821,6 @@
   gap: 14px;
 }
 
-.ac-lanes--4 {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
 .ac-lane {
   position: relative;
   display: flex;
@@ -709,9 +828,9 @@
   min-width: 0;
   min-height: 200px;
   padding: 14px 10px 10px;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.45);
-  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  background: transparent;
+  border: 1px solid var(--line);
   transition:
     background-color 0.25s,
     border-color 0.25s,
@@ -730,9 +849,11 @@
   box-shadow: inset 0 3px 0 var(--b);
 }
 
+/* songs differ: a row of its own under the three lanes, so the board never jumps to four columns */
 .ac-lane--mixed {
-  box-shadow: inset 0 3px 0 rgba(18, 18, 18, 0.25);
-  background: rgba(255, 255, 255, 0.3);
+  grid-column: 1 / -1;
+  min-height: 0;
+  border-style: dashed;
 }
 
 .ac-lane-head {
@@ -743,7 +864,14 @@
   margin-left: auto;
 }
 
-/* a long lane scrolls inside itself; the padding leaves room for the hover lift and the focus ring */
+.ac-lane-note {
+  padding: 0 6px 8px;
+  font-size: 13px;
+  color: var(--muted);
+  max-width: 72ch;
+}
+
+/* a long lane scrolls inside itself on a wide screen; the padding leaves room for the hover lift and the focus ring */
 .ac-lane-list {
   list-style: none;
   margin: 0;
@@ -758,18 +886,31 @@
   scrollbar-width: thin;
 }
 
+.ac-lane--mixed .ac-lane-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  align-items: start;
+  max-height: none;
+  overflow: visible;
+}
+
 .ac-lane-empty {
   padding: 10px 8px;
+}
+
+/* "Arată toate cele 19": only where a lane is cut to its first cards (the phone) */
+.ac-lane-more {
+  display: none;
 }
 
 /* while a card is lifted: the lanes it can go to are outlined, the one under the pointer is cobalt and says so */
 .ac-lanes.is-dragging .ac-lane.is-target {
   border-style: dashed;
-  border-color: rgba(47, 91, 255, 0.45);
+  border-color: color-mix(in srgb, var(--a) 45%, transparent);
 }
 
 .ac-lanes.is-dragging .ac-lane.is-over {
-  background: rgba(47, 91, 255, 0.1);
+  background: color-mix(in srgb, var(--a) 10%, transparent);
   border-style: solid;
   border-color: var(--a);
   outline: 2px solid var(--a);
@@ -789,7 +930,7 @@
   color: var(--btn-ink);
   font-size: 13px;
   font-weight: 600;
-  box-shadow: 0 12px 30px rgba(47, 91, 255, 0.35);
+  box-shadow: var(--glass-shadow);
   pointer-events: none;
   animation: sn-pop 0.3s var(--spring) backwards;
 }
@@ -798,15 +939,29 @@
   padding: 0 4px;
 }
 
-/* a card: flat white on the lane (the pane behind it is the glass), a pill at one line, rounder corners when open */
+.ac-hint-touch {
+  display: none;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .ac-hint-fine {
+    display: none;
+  }
+
+  .ac-hint-touch {
+    display: inline;
+  }
+}
+
+/* a card: glass on the flat lane, a pill at one line, rounder corners when open */
 .ac-card {
   flex: none;
-  border-radius: 22px;
-  background: var(--glass-1);
+  border-radius: var(--radius-card);
+  background: linear-gradient(135deg, var(--glass-1), var(--glass-2));
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
-  box-shadow:
-    inset 0 1px 0 var(--glass-hi),
-    0 6px 18px rgba(30, 40, 90, 0.08);
+  box-shadow: inset 0 1px 0 var(--glass-hi);
   transition:
     transform 0.55s var(--spring),
     border-color 0.3s,
@@ -817,10 +972,10 @@
 
 .ac-card:not(.is-open):not(.is-lifted):hover {
   transform: translateY(-2px);
-  border-color: rgba(47, 91, 255, 0.45);
+  border-color: color-mix(in srgb, var(--a) 45%, transparent);
   box-shadow:
     inset 0 1px 0 var(--glass-hi),
-    0 12px 26px rgba(47, 91, 255, 0.16);
+    var(--glass-shadow);
 }
 
 .ac-card:not(.is-open):not(.is-lifted):active {
@@ -831,7 +986,7 @@
   border-color: var(--a);
   box-shadow:
     inset 0 0 0 1px var(--a),
-    0 12px 26px rgba(47, 91, 255, 0.16);
+    var(--glass-shadow);
 }
 
 /* the card that is being dragged stays as a faint outline where it was */
@@ -850,7 +1005,7 @@
   min-height: 44px;
   padding: 8px 14px 8px 12px;
   border: 0;
-  border-radius: 22px;
+  border-radius: var(--radius-card);
   background: transparent;
   color: var(--ink);
   text-align: left;
@@ -862,9 +1017,21 @@
   -webkit-touch-callout: none;
 }
 
-.ac-card-label {
+.ac-card-text {
+  display: grid;
+  gap: 2px;
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.ac-card-label {
+  min-width: 0;
+}
+
+.ac-card-sub {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 /* the grip: two columns of three dots */
@@ -895,7 +1062,7 @@
   cursor: grabbing !important;
 }
 
-/* the "Mută la" choices, inside the open card */
+/* the "Mută la" choices, inside the open card: flat, the card is the glass */
 .ac-move {
   display: grid;
   gap: 6px;
@@ -912,14 +1079,12 @@
 }
 
 .ac-move-title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--muted);
 }
 
 .ac-move-head .ac-x {
-  width: 44px;
-  height: 44px;
   margin-right: -4px;
 }
 
@@ -932,140 +1097,201 @@
   padding: 0 14px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: var(--glass-1);
+  background: transparent;
   color: var(--ink);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   text-align: left;
   transition:
     transform 0.55s var(--spring),
-    border-color 0.3s;
+    border-color 0.3s,
+    background-color 0.3s;
 }
 
 .ac-move-btn:hover {
   transform: translateY(-2px);
-  border-color: rgba(47, 91, 255, 0.45);
+  border-color: color-mix(in srgb, var(--a) 45%, transparent);
+  background: color-mix(in srgb, var(--a) 6%, transparent);
 }
 
 .ac-move-btn:active {
   transform: scale(0.96);
 }
 
-/* the lifted copy that follows the pointer (in document.body, above everything) */
-.ac-ghost {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 80;
-  pointer-events: none;
-  will-change: transform;
+/* a question before a change to many songs: in the card, or under the board for "Aplică" */
+.ac-ask {
+  display: grid;
+  gap: 8px;
+  padding: 2px 12px 12px;
+  animation: sn-pop 0.3s var(--spring) backwards;
 }
 
-.ac-ghost-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 8px 14px 8px 12px;
-  border-radius: 22px;
-  background: linear-gradient(135deg, var(--glass-1), var(--glass-2));
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--a);
-  box-shadow:
-    inset 0 1px 0 var(--glass-hi),
-    0 26px 60px rgba(30, 40, 90, 0.18);
-  color: var(--ink);
-  font-family: var(--body);
+.ac-ask-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.ac-ask-text {
   font-size: 14px;
-  font-weight: 600;
-  line-height: 1.25;
-  rotate: -2deg;
-  scale: 1.03;
-  animation: ac-lift 0.2s var(--ease-out) backwards;
+  color: var(--muted);
 }
 
-@keyframes ac-lift {
-  from {
-    rotate: 0deg;
-    scale: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ac-ghost-card {
-    rotate: none;
-    scale: none;
-  }
-}
-
-.ac-detail-foot {
+.ac-ask-btns {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
 }
 
-/* ---------- brands ---------- */
+.ac .ac-card .ac-ask-btns .btn {
+  flex: 1 1 auto;
+  padding: 0 14px;
+}
+
+/* inside a glass card the second button is flat: glass never goes three deep */
+:root .ac-card .btn-secondary {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: var(--line);
+  box-shadow: none;
+}
+
+.ac-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.ac-copy-ask {
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--a);
+}
+
+/* ---------- the offer to undo: rides along the bottom of the screen while the board is in view ---------- */
+
+.ac-undo {
+  position: sticky;
+  bottom: 16px;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 10px 8px 20px;
+  border-radius: var(--radius-card);
+  background: var(--ink);
+  color: var(--btn-ink);
+  box-shadow: var(--glass-shadow);
+  animation: sn-pop 0.35s var(--spring) backwards;
+}
+
+.ac-undo-text {
+  flex: 1 1 240px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ac-undo-btn {
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 1px solid var(--btn-ink);
+  background: transparent;
+  color: var(--btn-ink);
+  font-size: 15px;
+  font-weight: 700;
+  transition: transform 0.55s var(--spring);
+}
+
+.ac-undo-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.ac-undo-btn:focus-visible {
+  outline: 2px solid var(--btn-ink);
+  outline-offset: 3px;
+}
+
+.ac-undo-btn:disabled {
+  cursor: default;
+}
+
+.ac-undo-left {
+  min-width: 36px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- brands: one list for this artist ---------- */
 
 .ac-brands {
   display: grid;
   gap: 16px;
-  padding: 22px;
+  padding: 24px;
 }
 
-.ac-brands-cols {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-}
-
-.ac-brand-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 8px;
-}
-
-.ac-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 6px 6px 14px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.7);
-  border: 1px solid var(--glass-border);
-  animation: sn-pop 0.5s var(--spring) backwards;
-}
-
-.ac-brand--approved {
-  box-shadow: inset 3px 0 0 var(--ok);
-}
-
-.ac-brand--blocked {
-  box-shadow: inset 3px 0 0 var(--b);
-}
-
-.ac-brand-name {
-  font-weight: 600;
+.ac-brands-sub {
+  margin-top: 4px;
+  max-width: 80ch;
   font-size: 14px;
 }
 
-.ac-brand-scope {
-  flex: 1;
-  font-size: 12px;
+.ac-brand-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+
+.ac-brand-table th,
+.ac-brand-table td {
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.ac-brand-table thead th {
+  padding-bottom: 8px;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--muted);
 }
 
-.ac-brand-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+.ac-brand-table tbody th {
+  font-weight: 600;
 }
 
-.ac-brand-form .input {
-  flex: 1 1 200px;
-  min-height: 44px;
-  padding: 0 14px;
+.ac-brand {
+  animation: sn-pop 0.5s var(--spring) backwards;
+}
+
+.ac-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.ac-brand-table .ac-brand-act {
+  padding-right: 0;
+  text-align: right;
+}
+
+.ac-brand-ask {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.ac-brand-ask-q {
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .ac-down {
@@ -1085,26 +1311,23 @@
   z-index: 60;
   max-width: min(560px, calc(100% - 32px));
   padding: 12px 20px;
-  border-radius: 999px;
+  border-radius: var(--radius-card);
   background: var(--ink);
-  color: #ffffff;
+  color: var(--btn-ink);
   font-size: 14px;
   font-weight: 600;
-  box-shadow: 0 18px 40px rgba(18, 18, 18, 0.25);
+  box-shadow: var(--glass-shadow);
   pointer-events: none;
   animation: sn-pop 0.4s var(--spring);
 }
 
-.ac-toast:empty {
-  display: none;
+/* above the offer to undo when both are on screen */
+.ac-toast.is-raised {
+  bottom: 104px;
 }
 
-/* ---------- narrower console: four lanes go two by two ---------- */
-
-@media (max-width: 1180px) {
-  .ac-lanes--4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.ac-toast:empty {
+  display: none;
 }
 
 /* ---------- phone ---------- */
@@ -1114,6 +1337,10 @@
     padding: 18px 16px 96px;
   }
 
+  .ac-h1 {
+    font-size: 28px;
+  }
+
   .ac-grid {
     grid-template-columns: 1fr;
   }
@@ -1121,7 +1348,7 @@
   /* one page of songs is a strip that scrolls sideways, so the rules stay close under it */
   .ac-songpage {
     grid-auto-flow: column;
-    grid-auto-columns: 220px;
+    grid-auto-columns: 240px;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x proximity;
@@ -1132,8 +1359,7 @@
     scroll-snap-align: start;
   }
 
-  .ac-lanes,
-  .ac-lanes--4 {
+  .ac-lanes {
     grid-template-columns: 1fr;
   }
 
@@ -1141,44 +1367,112 @@
     min-height: 0;
   }
 
-  .ac-lane-list {
-    max-height: 344px;
+  /* no scroll inside a lane on a phone: it would trap the thumb. A lane shows its first six cards (and the one just
+     moved) until "Arată toate" */
+  .ac-lane-list,
+  .ac-lane--mixed .ac-lane-list {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .ac-lane:not(.is-all) .ac-lane-list > li:nth-child(n + 7):not(.is-kept) {
+    display: none;
+  }
+
+  .ac-lane-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    align-self: stretch;
+    min-height: 44px;
+    margin: 8px 4px 0;
+    padding: 0 16px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 600;
   }
 
   .ac-detail {
-    padding: 20px;
+    padding: 18px;
   }
 
   .ac-req {
     grid-template-columns: 1fr;
-    padding: 20px;
-    gap: 18px;
+    padding: 16px;
   }
 
   .ac-req-clip {
-    aspect-ratio: auto;
-    height: 220px;
+    width: min(100%, 200px);
   }
 
-  .ac-req-who,
-  .ac-req-price {
-    font-size: 26px;
-  }
-
-  .ac-brands-cols {
-    grid-template-columns: 1fr;
-  }
-
-  .ac-stats {
-    width: 100%;
+  .ac-req-actions .btn {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
   .ac-stats > div {
-    flex: 1;
-    padding: 8px 12px;
+    flex: 1 1 140px;
+    min-width: 0;
+    padding: 10px 14px;
   }
 
-  .ac-h2--big {
-    font-size: 30px;
+  .ac-picker,
+  .ac-picker .cn-select,
+  .ac-picker .cn-select select {
+    width: 100%;
+  }
+}
+
+/* the brand list becomes one block per brand */
+@media (max-width: 700px) {
+  .ac-brand-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .ac-brand-table,
+  .ac-brand-table tbody {
+    display: block;
+  }
+
+  .ac-brand-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .ac-brand-table tbody th,
+  .ac-brand-table td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+
+  .ac-brand-table tbody th {
+    grid-column: 1 / -1;
+  }
+
+  .ac-brand-table td[data-label]::before {
+    content: attr(data-label) ": ";
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .ac-brand-table .ac-brand-act {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+
+  .ac-brand-ask {
+    justify-content: flex-start;
   }
 }

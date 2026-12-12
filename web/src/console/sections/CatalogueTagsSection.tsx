@@ -1,7 +1,10 @@
-// "Catalog etichetat automat": every song with the tags the engine read for it (mood, tempo, energy, language,
-// genre, what it is about), a filter row above, the first dozen and a button for the rest. The tags are made
-// automatically and nobody has checked them, so the note says so and the lyric notes stay neutral: one plain chip,
-// the words behind it only on request.
+// "Catalog etichetat automat": every song with the tags the engine read for it, a filter row above, the first dozen
+// and a button for the rest. Two sources, labelled apart so they never read as one claim: "Sunet" (mood words, tempo
+// and energy from the audio analysis) and "Versuri" (the mood of the words, from the text notes). A happy-sounding
+// song with bitter lyrics is a real song, not a contradiction, and nothing in the data says which tag is wrong, so no
+// tag is dropped: the labels are the fix. Language and genre come from the notes and sit under the title. The tags
+// are made automatically and nobody has checked them, so the note says so and the lyric notes stay neutral: one plain
+// chip, the words behind it only on request.
 
 import { creditsInclude } from '../data'
 import { useId, useMemo, useState } from 'react'
@@ -102,7 +105,8 @@ interface Chip {
   title?: string
 }
 
-function chipsOf(t: SongTags): Chip[] {
+/** What the audio analysis heard: mood words, tempo, energy. */
+function soundChips(t: SongTags): Chip[] {
   const chips: Chip[] = t.moods.map((m, i) => ({ key: `m${i}-${m}`, v: moodWord(m) }))
   if (t.tempoLabel || t.tempoBpm !== null) {
     const bpm = t.tempoBpm !== null ? `${bpmFmt.format(t.tempoBpm)} BPM` : null
@@ -116,9 +120,33 @@ function chipsOf(t: SongTags): Chip[] {
       title: t.energy !== null ? `Energie ${energyFmt.format(t.energy)} din 1, citită din analiza sunetului` : undefined,
     })
   }
-  if (t.language) chips.push({ key: 'lang', k: 'limba', v: languageName(t.language) })
-  if (t.genre) chips.push({ key: 'genre', k: 'gen', v: t.genre })
   return chips
+}
+
+/** Language and genre, from the notes: one quiet line under the title. */
+function aboutLine(t: SongTags | null): string | null {
+  if (!t) return null
+  const parts = [t.language ? `limba ${languageName(t.language)}` : null, t.genre ? `gen ${t.genre}` : null]
+  const line = parts.filter((x): x is string => x !== null).join(' · ')
+  return line || null
+}
+
+function TagGroup({ name, what, chips, song }: { name: string; what: string; chips: Chip[]; song: string }) {
+  return (
+    <div className="in-taggroup">
+      <span className="in-taggroup__k" title={what}>
+        {name}
+      </span>
+      <ul className="cn-chips" aria-label={`${name}, ${what}, pentru ${song}`}>
+        {chips.map((c) => (
+          <li key={c.key} className="cn-chip" title={c.title}>
+            {c.k && <span className="in-k">{c.k} </span>}
+            {c.v}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
 }
 
 function flagText(t: SongTags): string {
@@ -172,8 +200,8 @@ function Filter({
       <label className="cn-label" htmlFor={id}>
         {label}
       </label>
-      <span className="in-select">
-        <select id={id} className="input in-input" value={value} onChange={(e) => onChange(e.target.value)}>
+      <span className="cn-select">
+        <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
           <option value="">Toate</option>
           {options.map((o) => (
             <option key={o.value} value={o.value}>
@@ -188,31 +216,26 @@ function Filter({
 
 function SongRow({ song }: { song: TaggedSong }) {
   const t = song.tags
-  const chips = t ? chipsOf(t) : []
+  const sound = t ? soundChips(t) : []
+  const lyrics: Chip[] = t ? t.lyricMood.map((m, i) => ({ key: `l${i}-${m}`, v: m })) : []
   const meta = [song.artist, song.tierLabel ?? (song.tier ? tierLabel(song.tier) : null)].filter((x): x is string => !!x)
+  const about = aboutLine(t)
   return (
     <li className="in-song">
       <div className="in-song__id">
         <span className="cn-strong">{song.title}</span>
         {meta.length > 0 && <span className="cn-small">{meta.join(' · ')}</span>}
+        {about && <span className="cn-small">{about}</span>}
       </div>
 
       <div className="in-song__tags">
-        {chips.length > 0 ? (
-          <ul className="cn-chips" aria-label={`Etichete pentru ${song.title}`}>
-            {chips.map((c) => (
-              <li key={c.key} className="cn-chip" title={c.title}>
-                {c.k && <span className="in-k">{c.k} </span>}
-                {c.v}
-              </li>
-            ))}
-          </ul>
-        ) : (
+        {sound.length > 0 && <TagGroup name="Sunet" what="citit din înregistrare" chips={sound} song={song.title} />}
+        {lyrics.length > 0 && <TagGroup name="Versuri" what="citite din text" chips={lyrics} song={song.title} />}
+        {sound.length === 0 && lyrics.length === 0 && (
           <p className="cn-muted in-none">
             {t ? 'Fără etichete: nu a fost nimic de citit pentru această piesă.' : 'Fără etichete de la server pentru această piesă.'}
           </p>
         )}
-        {t && t.lyricMood.length > 0 && <p className="cn-small">Starea versurilor: {t.lyricMood.join(', ')}</p>}
       </div>
 
       {t && (t.theme || t.flags.length > 0) && (
@@ -292,8 +315,8 @@ export default function CatalogueTagsSection({ artist }: SectionProps) {
         <div>
           <h2 id="in-tags-h">Catalog etichetat automat</h2>
           <p className="cn-sub">
-            Stare, tempo, energie, limbă, gen și despre ce e fiecare piesă.{' '}
-            {artist ? `Filtrat pe artist: ${artist}.` : ''}
+            Sunetul e citit din înregistrare, versurile din text, așa că pot spune lucruri diferite: o piesă luminoasă
+            poate avea versuri amare.{artist ? ` Filtrat pe artist: ${artist}.` : ''}
           </p>
         </div>
         <p className="cn-tag in-autonote">{note}</p>
@@ -308,14 +331,14 @@ export default function CatalogueTagsSection({ artist }: SectionProps) {
       {(poll.status === 'unavailable' || (cat && !cat.hasTags && cat.songs.length > 0)) && (
         <InState>
           <p className="in-state__main">Etichetele nu sunt disponibile încă.</p>
-          <p>Serverul nu le trimite încă; apar aici după ce este repornit. Verificăm din nou la fiecare 30 de secunde.</p>
+          <p>Serverul nu le trimite încă; apar aici după ce este repornit.</p>
         </InState>
       )}
 
       {poll.status === 'error' && (
         <InState action={<RetryButton onRetry={poll.retry} retrying={poll.retrying} />}>
           <p className="in-state__main">Catalogul nu a putut fi citit de la server.</p>
-          <p>Încercăm singuri din nou la fiecare 30 de secunde.</p>
+          <p>Încercăm din nou singuri.</p>
         </InState>
       )}
 

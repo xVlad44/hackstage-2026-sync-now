@@ -27,9 +27,18 @@ lan_ips() {
 
 echo "SYNC NOW"
 echo "  laptop:  http://localhost:$PORT   (console: http://localhost:$PORT/console)"
-lan_ips | awk 'NF && !seen[$0]++' | while read -r ip; do
-  echo "  phone:   http://$ip:$PORT   (same Wi-Fi or hotspot)"
-done
+# The phone address is the one the QR codes use (api/commerce/public_base.py: SYNC_NOW_PUBLIC_BASE when set in
+# this shell, else this machine's LAN address; no packet is sent). The server also reads SYNC_NOW_PUBLIC_BASE
+# from .env; GET /api/public-base says what it uses.
+PHONE="$("$PY" -m api.commerce.public_base "$PORT" 2>/dev/null || true)"
+case "$PHONE" in
+  ""|http://localhost:*)
+    lan_ips | awk 'NF && !seen[$0]++' | while read -r ip; do
+      echo "  phone:   http://$ip:$PORT   (same Wi-Fi or hotspot)"
+    done ;;
+  *)
+    echo "  phone:   $PHONE   (same Wi-Fi or hotspot; the QR codes point here)" ;;
+esac
 if [ ! -f web/dist/index.html ]; then
   echo "  note: web/dist is not built yet; / shows a plain message (pnpm build in web/)"
 fi

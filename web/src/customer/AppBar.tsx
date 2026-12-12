@@ -4,7 +4,7 @@
 import { Link } from 'react-router-dom'
 import { CheckIcon } from './ui'
 
-const STEPS = ['Contul', 'Clipul', 'Piesa', 'Licența'] as const
+const STEPS = ['Contul', 'Clipul', 'Piesa', 'Draftul'] as const
 
 export default function AppBar({ current, onHome }: { current: number; onHome: () => void }) {
   return (

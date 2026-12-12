@@ -55,11 +55,10 @@
   color: var(--muted);
   margin-top: 2px;
 }
+/* the system's small label: 13px, muted, sentence case, no tracking */
 .cn-label {
   display: block;
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 13px;
   color: var(--muted);
   margin-bottom: 4px;
 }
@@ -69,7 +68,7 @@
 }
 .cn-id {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   margin-top: 2px;
 }
@@ -104,10 +103,6 @@
   font-size: 14px;
   max-width: 320px;
 }
-.cn-live .cn-small {
-  flex-basis: 100%;
-  padding-left: 16px;
-}
 .cn-live .cn-dot {
   background: var(--ink);
 }
@@ -125,11 +120,6 @@
   align-items: flex-end;
   gap: 12px 20px;
   min-width: 0;
-}
-.cn-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 /* the artist view: a glass pill select with its own chevron */
@@ -200,8 +190,9 @@
 .cn-status .cn-dot {
   transform: translateY(-1px);
 }
+/* "Draft emis" is green here as on the stage and the licence page; the words always say it */
 .cn-status--issued .cn-dot {
-  background: var(--ink);
+  background: var(--ok);
 }
 .cn-status--refused .cn-dot {
   background: var(--a);
@@ -272,19 +263,36 @@
   align-items: center;
   justify-content: center;
 }
-/* the primary action: cobalt, white words. Two classes plus .cn so it outranks glass.css's :root .cn-btn. */
+/* the primary action, exactly the system's primary (glass.css .btn-primary): cobalt fill, white words, the cobalt
+   shadow. Two classes plus .cn so it outranks glass.css's :root .cn-btn. Keep the class name: other sections use it. */
 .cn .cn-btn.cn-btn--go {
   background: var(--a);
   border-color: var(--a);
   color: var(--btn-ink);
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--a) 35%, transparent);
 }
-.cn .cn-btn.cn-btn--go::before {
-  background: radial-gradient(circle 90px at var(--mx, 50%) var(--my, 50%), var(--glass-2), transparent 70%);
+.cn .cn-btn.cn-btn--go:hover:not(:disabled) {
+  box-shadow: 0 18px 40px color-mix(in srgb, var(--a) 45%, transparent);
+}
+.cn .cn-btn.cn-btn--go::before,
+.cn .cn-btn.cn-btn--ink::before {
+  background: radial-gradient(
+    circle 90px at var(--mx, 50%) var(--my, 50%),
+    color-mix(in srgb, var(--btn-ink) 38%, transparent),
+    transparent 70%
+  );
 }
 .cn .cn-btn.cn-btn--go:disabled {
-  background: linear-gradient(135deg, var(--glass-1), var(--glass-2));
+  background: var(--glass-1);
   border-color: var(--glass-border);
   color: var(--muted);
+  box-shadow: none;
+}
+/* a destructive confirm ("Da, retrage draftul"): the ink fill of a chosen chip, never the primary's cobalt */
+.cn .cn-btn.cn-btn--ink {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--btn-ink);
 }
 .cn-link {
   display: inline-flex;
@@ -396,12 +404,16 @@
   display: block;
   height: 8px;
 }
-.cn-kind__bar {
+/* one flat colour: customer kinds are the second data series (--b), never mixed with the split's cobalt */
+.cn .cn-kinds .cn-kind__bar {
   display: block;
   height: 8px;
   min-width: 4px;
   background: var(--b);
   border-radius: 0 var(--radius) var(--radius) 0;
+}
+.cn-section .cn-kinds {
+  max-width: 720px;
 }
 
 /* sections */
@@ -458,10 +470,8 @@
   font-size: 15px;
 }
 .cn-table th {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--muted);
   text-align: left;
   padding: 8px 12px;
@@ -498,7 +508,7 @@
   align-items: center;
   gap: 4px;
   margin-left: 8px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .cn-new .cn-dot {
@@ -506,7 +516,7 @@
 }
 
 .cn-table--sales th:nth-child(1) {
-  width: 8%;
+  width: 9%;
 }
 .cn-table--sales th:nth-child(2) {
   width: 14%;
@@ -620,15 +630,18 @@
 }
 
 /* request cards: the queue and the big campaigns. Flat cards inside a glass section, holding glass pills. */
+/* auto-fit: one card takes the whole row and, once it is wide, lays its body out in two columns (below), so a
+   single waiting request never leaves an empty glass slab beside it */
 .cn-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 540px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
   gap: var(--gap);
 }
 .cn-cards > * {
   animation: sn-pop 0.6s var(--spring) backwards;
 }
 .cn-card {
+  container: cn-card / inline-size;
   display: grid;
   grid-template-columns: 180px minmax(0, 1fr);
   align-items: start;
@@ -638,11 +651,50 @@
   border-radius: calc(var(--radius) + var(--space) * 1.5);
   min-width: 0;
 }
+.cn-card--new {
+  border-color: var(--a);
+}
 .cn-card__body {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+.cn-card__head .cn-new {
+  margin: 0 0 4px;
+}
+.cn-wait {
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+@container cn-card (min-width: 900px) {
+  .cn-card__body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-areas:
+      "head decide"
+      "facts decide"
+      "why decide";
+    grid-template-rows: auto auto 1fr;
+    gap: 12px 32px;
+  }
+  .cn-card__head {
+    grid-area: head;
+  }
+  .cn-card__facts {
+    grid-area: facts;
+  }
+  .cn-card__body > .cn-why {
+    grid-area: why;
+    align-self: start;
+  }
+  .cn-card__body > .cn-decide {
+    grid-area: decide;
+    align-self: start;
+    padding-left: 24px;
+    border-left: 1px solid var(--line);
+  }
 }
 .cn-card__brand {
   font-size: 20px;
@@ -658,9 +710,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .cn-facts dt {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 13px;
   color: var(--muted);
   margin-bottom: 2px;
 }
@@ -691,12 +741,51 @@
   transform: translateY(-1px);
 }
 
-/* the decision: two buttons and the tick */
+/* the decision: the rule as it is now, two buttons (or the undo line), the tick, what is happening */
 .cn-decide {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: flex-start;
-  gap: 4px 20px;
+  gap: 8px;
+  min-width: 0;
+}
+.cn-rulenow {
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--a);
+  font-size: 15px;
+}
+.cn-undo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.cn-undo__text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 180px;
+}
+/* the five seconds, as a bar that empties (none under reduced motion: the words stay) */
+.cn-undo__bar {
+  display: block;
+  height: 4px;
+  border-radius: var(--radius);
+  background: var(--ink);
+  transform-origin: left center;
+  animation: cn-undo 5s linear forwards;
+}
+@keyframes cn-undo {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+.cn-gone {
+  font-size: 15px;
+  font-weight: 600;
 }
 .cn-decide__btns {
   display: flex;
@@ -740,7 +829,7 @@
   font-size: 14px;
 }
 .cn-act:empty {
-  margin-top: -12px;
+  display: none;
 }
 .cn-done {
   display: flex;
@@ -749,12 +838,17 @@
   font-size: 15px;
 }
 .cn-done .cn-dot {
-  background: var(--ink);
+  background: var(--ok);
   transform: translateY(-1px);
 }
-.cn-queue h2:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 4px;
+.cn-done--gone .cn-dot {
+  background: transparent;
+  border: 2px solid var(--muted);
+}
+/* programmatic focus targets (the queue heading, an opened row's facts): no ring; the focus is only kept */
+.cn-queue h2:focus,
+.cn-detail__side:focus {
+  outline: none;
 }
 
 /* the clip: 9:16, the video radius (28px), muted until the person turns the sound on */
@@ -849,11 +943,6 @@
   gap: 14px;
   min-width: 0;
 }
-.cn-detail__side:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 4px;
-  border-radius: var(--radius);
-}
 .cn-textlink {
   display: flex;
   width: fit-content;
@@ -871,7 +960,7 @@
 .cn-trail__step {
   position: relative;
   display: grid;
-  grid-template-columns: 72px 12px minmax(0, 1fr);
+  grid-template-columns: 96px 12px minmax(0, 1fr);
   gap: 0 12px;
   padding-bottom: 14px;
 }
@@ -879,7 +968,7 @@
 .cn-trail__step::before {
   content: "";
   position: absolute;
-  left: calc(72px + 12px + 5px);
+  left: calc(96px + 12px + 5px);
   top: 18px;
   bottom: 0;
   width: 2px;
@@ -894,6 +983,7 @@
 .cn-trail__time {
   padding-top: 2px;
   font-size: 13px;
+  white-space: nowrap;
   color: var(--muted);
 }
 .cn-trail__dot {
@@ -930,6 +1020,110 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* the leads' next step */
+.cn-next {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* search and status filters over the rows already read */
+.cn-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 20px;
+}
+.cn-search {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 360px;
+  min-width: 0;
+}
+.cn-input {
+  width: 100%;
+  min-height: var(--touch);
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+.cn-input::placeholder {
+  color: var(--muted);
+}
+.cn-input:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.cn-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.cn-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--touch);
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  color: var(--ink);
+  font: 500 14px/1.2 var(--body);
+  cursor: pointer;
+}
+.cn-filter:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.cn-filter__n {
+  font-weight: 600;
+}
+.cn-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+/* the presenter's links, quiet, at the very bottom */
+.cn-foot {
+  padding-top: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.cn-foot__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--touch);
+  color: var(--muted);
+}
+.cn-foot__link:hover,
+.cn-foot__link:focus-visible {
+  color: var(--ink);
+}
+.cn-foot__link:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+
+/* the projector's view (?stage=1, inside a frame about 900 px wide): tighter, the buttons above the fold */
+.cn--stage {
+  padding: 12px 16px 24px;
+  gap: 16px;
+}
+.cn--stage .cn-card {
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 12px 16px;
+}
+.cn--stage .cn-card__body {
+  gap: 10px;
 }
 
 /* narrower screens */
@@ -983,9 +1177,7 @@
     content: attr(data-label);
     grid-column: 1;
     grid-row: 1 / span 4;
-    font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: 13px;
     color: var(--muted);
     padding-top: 2px;
   }
@@ -1025,6 +1217,9 @@
     padding: 20px var(--gutter) 40px;
     gap: 24px;
   }
+  .cn-search {
+    flex-basis: 100%;
+  }
   .cn-figures {
     grid-template-columns: 1fr;
   }
@@ -1059,7 +1254,10 @@
   .cn-card .cn-clip {
     max-width: 200px;
   }
-  .cn-decide__btns,
+  .cn-decide,
+  .cn-decide__btns {
+    align-self: stretch;
+  }
   .cn-decide__btns .cn-btn {
     flex: 1 1 auto;
   }
@@ -1068,5 +1266,8 @@
 @media (prefers-reduced-motion: reduce) {
   .cn-row td {
     transition: none;
+  }
+  .cn-undo__bar {
+    display: none;
   }
 }
