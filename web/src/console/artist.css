@@ -442,21 +442,87 @@
   align-items: start;
 }
 
+/* the song column: "Toate piesele" pinned, the search, one page of songs, the pager */
 .ac-songlist {
   display: grid;
   gap: 10px;
-  position: sticky;
-  top: 20px;
+  align-content: start;
+  min-width: 0;
+}
+
+/* it follows the page only where the whole column fits on screen, so the pager is never cut off */
+@media (min-width: 901px) and (min-height: 940px) {
+  .ac-songlist {
+    position: sticky;
+    top: 20px;
+  }
+}
+
+.ac-search {
+  display: block;
+}
+
+.ac .ac-search-input {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 15px;
+}
+
+.ac-songpage {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ac-songpage > li {
+  display: grid;
+  min-width: 0;
+  animation: sn-pop 0.45s var(--spring) backwards;
+}
+
+.ac-songpage > li:nth-child(2) {
+  animation-delay: 0.03s;
+}
+
+.ac-songpage > li:nth-child(3) {
+  animation-delay: 0.06s;
+}
+
+.ac-songpage > li:nth-child(4) {
+  animation-delay: 0.09s;
+}
+
+.ac-songpage > li:nth-child(5) {
+  animation-delay: 0.12s;
+}
+
+.ac-songpage > li:nth-child(6) {
+  animation-delay: 0.15s;
+}
+
+.ac-songpage > li:nth-child(7) {
+  animation-delay: 0.18s;
+}
+
+.ac-songpage > li:nth-child(n + 8) {
+  animation-delay: 0.21s;
 }
 
 .ac .ac-songcard {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   text-align: left;
-  padding: 14px 16px;
+  padding: 12px 16px;
 }
 
 .ac .ac-songcard--all {
+  gap: 8px;
+  padding: 14px 16px;
   background: linear-gradient(150deg, rgba(47, 91, 255, 0.1), rgba(255, 255, 255, 0.5));
 }
 
@@ -465,17 +531,76 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
 }
 
 .ac-song {
   font-family: var(--display);
   font-weight: 700;
   font-size: 17px;
+  min-width: 0;
 }
 
 .ac-songcard-price {
+  flex: none;
   font-size: 13px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ac-songcard-ex {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.ac-songcard-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ac-songcard-meta .ac-meter {
+  flex: 1 1 40px;
+}
+
+.ac-songcard-counts {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ac-songlist-empty {
+  padding: 10px 4px;
+}
+
+.ac-pager {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.ac .ac-pager .btn {
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.ac .ac-pager .btn:disabled {
+  color: var(--muted);
+  box-shadow: none;
+}
+
+.ac .ac-pager .btn:disabled:hover,
+.ac .ac-pager .btn:disabled:active {
+  transform: none;
+}
+
+.ac-pager-count {
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .ac-meter {
@@ -559,9 +684,17 @@
   font-weight: 600;
 }
 
+/* ---------- the board: one lane per mode, one card per industry ---------- */
+
+.ac-board {
+  display: grid;
+  gap: 10px;
+}
+
 .ac-lanes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
   gap: 14px;
 }
 
@@ -570,11 +703,19 @@
 }
 
 .ac-lane {
-  padding: 16px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 200px;
+  padding: 14px 10px 10px;
   border-radius: 22px;
   background: rgba(255, 255, 255, 0.45);
   border: 1px solid var(--glass-border);
-  min-height: 160px;
+  transition:
+    background-color 0.25s,
+    border-color 0.25s,
+    outline-color 0.25s;
 }
 
 .ac-lane--auto {
@@ -594,61 +735,268 @@
   background: rgba(255, 255, 255, 0.3);
 }
 
+.ac-lane-head {
+  padding: 0 6px;
+}
+
+.ac-lane-head .ac-count {
+  margin-left: auto;
+}
+
+/* a long lane scrolls inside itself; the padding leaves room for the hover lift and the focus ring */
 .ac-lane-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 4px;
+  flex: 1 1 auto;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
+  max-height: 452px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
-.ac .ac-lane-chip {
-  min-height: 36px;
-  padding: 0 12px;
+.ac-lane-empty {
+  padding: 10px 8px;
+}
+
+/* while a card is lifted: the lanes it can go to are outlined, the one under the pointer is cobalt and says so */
+.ac-lanes.is-dragging .ac-lane.is-target {
+  border-style: dashed;
+  border-color: rgba(47, 91, 255, 0.45);
+}
+
+.ac-lanes.is-dragging .ac-lane.is-over {
+  background: rgba(47, 91, 255, 0.1);
+  border-style: solid;
+  border-color: var(--a);
+  outline: 2px solid var(--a);
+  outline-offset: -1px;
+}
+
+.ac-lane-drop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 14px;
+  width: max-content;
+  margin: 0 auto;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--a);
+  color: var(--btn-ink);
   font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 12px 30px rgba(47, 91, 255, 0.35);
+  pointer-events: none;
+  animation: sn-pop 0.3s var(--spring) backwards;
+}
+
+.ac-board-hint {
+  padding: 0 4px;
+}
+
+/* a card: flat white on the lane (the pane behind it is the glass), a pill at one line, rounder corners when open */
+.ac-card {
+  flex: none;
+  border-radius: 22px;
+  background: var(--glass-1);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-hi),
+    0 6px 18px rgba(30, 40, 90, 0.08);
+  transition:
+    transform 0.55s var(--spring),
+    border-color 0.3s,
+    box-shadow 0.3s,
+    opacity 0.2s;
   animation: sn-pop 0.45s var(--spring) backwards;
 }
 
-.ac-move {
+.ac-card:not(.is-open):not(.is-lifted):hover {
+  transform: translateY(-2px);
+  border-color: rgba(47, 91, 255, 0.45);
+  box-shadow:
+    inset 0 1px 0 var(--glass-hi),
+    0 12px 26px rgba(47, 91, 255, 0.16);
+}
+
+.ac-card:not(.is-open):not(.is-lifted):active {
+  transform: scale(0.98);
+}
+
+.ac-card.is-open {
+  border-color: var(--a);
+  box-shadow:
+    inset 0 0 0 1px var(--a),
+    0 12px 26px rgba(47, 91, 255, 0.16);
+}
+
+/* the card that is being dragged stays as a faint outline where it was */
+.ac-card.is-lifted {
+  opacity: 0.4;
+  border-style: dashed;
+  border-color: var(--muted);
+  box-shadow: none;
+}
+
+.ac-card-main {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px 8px 12px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.ac-card-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* the grip: two columns of three dots */
+.ac-grip {
+  flex: none;
+  width: 8px;
+  height: 12px;
+  background-image: radial-gradient(circle at center, var(--muted) 0 1px, transparent 1.4px);
+  background-size: 4px 4px;
+}
+
+/* :root and :not() outrank interact.css, which gives every button the pointing hand */
+@media (hover: hover) and (pointer: fine) {
+  :root .ac-card-main:not(:disabled) {
+    cursor: grab;
+  }
+}
+
+/* on a touch screen a card is tapped, not dragged: no grip */
+@media (hover: none) and (pointer: coarse) {
+  .ac-grip {
+    display: none;
+  }
+}
+
+:root.ac-grabbing,
+:root.ac-grabbing * {
+  cursor: grabbing !important;
+}
+
+/* the "Mută la" choices, inside the open card */
+.ac-move {
+  display: grid;
   gap: 6px;
-  padding: 6px;
-  border-radius: 18px;
-  background: #ffffff;
-  box-shadow: 0 14px 30px rgba(30, 40, 90, 0.18);
-  animation: sn-pop 0.35s var(--spring) backwards;
+  padding: 0 8px 8px;
+  animation: sn-pop 0.3s var(--spring) backwards;
+}
+
+.ac-move-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 6px;
+}
+
+.ac-move-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ac-move-head .ac-x {
+  width: 44px;
+  height: 44px;
+  margin-right: -4px;
 }
 
 .ac-move-btn {
-  min-height: 34px;
-  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
   border-radius: 999px;
-  border: 0;
+  border: 1px solid var(--line);
+  background: var(--glass-1);
+  color: var(--ink);
   font-size: 13px;
   font-weight: 600;
-  transition: transform 0.4s var(--spring);
+  text-align: left;
+  transition:
+    transform 0.55s var(--spring),
+    border-color 0.3s;
 }
 
 .ac-move-btn:hover {
-  transform: translateY(-1px);
+  transform: translateY(-2px);
+  border-color: rgba(47, 91, 255, 0.45);
 }
 
-.ac-move-btn--auto {
-  background: rgba(0, 166, 118, 0.12);
-  color: #00704f;
+.ac-move-btn:active {
+  transform: scale(0.96);
 }
 
-.ac-move-btn--approval {
-  background: rgba(47, 91, 255, 0.12);
-  color: #1f43cc;
+/* the lifted copy that follows the pointer (in document.body, above everything) */
+.ac-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 80;
+  pointer-events: none;
+  will-change: transform;
 }
 
-.ac-move-btn--refused {
-  background: rgba(255, 61, 127, 0.13);
-  color: #c4134f;
+.ac-ghost-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 14px 8px 12px;
+  border-radius: 22px;
+  background: linear-gradient(135deg, var(--glass-1), var(--glass-2));
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--a);
+  box-shadow:
+    inset 0 1px 0 var(--glass-hi),
+    0 26px 60px rgba(30, 40, 90, 0.18);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  rotate: -2deg;
+  scale: 1.03;
+  animation: ac-lift 0.2s var(--ease-out) backwards;
+}
+
+@keyframes ac-lift {
+  from {
+    rotate: 0deg;
+    scale: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ac-ghost-card {
+    rotate: none;
+    scale: none;
+  }
 }
 
 .ac-detail-foot {
@@ -751,6 +1099,14 @@
   display: none;
 }
 
+/* ---------- narrower console: four lanes go two by two ---------- */
+
+@media (max-width: 1180px) {
+  .ac-lanes--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* ---------- phone ---------- */
 
 @media (max-width: 900px) {
@@ -762,17 +1118,31 @@
     grid-template-columns: 1fr;
   }
 
-  .ac-songlist {
-    position: static;
+  /* one page of songs is a strip that scrolls sideways, so the rules stay close under it */
+  .ac-songpage {
     grid-auto-flow: column;
     grid-auto-columns: 220px;
     overflow-x: auto;
-    padding-bottom: 6px;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    padding: 2px 2px 8px;
+  }
+
+  .ac-songpage > li {
+    scroll-snap-align: start;
   }
 
   .ac-lanes,
   .ac-lanes--4 {
     grid-template-columns: 1fr;
+  }
+
+  .ac-lane {
+    min-height: 0;
+  }
+
+  .ac-lane-list {
+    max-height: 344px;
   }
 
   .ac-detail {

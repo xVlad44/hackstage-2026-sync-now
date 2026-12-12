@@ -1,8 +1,9 @@
 // The artist's console (picked on 12 Dec from the /design-shotgun board: V4, "V2 + V3"). On top, the requests that
 // wait for the artist, one at a time, with the client's clip, the example price and Aprobă / Refuză. Below, the
-// songs: "Toate piesele" first (the rules for the whole catalogue), then each song with the artist's price, the
-// three lanes (Automat, Doar cu acord, Niciodată) and its brands. Polls the waiting requests every two seconds
-// (CONTRACTS decision 6). ?mock=1 swaps in example data.
+// songs: a paged column ("Toate piesele" pinned on top, a search, 8 songs a page) and the chosen song's rules as a
+// kanban board (Automat, Doar cu acord, Niciodată; cards move by drag or by "Mută la"), its price and its brands.
+// Polls the waiting requests every two seconds (CONTRACTS decision 6). ?mock=1 swaps in example data;
+// ?mock=1&mockfail=1 also makes every rule move fail, to judge how a card goes back.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
@@ -11,7 +12,6 @@ import { mediaUrl } from "../api";
 import "./console.css";
 import "./artist.css";
 import {
-  MODES,
   MODE_LABEL,
   artistApiSource,
   countModes,
@@ -21,19 +21,32 @@ import {
   waitingFor,
   ArtistApiError,
 } from "./artistData";
-import type { ArtistSource, BrandRule, Category, Mode, PendingSale, Rules, RulesSong } from "./artistData";
+import type { ArtistSource, BrandRule, Mode, PendingSale, Rules, RulesSong } from "./artistData";
 import type { Summary } from "./data";
 import { fmtInt, fmtMoney, kindLabel, monthsLabel, platformLabel, territoryLabel, videosLabel } from "./words";
+import { Board } from "./artist/Board";
+import { Dot } from "./artist/parts";
+import { SongList, useSongPaging } from "./artist/SongList";
 
 const POLL_MS = 2000;
 
+function readParam(name: string): string | null {
+  try {
+    return new URLSearchParams(window.location.search).get(name);
+  } catch {
+    return null;
+  }
+}
+
 function readMockFlag(): boolean {
   if (import.meta.env.VITE_MOCK === "1" || import.meta.env.MODE === "mock") return true;
-  try {
-    return new URLSearchParams(window.location.search).get("mock") === "1";
-  } catch {
-    return false;
-  }
+  return readParam("mock") === "1";
+}
+
+/** ?mockfail=1 on the example data: every rule move is refused, so the way a card goes back can be judged. */
+function failingMoves(source: ArtistSource): ArtistSource {
+  const refuse = () => Promise.reject(new ArtistApiError(503, "Serverul nu a salvat (eroare de exemplu)."));
+  return { ...source, setSong: (id, change) => (change.categories ? refuse() : source.setSong(id, change)), setAll: refuse };
 }
 
 const errText = (e: unknown) => (e instanceof ArtistApiError || e instanceof Error ? e.message : "Eroare necunoscută.");
@@ -101,15 +114,18 @@ function useArtist(source: ArtistSource) {
     };
   }, [source]);
 
-  /** Every change goes to the server, then the rules are read again: the screen shows what the server keeps. */
+  /** Every change goes to the server, then the rules are read again: the screen shows what the server keeps.
+   *  Resolves true when the server took the change. */
   const run = useCallback(
-    async (key: string, done: string, work: () => Promise<unknown>) => {
+    async (key: string, done: string | null, work: () => Promise<unknown>, failed = "Nu s-a salvat"): Promise<boolean> => {
       setBusy(key);
       try {
         await work();
-        setToast(done);
+        if (done) setToast(done);
+        return true;
       } catch (e) {
-        setToast(`Nu s-a salvat: ${errText(e)}`);
+        setToast(`${failed}: ${errText(e)}`);
+        return false;
       } finally {
         await loadRules();
         setBusy(null);
@@ -132,9 +148,16 @@ function useArtist(source: ArtistSource) {
     label,
     title,
     reload: loadRules,
-    setMode: (song: RulesSong, cat: string, mode: Mode) =>
-      run(`${song.song_id}:${cat}`, `${song.title}, ${label(cat)}: ${MODE_LABEL[mode]}`, () => source.setSong(song.song_id, { categories: { [cat]: mode } })),
-    setAll: (cat: string, mode: Mode) => run(`all:${cat}`, `Toate piesele, ${label(cat)}: ${MODE_LABEL[mode]}`, () => source.setAll({ [cat]: mode })),
+    // A move is optimistic: the board shows it at once and the message line says so straight away; if the server
+    // refuses, the line says why and the card goes back (the rules are read again).
+    moveSong: (song: RulesSong, cat: string, mode: Mode) => {
+      setToast(`Ai mutat ${label(cat)} la ${MODE_LABEL[mode]}`);
+      return run(`${song.song_id}:${cat}`, null, () => source.setSong(song.song_id, { categories: { [cat]: mode } }), `Nu am putut muta ${label(cat)} la ${MODE_LABEL[mode]}`);
+    },
+    moveAll: (cat: string, mode: Mode) => {
+      setToast(`Ai mutat ${label(cat)} la ${MODE_LABEL[mode]}, pentru toate piesele`);
+      return run(`all:${cat}`, null, () => source.setAll({ [cat]: mode }), `Nu am putut muta ${label(cat)} la ${MODE_LABEL[mode]}`);
+    },
     copyToAll: (song: RulesSong) =>
       run(`copy:${song.song_id}`, `Regulile piesei ${song.title} se aplică acum la toate piesele`, () => source.setAll({ ...song.categories })),
     setPrice: (song: RulesSong, base: number | null) =>
@@ -170,20 +193,6 @@ function useArtist(source: ArtistSource) {
 type Artist = ReturnType<typeof useArtist>;
 
 /* ---------------------------------------------------------------- small pieces */
-
-function Dot({ mode }: { mode: Mode | "mixed" }) {
-  return <span className={`ac-dot ac-dot--${mode}`} aria-hidden="true" />;
-}
-
-function Meter({ c }: { c: Record<Mode, number> }) {
-  return (
-    <span className="ac-meter" role="img" aria-label={`${c.auto} automat, ${c.approval} cu acord, ${c.refused} niciodată`}>
-      <span className="ac-meter-auto" style={{ flexGrow: c.auto }} />
-      <span className="ac-meter-approval" style={{ flexGrow: c.approval }} />
-      <span className="ac-meter-refused" style={{ flexGrow: c.refused }} />
-    </span>
-  );
-}
 
 function PriceField({ a, song }: { a: Artist; song: RulesSong }) {
   const own = song.price.source === "artist";
@@ -298,56 +307,6 @@ function Brands({ a, songs, brands, scope }: { a: Artist; songs: RulesSong[]; br
       </form>
       <p className="ac-muted">{scope ? "Pentru această piesă." : "Pentru toate piesele."} Un brand validat trece automat; unul blocat e refuzat mereu.</p>
     </section>
-  );
-}
-
-/** The three lanes; for the whole catalogue a fourth one holds the industries that differ from song to song. */
-function Lanes({ label, cats, modeOf, onMove }: { label: string; cats: Category[]; modeOf: (cat: string) => Mode | "mixed"; onMove: (cat: string, m: Mode) => void }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const groups: { id: Mode | "mixed"; label: string; cats: Category[] }[] = MODES.map((m) => ({ id: m.id, label: m.label, cats: cats.filter((c) => modeOf(c.id) === m.id) }));
-  const mixed = cats.filter((c) => modeOf(c.id) === "mixed");
-  if (mixed.length) groups.push({ id: "mixed", label: "Diferă pe piese", cats: mixed });
-  return (
-    <div className={mixed.length ? "ac-lanes ac-lanes--4" : "ac-lanes"} aria-label={`Industriile pentru ${label}`}>
-      {groups.map((lane) => (
-        <div key={lane.id} className={`ac-lane ac-lane--${lane.id}`}>
-          <h3 className="ac-h3">
-            <Dot mode={lane.id} /> {lane.label} <span className="ac-count">{lane.cats.length}</span>
-          </h3>
-          <ul className="ac-lane-list">
-            {lane.cats.map((c) => (
-              <li key={c.id}>
-                {open === c.id ? (
-                  <div className="ac-move" role="group" aria-label={`Mută ${c.label}`}>
-                    {MODES.filter((m) => m.id !== lane.id).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        className={`ac-move-btn ac-move-btn--${m.id}`}
-                        onClick={() => {
-                          onMove(c.id, m.id);
-                          setOpen(null);
-                        }}
-                      >
-                        → {m.label}
-                      </button>
-                    ))}
-                    <button type="button" className="ac-x" aria-label="Închide" onClick={() => setOpen(null)}>
-                      ×
-                    </button>
-                  </div>
-                ) : (
-                  <button type="button" className="chip ac-lane-chip" aria-label={`${c.label}: ${lane.label}. Mută`} onClick={() => setOpen(c.id)}>
-                    {c.label}
-                  </button>
-                )}
-              </li>
-            ))}
-            {lane.cats.length === 0 && <li className="ac-empty">Nicio industrie.</li>}
-          </ul>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -468,46 +427,23 @@ function Songs({ a, rules }: { a: Artist; rules: Rules }) {
     return t;
   }, [rules.songs, cats]);
 
+  const paging = useSongPaging(rules.songs, id);
+
   return (
     <section className="ac-songs" aria-label="Piesele tale">
       <h2 className="ac-h2">Piesele tale</h2>
       <div className="ac-grid">
-        <nav className="ac-songlist" aria-label="Piese">
-          <button
-            type="button"
-            className={id === "all" ? "ac-songcard ac-songcard--all option is-on" : "ac-songcard ac-songcard--all option"}
-            aria-current={id === "all" ? "true" : undefined}
-            onClick={() => setId("all")}
-          >
-            <span className="ac-songcard-top">
-              <span className="ac-song">Toate piesele</span>
-              <span className="ac-songcard-price">{rules.songs.length} piese</span>
-            </span>
-            <Meter c={total} />
-            <span className="ac-muted">Regulile de bază pentru tot catalogul</span>
-          </button>
-          {rules.songs.map((s) => {
-            const c = countModes(s, cats);
-            return (
-              <button
-                key={s.song_id}
-                type="button"
-                className={s.song_id === id ? "ac-songcard option is-on" : "ac-songcard option"}
-                aria-current={s.song_id === id ? "true" : undefined}
-                onClick={() => setId(s.song_id)}
-              >
-                <span className="ac-songcard-top">
-                  <span className="ac-song">{s.title}</span>
-                  {s.price.base !== null && <span className="ac-songcard-price">{fmtMoney(s.price.base, s.price.currency)}</span>}
-                </span>
-                <Meter c={c} />
-                <span className="ac-muted">
-                  {c.approval} cu acord · {c.refused} niciodată
-                </span>
-              </button>
-            );
-          })}
-        </nav>
+        <SongList
+          page={paging.page}
+          query={paging.query}
+          onQuery={paging.setQuery}
+          onPage={paging.go}
+          selected={id}
+          onSelect={setId}
+          cats={cats}
+          allCount={rules.songs.length}
+          allMeter={total}
+        />
 
         <section className="ac-detail pane" aria-label={song ? `Regulile piesei ${song.title}` : "Regulile pentru toate piesele"}>
           <div className="ac-detail-head">
@@ -530,9 +466,9 @@ function Songs({ a, rules }: { a: Artist; rules: Rules }) {
           </div>
 
           {song ? (
-            <Lanes label={song.title} cats={cats} modeOf={(c) => song.categories[c] ?? "auto"} onMove={(c, m) => void a.setMode(song, c, m)} />
+            <Board scope={song.song_id} label={song.title} cats={cats} modeOf={(c) => song.categories[c] ?? "auto"} onMove={(c, m) => a.moveSong(song, c, m)} />
           ) : (
-            <Lanes label="toate piesele" cats={cats} modeOf={(c) => modeForAll(rules.songs, c)} onMove={(c, m) => void a.setAll(c, m)} />
+            <Board scope="all" label="toate piesele" cats={cats} modeOf={(c) => modeForAll(rules.songs, c)} onMove={(c, m) => a.moveAll(c, m)} />
           )}
 
           {song && (
@@ -554,7 +490,11 @@ function Songs({ a, rules }: { a: Artist; rules: Rules }) {
 
 export default function ArtistConsole() {
   const mock = useMemo(readMockFlag, []);
-  const source = useMemo<ArtistSource>(() => (mock ? createArtistMockSource() : artistApiSource), [mock]);
+  const source = useMemo<ArtistSource>(() => {
+    if (!mock) return artistApiSource;
+    const example = createArtistMockSource();
+    return readParam("mockfail") === "1" ? failingMoves(example) : example;
+  }, [mock]);
   const a = useArtist(source);
 
   return (
@@ -596,7 +536,11 @@ export default function ArtistConsole() {
         </p>
       )}
 
-      <p className="ac-toast" role="status" aria-live="polite">
+      {/* the line people see pops in and out; the one screen readers hear stays in the page so every change is read */}
+      <p className="ac-toast" aria-hidden="true">
+        {a.toast}
+      </p>
+      <p className="visually-hidden" role="status" aria-live="polite">
         {a.toast}
       </p>
     </main>
