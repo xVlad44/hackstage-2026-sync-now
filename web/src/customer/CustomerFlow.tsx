@@ -373,6 +373,14 @@ export default function CustomerFlow() {
       if (sc.use) setUse((u) => ({ ...u, ...(sc.use as Partial<SaleUse>) }))
       setSceneLoading(false)
       void start(sceneSource(sc, who), who)
+      // The scene runs once: drop ?scene from the address so a reload opens the start screen.
+      try {
+        const u = new URL(window.location.href)
+        u.searchParams.delete('scene')
+        window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash)
+      } catch {
+        // The address stays as it is.
+      }
     })()
   }, [loadAccounts, chooseAccount, start])
 
