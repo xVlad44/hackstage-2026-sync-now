@@ -256,7 +256,16 @@ def song_offer(entry: dict, analysis: dict) -> dict:
         "mode": feats.get("mode"),
         "brightness": round(float(brightness), 2) if brightness is not None else None,
         "tier": entry.get("tier"),
+        **(analysis.get("_notes") or {}),  # language, genre, lyric_mood, theme, flags: only the ones present
     }
+
+
+def add_ranks(offers: list[dict]) -> None:
+    """energy_rank and tempo_rank as "n of N" (1 = highest) over the songs on offer: the raw values are bunched."""
+    total = len(offers)
+    for key, field in (("energy", "energy_rank"), ("tempo_bpm", "tempo_rank")):
+        for o in offers:
+            o[field] = f"{1 + sum(1 for other in offers if other[key] > o[key])} of {total}"
 
 
 def _pick_frames(clip_path: str | None, info: dict | None, deadline: float) -> tuple[list[bytes], str | None]:
@@ -318,6 +327,7 @@ def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = 
     cap = pick_timeout_s() if timeout is None else float(timeout)
     deadline = t0 + cap
     offers = [song_offer(entry, analysis) for entry, analysis in offered]
+    add_ranks(offers)
     random.shuffle(offers)
     offered_ids = {o["song_id"] for o in offers}
     recent_ids = [sid for sid in dict.fromkeys(recent or []) if sid in offered_ids]

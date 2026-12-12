@@ -82,6 +82,8 @@ def fetch(song: dict) -> dict | None:
             "basis": "HACKSTAGE rules Art. 9.1, official channel; event use only; delete after the event"}
     if song.get("tempo_hint"):
         meta["tempo_hint"] = song["tempo_hint"]
+    if song.get("notes"):
+        meta["notes"] = song["notes"]
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     return meta
 

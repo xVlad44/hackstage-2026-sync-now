@@ -8,195 +8,509 @@
       "song_id": "aici",
       "video_id": "5_OntnWzotQ",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": "pop",
+        "lyric_mood": [
+          "nostalgic",
+          "afectuos",
+          "reconfortant"
+        ],
+        "theme": "despre familie, cei dragi și dorul care îi ține aproape peste distanță",
+        "flags": [],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "up",
       "video_id": "A7hJdEkGVO0",
       "tier": "hit",
       "rights": "clear",
-      "tempo_hint": 98
+      "tempo_hint": 98,
+      "notes": {
+        "language": "en",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "of-corso",
       "video_id": "nhZDk3W36Pc",
       "tier": "new_release",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": null,
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "victima",
       "video_id": "aJcZm-740xQ",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [
+          "amar",
+          "melancolic",
+          "întunecat"
+        ],
+        "theme": "despre o despărțire după cinci ani, cu vină, insomnie, pastile și beții",
+        "flags": [
+          "alcohol",
+          "drugs"
+        ],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "de-dragul-tau",
       "video_id": "jLznjejjR-w",
       "tier": "new_release",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "amor",
       "video_id": "x6tTqb3zX2Y",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [
+          "romantic",
+          "senzual",
+          "pasional"
+        ],
+        "theme": "despre o iubire pasională regăsită și visul de a face o familie",
+        "flags": [],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "a-mea",
       "video_id": "-pRSTfs8Kbo",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": "pop",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "back-on-sunday",
       "video_id": "NNz4RSh1HqA",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "pune-ma-la-loc",
       "video_id": "6kAsvZk4CI0",
       "tier": "catalogue",
-      "rights": "to_check"
+      "rights": "to_check",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "pentru-totdeauna",
       "video_id": "afy46uoBEYg",
       "tier": "catalogue",
-      "rights": "to_check"
+      "rights": "to_check",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "back-to-me",
       "video_id": "l7Cty2HRCUk",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "call-the-police",
       "video_id": "Ww1fR5OeWZo",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": "pop, dance",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "retrograd",
       "video_id": "C10v_ScTrT4",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": "pop",
+        "lyric_mood": [
+          "melancolic",
+          "trist",
+          "resemnat"
+        ],
+        "theme": "despre o despărțire în care iubitul pleacă la alta și rămân lacrimile",
+        "flags": [],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "ruleta",
       "video_id": "E3uarNEXeBc",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": null,
+        "genre": "dance",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "4-camere",
       "video_id": "PxY5-cNscDk",
       "tier": "hit",
       "rights": "clear",
-      "tempo_hint": 138
+      "tempo_hint": 138,
+      "notes": {
+        "language": "ro",
+        "genre": "pop",
+        "lyric_mood": [
+          "romantic",
+          "melancolic",
+          "obsesiv"
+        ],
+        "theme": "despre o iubire obsesivă, greu de scos din minte, cu un gust amar",
+        "flags": [],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "tell-me-who",
       "video_id": "q7LzhZylLnk",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "yalla",
       "video_id": "Yqz_Pks0sE8",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": null,
+        "genre": "pop, dance",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "get-up-and-dance",
       "video_id": "5G0q8bgL7mw",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": "pop, dance",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "adrenalina",
       "video_id": "6psn9QFiTyk",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "es+en",
+        "genre": "pop, dance",
+        "lyric_mood": [
+          "petrecere",
+          "senzual",
+          "dezlănțuit"
+        ],
+        "theme": "despre o petrecere la piscină, adrenalină, sex și pierderea controlului",
+        "flags": [
+          "sexual"
+        ],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "summer-in-december",
       "video_id": "9MwPdak8RbI",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": "pop, dance",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "say-it-with-your-body",
       "video_id": "h3kRIxLruDs",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": "dance",
+        "lyric_mood": [
+          "senzual",
+          "seducător",
+          "pasional"
+        ],
+        "theme": "despre atracție fizică și dorință exprimată prin corp, fără cuvinte",
+        "flags": [
+          "sexual"
+        ],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "milk-and-honey",
       "video_id": "tGEBNY0V55E",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": "dance",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "no-sleep",
       "video_id": "lT7x6zodw2k",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "shake-it",
       "video_id": "jTqoGwJ-08k",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": "pop",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "all-i-need",
       "video_id": "RbZEBeLgxYM",
       "tier": "catalogue",
-      "rights": "to_check"
+      "rights": "to_check",
+      "notes": {
+        "language": "en",
+        "genre": "pop, dance",
+        "lyric_mood": [
+          "romantic",
+          "îndrăgostit",
+          "optimist"
+        ],
+        "theme": "despre nevoia de iubire și de persoana iubită alături",
+        "flags": [],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "nu-sunt",
       "video_id": "JOZdYD-fp0M",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": "pop, dance",
+        "lyric_mood": [
+          "rănit",
+          "revoltat",
+          "amar",
+          "hotărât"
+        ],
+        "theme": "despre o despărțire amară de un iubit mincinos care n-a meritat-o",
+        "flags": [
+          "alcohol"
+        ],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "traieste-frumos",
       "video_id": "Cl0Btooz0t4",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "awella",
       "video_id": "se7CaJgYJnk",
       "tier": "new_release",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "es",
+        "genre": "pop, dance",
+        "lyric_mood": [
+          "jucăuș",
+          "romantic",
+          "pasional"
+        ],
+        "theme": "despre o îndrăgostită care vrea să danseze toată ziua cu iubitul ei",
+        "flags": [],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "dragostea-nu-se-stinge",
       "video_id": "_skMTKksVGo",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": "pop, hip hop",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "linistea",
       "video_id": "Dd0Dn3avJ3k",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": "pop, dance",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "pana-vom-imbatrani",
       "video_id": "Up2iqvY30Qo",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [
+          "nostalgic",
+          "melancolic",
+          "romantic"
+        ],
+        "theme": "despre o iubire pierdută din copilărie, acum fiecare e cu altcineva",
+        "flags": [],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "zaynah",
       "video_id": "fGwDCd9rKyw",
       "tier": "catalogue",
-      "rights": "to_check"
+      "rights": "to_check",
+      "notes": {
+        "language": "en",
+        "genre": "pop, dance",
+        "lyric_mood": [
+          "romantic",
+          "seducător",
+          "insistent"
+        ],
+        "theme": "despre dorința de a cuceri o fată pe care o vor toți băieții",
+        "flags": [],
+        "basis": "lyrics"
+      }
     }
   ],
   "example_rules": {
@@ -210,5 +524,6 @@
     ],
     "artist_share": 0.2
   },
-  "tempo_hint_note": "tempo_hint is a published tempo found on 12 Dec 2026 (search snippets: karaoke-version.com and chordu.com for Up, songbpm.com for 4 Camere). It only chooses the octave; the tempo itself comes from the audio."
+  "tempo_hint_note": "tempo_hint is a published tempo found on 12 Dec 2026 (search snippets: karaoke-version.com and chordu.com for Up, songbpm.com for 4 Camere). It only chooses the octave; the tempo itself comes from the audio.",
+  "notes_note": "notes are our own short descriptions written on 12 Dec 2026 from each official video's own text (description, credits, lyrics when the page has them); no lyrics are quoted. basis says what a note rests on. Nobody has checked them by ear."
 }

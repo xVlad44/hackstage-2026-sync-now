@@ -403,7 +403,7 @@ def test_pick_request_offers_all_clear_songs_without_rules(made_up, monkeypatch)
     songs = _sent_songs(call)
     assert sorted(s["song_id"] for s in songs) == sorted(s[0] for s in MADE_UP)  # every clear song, no "to_check"
     assert set(songs[0]) == {"song_id", "title", "artist", "tempo_bpm", "energy", "moods", "mode", "brightness",
-                             "tier"}
+                             "tier", "energy_rank", "tempo_rank"}  # no notes written for these songs
     for banned in ("refused", "rules", "artist_share", "betting", "tobacco"):
         assert banned not in text  # refusals happen at the licence step, never in the pick
     assert [b for b in call["content"] if b["type"] == "image"] == []  # no clip: no frames
@@ -686,3 +686,69 @@ def test_customer_kind_label_sent_to_the_model(made_up, monkeypatch, kind, line)
     fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Bun."))))
     m.match(brief="pizza", customer_kind=kind)
     assert line in _sent_text(fake.calls[0])
+
+
+# ------------------------------------------------------------------------------------- the label's notes
+
+def _notes(root: Path, sid: str, notes) -> None:
+    (root / "songs" / sid / "meta.json").write_text(json.dumps({"song_id": sid, "title": sid, "notes": notes}),
+                                                    encoding="utf-8")
+
+
+def test_notes_reach_the_request_and_empty_ones_are_left_out(made_up, monkeypatch):
+    _notes(made_up, "zeu", {"language": "ro", "genre": "pop", "lyric_mood": ["melancolic", ""],
+                            "theme": "despre o despărțire", "flags": ["explicit_language", "unknown-flag"],
+                            "basis": "lyrics"})
+    _notes(made_up, "ras", {"language": None, "genre": "", "lyric_mood": [], "theme": None, "flags": []})
+    (made_up / "songs" / "vis" / "meta.json").write_text("{not json", encoding="utf-8")
+    _notes(made_up, "tare", "a string, not an object")
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("vis", 0.8, "Bun."))))
+    res = m.match(brief="pizza")
+    sent = {song["song_id"]: song for song in _sent_songs(fake.calls[0])}
+    assert {k: sent["zeu"][k] for k in ("language", "genre", "lyric_mood", "theme", "flags")} == {
+        "language": "ro", "genre": "pop", "lyric_mood": ["melancolic"], "theme": "despre o despărțire",
+        "flags": ["explicit_language"]}
+    assert "basis" not in sent["zeu"]
+    for sid in ("ras", "vis", "tare", "acasa"):  # empty, unreadable, malformed and missing notes: no note fields
+        assert not set(sent[sid]) & {"language", "genre", "lyric_mood", "theme", "flags"}, sid
+    assert res["candidates"][0]["song_id"] == "vis"  # a song with broken notes still works
+    assert "Use the notes." in fake.calls[0]["system"] and "Never quote lyrics." in fake.calls[0]["system"]
+
+
+def test_ranks_say_where_a_song_stands(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Bun."))))
+    m.match(brief="pizza")
+    sent = {song["song_id"]: song for song in _sent_songs(fake.calls[0])}
+    n = len(MADE_UP)
+    assert sent["zeu"]["tempo_rank"] == f"1 of {n}" and sent["zeu"]["energy_rank"] == f"1 of {n}"
+    assert sent["acasa"]["tempo_rank"] == f"{n} of {n}" and sent["acasa"]["energy_rank"] == f"{n} of {n}"
+    assert sent["tare"]["energy_rank"] == f"2 of {n}"  # 0.72, below zeu's 0.77
+
+
+def test_flagged_songs_never_go_to_kids_in_the_feature_ranking(made_up, no_model):
+    before = [c["song_id"] for c in m.match(brief="black friday", category="kids")["candidates"]]
+    assert "zeu" in before
+    _notes(made_up, "zeu", {"flags": ["violence"]})
+    after = [c["song_id"] for c in m.match(brief="black friday", category="kids")["candidates"]]
+    assert "zeu" not in after and len(after) == 3
+    assert "zeu" in [c["song_id"] for c in m.match(brief="black friday")["candidates"]]  # other briefs keep it
+
+
+def test_flagged_songs_rank_lower_for_coffee(made_up, no_model):
+    plain = {c["song_id"]: c["score"] for c in m.match(brief="black friday", category="coffee")["candidates"]}
+    order = list(plain)
+    _notes(made_up, order[0], {"flags": ["alcohol"]})
+    flagged = m.match(brief="black friday", category="coffee")["candidates"]
+    ids = [c["song_id"] for c in flagged]
+    assert ids[0] != order[0]
+    if order[0] in ids:
+        assert {c["song_id"]: c["score"] for c in flagged}[order[0]] == round(plain[order[0]] - m.FLAG_PENALTY, 2)
+
+
+def test_flagged_model_pick_is_dropped_for_kids(made_up, monkeypatch):
+    _notes(made_up, "zeu", {"flags": ["sexual"]})
+    _cli_backend(monkeypatch, FakeCli(_answer(("zeu", 0.9, "Rapidă."), ("ras", 0.7, "Veselă."))))
+    res = m.match(brief="jucării", category="kids")
+    ids = [c["song_id"] for c in res["candidates"]]
+    assert "zeu" not in ids and ids[0] == "ras" and len(ids) == 3
+    assert [x["song_id"] for x in res["explain"]["songs"]] == ["ras"]

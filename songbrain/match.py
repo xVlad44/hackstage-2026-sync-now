@@ -197,8 +197,49 @@ def load_clear_songs() -> list[tuple[dict, dict]]:
             log.warning("skipping %s: unreadable analysis (%s)", sid, exc)
             continue
         analysis.setdefault("song_id", sid)
+        analysis["_notes"] = load_notes(sid)
         out.append((entry, analysis))
     return out
+
+
+# The label's notes on a song (songs/<id>/meta.json, "notes"), written from the official video's own text.
+NOTE_FLAGS = ("explicit_language", "sexual", "alcohol", "drugs", "violence")
+FLAG_EXCLUDED_CATEGORIES = {"kids"}  # a flagged song is never offered for these
+FLAG_PENALTY_CATEGORIES = {"finance", "telecom", "food", "coffee"}  # ... and ranks lower for these
+FLAG_PENALTY = 0.15
+
+
+def _short(value: Any, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    return text[:limit] if text else None
+
+
+def load_notes(song_id: str) -> dict:
+    """{"language", "genre", "lyric_mood", "theme", "flags"} with the empty ones left out; {} when meta.json or its
+    "notes" is missing or malformed. Only the notes are read; nothing else in meta.json is used."""
+    try:
+        meta = _read_json(data_dir() / "songs" / song_id / "meta.json")
+    except (OSError, ValueError):
+        return {}
+    raw = meta.get("notes") if isinstance(meta, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    moods = raw.get("lyric_mood")
+    flags = raw.get("flags")
+    notes = {
+        "language": _short(raw.get("language"), 12),
+        "genre": _short(raw.get("genre"), 30),
+        "lyric_mood": [m for m in (_short(x, 30) for x in moods) if m][:5] if isinstance(moods, list) else [],
+        "theme": _short(raw.get("theme"), 160),
+        "flags": [f for f in dict.fromkeys(flags) if f in NOTE_FLAGS] if isinstance(flags, list) else [],
+    }
+    return {k: v for k, v in notes.items() if v}
+
+
+def song_flags(analysis: dict) -> list[str]:
+    return list((analysis.get("_notes") or {}).get("flags") or [])
 
 
 # ------------------------------------------------------------------------------------------------------------- wanted
@@ -575,15 +616,23 @@ def spread_by_tempo(scored: list[dict], k: int = MAX_CANDIDATES) -> list[dict]:
     return chosen + rest
 
 
-def rank(songs: list[tuple[dict, dict]], want: dict, recent: list[str] | None = None) -> tuple[list[dict], bool]:
+def rank(songs: list[tuple[dict, dict]], want: dict, recent: list[str] | None = None,
+         category: str | None = None) -> tuple[list[dict], bool]:
     """The feature ranking, best first, and whether it rests on a cue (False: the stated default). Songs in
-    `recent` (shown to the last customers) are ordered as if they scored RECENT_PENALTY less."""
+    `recent` (shown to the last customers) are ordered as if they scored RECENT_PENALTY less. Songs the notes flag
+    (explicit language, sex, alcohol, drugs, violence) are left out for `category` kids and score FLAG_PENALTY less
+    for finance, telecom, food and coffee."""
     shown = set(recent or [])
     signal = has_signal(want)
     scored = []
     for e, a in songs:
+        flagged = bool(song_flags(a))
+        if flagged and category in FLAG_EXCLUDED_CATEGORIES:
+            continue
         # No cue: report a modest score (0.3..0.7); the default says little about fit.
         score = score_song(a, want) if signal else 0.3 + 0.4 * default_score(e, a)
+        if flagged and category in FLAG_PENALTY_CATEGORIES:
+            score = max(0.0, score - FLAG_PENALTY)
         order = score - (RECENT_PENALTY if a["song_id"] in shown else 0.0)
         scored.append({"entry": e, "analysis": a, "score": score, "order": order})
     if signal:
@@ -727,7 +776,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     songs = load_clear_songs()
     if not songs:
         return finish({"candidates": []}, by_words)
-    ranked, signal = rank(songs, want, recent)
+    ranked, signal = rank(songs, want, recent, req_id or by_words["id"])
 
     if clip_length:
         target = float(clip_length)
@@ -755,8 +804,15 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
         return finish({"candidates": candidates, "explain": explain_rec}, by_words)
 
     by_id = {a["song_id"]: a for _, a in songs}
+    # The model's reading counts only when it had something to read: frames or a brief.
+    found = outcome.get("category")
+    detected = (_model_detection(found, labels) if isinstance(found, dict) and (outcome.get("saw_frames") or brief)
+                else by_words)
+    picks = outcome["picks"][:MAX_CANDIDATES]
+    if (req_id or detected.get("id")) in FLAG_EXCLUDED_CATEGORIES:  # the prompt says so too; this makes it certain
+        picks = [p for p in picks if not song_flags(by_id[p["song_id"]])]
     candidates = []
-    for p in outcome["picks"][:MAX_CANDIDATES]:
+    for p in picks:
         a = by_id[p["song_id"]]
         candidates.append({"song_id": p["song_id"], "score": round(_clamp(float(p["fit"])), 2),
                            "reasons": [p["reason"], tempo_reason(a, want, info)], "cut": cut_for(a, target)})
@@ -768,11 +824,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
             candidates.append(_feature_candidate(s, want, info, target, signal, FILL_REASON))
     explain_rec.update(status="done", source="model",
                        songs=[{"song_id": p["song_id"], "fit": round(float(p["fit"]), 2), "reason": p["reason"]}
-                              for p in outcome["picks"][:MAX_CANDIDATES]])
-    # The model's reading counts only when it had something to read: frames or a brief.
-    found = outcome.get("category")
-    detected = (_model_detection(found, labels) if isinstance(found, dict) and (outcome.get("saw_frames") or brief)
-                else by_words)
+                              for p in picks])
     return finish({"candidates": candidates, "explain": explain_rec}, detected)
 
 
