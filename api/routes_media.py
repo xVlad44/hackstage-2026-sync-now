@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.datastructures import UploadFile
 
+from api import pins
 from api.jobs import SeatUnavailable, call_seat, explains, load_seat, media_url, recent_songs, store
 from common.paths import data_dir, to_abs, to_rel
 
@@ -169,13 +170,39 @@ def customer_kind_id(kind: str | None) -> str:
 NO_DETECTION = {"id": None, "label": None, "source": None, "confidence": None, "why": None}
 
 
+def pinned_match(brief: str | None, clip_path: str | None, clip_length: float | None, category: str | None,
+                 categories: list[dict]) -> dict | None:
+    """The replayed result when this exact scenario has a pin (api/pins.py), else None. Never fails a request: any
+    error while reading or replaying a pin means the live pick answers."""
+    try:
+        pin = pins.lookup(brief, clip_path, category)
+        if pin is None:
+            return None
+        result = pins.replay(pin, brief, clip_path, clip_length, categories)
+        if result is None:
+            logging.getLogger("sync_now.api").warning("pin %s ignored: none of its songs is still on offer",
+                                                      pin.get("key"))
+        return result
+    except Exception:  # noqa: BLE001  a pin is a shortcut; the live pick is always there behind it
+        logging.getLogger("sync_now.api").warning("pin lookup failed; picking live", exc_info=True)
+        return None
+
+
 def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip_length: float | None,
               category: str | None = None) -> dict:
     """Call the matcher with the category list and the songs shown by the last calls (`recent`), then remember
-    this call's songs. The result always holds "detected_category" and "category_used"."""
+    this call's songs. The result always holds "detected_category", "category_used" and "pinned".
+
+    When the request's scenario has a pin (same brief normalised, same clip bytes, same category sent), the pin is
+    replayed instead: no model call, no `recent` in or out."""
     started = time.time()
     categories = all_categories()
     category = known_category(category, categories)
+    replayed = pinned_match(brief, clip_path, clip_length, category, categories)
+    if replayed is not None:
+        log_match(brief, clip_path, customer_kind, category, [], replayed, time.time() - started,
+                  pin_key=replayed["explain"].get("pin_key"))
+        return replayed
     kwargs: dict[str, Any] = {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind,
                               "clip_length": clip_length}
     if category:
@@ -192,14 +219,16 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
     if not isinstance(result.get("detected_category"), dict):
         result["detected_category"] = dict(NO_DETECTION)
     result.setdefault("category_used", category or result["detected_category"].get("id"))
+    result["pinned"] = False
     log_match(brief, clip_path, customer_kind, category, recent, result, time.time() - started)
     return result
 
 
 def log_match(brief: str | None, clip_path: str | None, customer_kind: str, category: str | None,
-              recent: list[str], result: dict, elapsed: float) -> None:
+              recent: list[str], result: dict, elapsed: float, pin_key: str | None = None) -> None:
     """One line per pick in data/logs/match.jsonl (local only, like everything under data/), so a pick someone
-    calls wrong can be traced: what was asked, who picked, what came back. Never fails a request."""
+    calls wrong can be traced: what was asked, who picked, what came back. Never fails a request.
+    `picked_by` is "model", "features" or "pin" (then `pin_key` names the pin). tools/demo_pin.py pins a line."""
     try:
         explain = result.get("explain") if isinstance(result.get("explain"), dict) else {}
         line = {
@@ -208,8 +237,8 @@ def log_match(brief: str | None, clip_path: str | None, customer_kind: str, cate
             "category_used": result.get("category_used"), "detected_category": result.get("detected_category"),
             "picked_by": explain.get("source") or "features", "backend": explain.get("backend"),
             "saw_frames": explain.get("saw_frames"), "clip_summary": explain.get("clip_summary"),
-            "note": explain.get("note"), "recent": recent,
-            "candidates": [{"song_id": c.get("song_id"), "score": c.get("score"),
+            "note": explain.get("note"), "recent": recent, "pin_key": pin_key,
+            "candidates":[{"song_id": c.get("song_id"), "score": c.get("score"),
                             "reason": (c.get("reasons") or [None])[0]}
                            for c in result["candidates"] if isinstance(c, dict)],
         }

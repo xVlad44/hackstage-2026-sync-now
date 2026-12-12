@@ -103,6 +103,12 @@ sent, else the detected one, else null). `source` is `model` when the model told
 in the same call that picks the songs, `words` when only the brief's words decided, null when nothing could be
 told: then the customer chooses. The customer can always correct it.
 
+**Pins.** A rehearsed scenario can be pinned (`tools/demo_pin.py`, `docs/demo-pins.md`): the same brief, the
+same clip bytes and the same category sent then replay the saved songs, scores and reasons without a model call,
+with CutSpecs cut fresh. The result carries `"pinned": true` (false otherwise) and its explain record has source
+`pin`. A pinned pick is a saved earlier run; no screen may say it was computed just now. Every pick is logged to
+`data/logs/match.jsonl` (local only) with `picked_by` (`model`, `features` or `pin`) and, for a pin, `pin_key`.
+
 **Who picks.** When a model is configured (`SYNC_NOW_LLM`), the model picks up to three songs from every song on
 offer, from the brief, the brand category chosen on the start screen (`category` in the request body), what it sees
 in the clip, and each song's title, tempo, energy and moods. The artists' rules are not used for picking: a refusal

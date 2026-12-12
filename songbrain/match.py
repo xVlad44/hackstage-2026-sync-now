@@ -828,6 +828,68 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     return finish({"candidates": candidates, "explain": explain_rec}, detected)
 
 
+def candidates_from_picks(picks: list[dict], brief: str | None = None, clip_path: str | None = None,
+                          clip_length: float | None = None, category: str | None = None,
+                          categories: list[dict] | None = None, detected_category: str | None = None,
+                          fill_reason: str = FILL_REASON) -> dict:
+    """Candidates for picks chosen earlier (a saved pick replayed; no model is asked), built the way match() builds
+    a model pick: score = the pick's fit, reasons = [its reason, the tempo reason], a CutSpec from cut_for for this
+    clip's length. `picks` are [{"song_id", "fit", "reason"}], best first. A pick no longer on offer (not clear, no
+    analysis, flagged while the category is kids, repeated) is dropped; the list is then filled from the feature
+    ranking, with no `recent`, each filler ending with `fill_reason`. `detected_category` is the category id
+    detected when the picks were made. Returns {"candidates", "kept": the picks used, as given}."""
+    brief = (brief or "").strip() or None
+    labels = _labels(categories)
+    req_id, req_text = resolve_category((category or "").strip() or None, categories)
+    by_words = _words_detection(brief, labels)
+    info = None
+    if clip_path:
+        clip_abs = to_abs(clip_path)
+        if not clip_abs.exists():
+            raise FileNotFoundError(f"clip not found: {clip_path}")
+        info = clip_info(clip_abs)
+    # The same wanted tempo, energy and moods as match() computes for this request.
+    rank_text = req_text
+    if not rank_text and by_words["id"]:
+        rank_text = f"{by_words['label'] or ''} {by_words['id'].replace('_', ' ')}".strip()
+    from_brief = wanted_from_brief(brief)
+    if not from_brief["hits"] and rank_text:
+        from_category = wanted_from_brief(rank_text)
+        if from_category["hits"]:
+            from_brief = {**from_category, "source": "category"}
+    want = combine(from_brief, wanted_from_clip(info) if info else None)
+    songs = load_clear_songs()
+    ranked, signal = rank(songs, want, None, req_id or by_words["id"])
+    if clip_length:
+        target = float(clip_length)
+    elif info and info.get("duration"):
+        target = float(info["duration"])
+    else:
+        target = DEFAULT_LENGTH
+    by_id = {a["song_id"]: a for _, a in songs}
+    kids = (req_id or detected_category) in FLAG_EXCLUDED_CATEGORIES
+    kept: list[dict] = []
+    candidates: list[dict] = []
+    for p in picks:
+        sid = p.get("song_id") if isinstance(p, dict) else None
+        a = by_id.get(sid)
+        if len(kept) >= MAX_CANDIDATES or a is None or sid in {c["song_id"] for c in candidates}:
+            continue
+        if kids and song_flags(a):
+            continue
+        reasons = [r for r in (p.get("reason"), tempo_reason(a, want, info)) if isinstance(r, str) and r]
+        candidates.append({"song_id": sid, "score": round(_clamp(float(p.get("fit") or 0.0)), 2),
+                           "reasons": list(dict.fromkeys(reasons)), "cut": cut_for(a, target)})
+        kept.append(p)
+    taken = {c["song_id"] for c in candidates}
+    for s in ranked:
+        if len(candidates) >= MAX_CANDIDATES:
+            break
+        if s["analysis"]["song_id"] not in taken:
+            candidates.append(_feature_candidate(s, want, info, target, signal, fill_reason))
+    return {"candidates": candidates, "kept": kept}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m songbrain.match", description=__doc__.splitlines()[0])
     parser.add_argument("--brief", help="the brief, Romanian or English")

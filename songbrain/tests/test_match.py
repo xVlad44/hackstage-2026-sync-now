@@ -433,6 +433,29 @@ def test_fewer_than_three_picks_are_filled_from_features(made_up, monkeypatch):
     assert res["explain"]["status"] == "done" and len(res["explain"]["songs"]) == 1
 
 
+def test_candidates_from_picks_builds_like_a_model_pick_without_asking(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Nu trebuie întrebat."))))
+    picks = [{"song_id": "zeu", "fit": 0.91, "reason": "Salvată: rapidă."},
+             {"song_id": "zzz-unchecked", "fit": 0.9, "reason": "Nu mai e oferită."},
+             {"song_id": "nu-exista", "fit": 0.8, "reason": "Inventată."},
+             {"song_id": "tare", "fit": 0.74, "reason": "Salvată: caldă."}]
+    out = m.candidates_from_picks(picks, brief="black friday macbooks", clip_length=7.5, category="Tehnologie")
+    assert fake.calls == []  # no model call
+    assert [p["song_id"] for p in out["kept"]] == ["zeu", "tare"]
+    cands = out["candidates"]
+    ids = [c["song_id"] for c in cands]
+    assert ids[:2] == ["zeu", "tare"] and len(ids) == 3 and len(set(ids)) == 3
+    assert "zzz-unchecked" not in ids and "nu-exista" not in ids
+    first = cands[0]
+    assert first["score"] == 0.91 and first["reasons"][0] == "Salvată: rapidă."
+    assert first["reasons"][1].startswith("Tempo 146") and len(first["reasons"]) == 2
+    assert first["cut"]["song_id"] == "zeu" and first["cut"]["length"] == 7.5  # cut for this clip's length
+    assert cands[2]["reasons"][-1] == m.FILL_REASON  # the default filler line
+    custom = m.candidates_from_picks(picks[:1], brief="x", fill_reason="Completează.")
+    assert all(c["reasons"][-1] == "Completează." for c in custom["candidates"][1:])
+    assert m.candidates_from_picks([{"song_id": "nu-exista", "fit": 1, "reason": "x"}])["kept"] == []
+
+
 def test_pick_timeout_falls_back_within_the_cap(made_up, monkeypatch):
     monkeypatch.setenv("SYNC_NOW_PICK_TIMEOUT", "0.6")
     _cli_backend(monkeypatch, FakeCli(_answer(("zeu", 0.9, "x")), delay=3.0))
