@@ -1,4 +1,5 @@
-// The pointer layer (design lead, 12 Dec): a soft light follows the mouse over the page, the glass under it catches
+// The pointer layer (design lead, 12 Dec): a soft light follows the mouse over the background (never over a
+// component: it fades out on a card, a button, a field or a table), the glass under the pointer catches
 // that light where the pointer is, cards lean toward it and the main buttons are pulled a little toward it.
 // Mouse and trackpad only (hover + fine pointer), nothing under prefers-reduced-motion. The looks are in
 // interact.css; this file only writes CSS variables (--mx/--my, --rx/--ry, --tx/--ty) on the element under the
@@ -10,6 +11,26 @@ const PULL = '.btn-primary, .appbar-link, .appbar-brand'
 
 function clear(el: HTMLElement, ...props: string[]) {
   for (const p of props) el.style.removeProperty(p)
+}
+
+const INTERACTIVE = 'a[href], button, input, textarea, select, label, summary, video, [role="button"], [role="radio"]'
+const CLEAR = new Set(['rgba(0, 0, 0, 0)', 'transparent'])
+
+/** True when the pointer is on a component: something you can use, or a surface with its own fill, glass or
+ *  frame. Walks up from the element under the pointer (through shadow roots) and stops at the page. Text that
+ *  sits on the background, and a heading painted with background-clip: text, count as background. */
+function onComponent(start: Element | null): boolean {
+  let n: Element | null = start
+  while (n && n !== document.body && n !== document.documentElement) {
+    if (n.matches(INTERACTIVE)) return true
+    const cs = getComputedStyle(n)
+    const clipText = cs.backgroundClip === 'text' || cs.getPropertyValue('-webkit-background-clip') === 'text'
+    if (!clipText && (!CLEAR.has(cs.backgroundColor) || cs.backgroundImage !== 'none')) return true
+    if (cs.backdropFilter && cs.backdropFilter !== 'none') return true
+    if (parseFloat(cs.borderTopWidth) > 0 && parseFloat(cs.borderLeftWidth) > 0 && cs.borderTopStyle !== 'none') return true
+    n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host ?? null)
+  }
+  return false
 }
 
 export function installPointer(): void {
@@ -26,6 +47,9 @@ export function installPointer(): void {
   let tilted: HTMLElement | null = null
   let pulled: HTMLElement | null = null
   let last: PointerEvent | null = null
+  let under: Element | null = null // the element really under the pointer, inside a shadow root too
+  let lastTarget: Element | null = null
+  let onBackground = true
   let frame = 0
 
   const paint = () => {
@@ -33,8 +57,12 @@ export function installPointer(): void {
     const e = last
     if (!e) return
     glow.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`
-    glow.classList.add('is-on')
     const target = e.target instanceof Element ? e.target : null
+    if (under !== lastTarget) {
+      lastTarget = under
+      onBackground = !onComponent(under)
+    }
+    glow.classList.toggle('is-on', onBackground)
 
     // the light on every glass surface under the pointer: a chip and the pane that holds it
     const now: HTMLElement[] = []
@@ -82,6 +110,26 @@ export function installPointer(): void {
     (e) => {
       if (e.pointerType !== 'mouse') return
       last = e
+      // composedPath is only filled while the event is being dispatched: read it here, not in paint
+      const first = e.composedPath()[0]
+      under = first instanceof Element ? first : e.target instanceof Element ? e.target : null
+      if (!frame) frame = requestAnimationFrame(paint)
+    },
+    { passive: true },
+  )
+
+  // a scroll moves the page under a still pointer: look again at what is under it
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (!last) return
+      let hit = document.elementFromPoint(last.clientX, last.clientY)
+      while (hit?.shadowRoot) {
+        const inner = hit.shadowRoot.elementFromPoint(last.clientX, last.clientY)
+        if (!inner || inner === hit) break
+        hit = inner
+      }
+      under = hit
       if (!frame) frame = requestAnimationFrame(paint)
     },
     { passive: true },
