@@ -4,10 +4,14 @@
 
 [![SYNC NOW: watch the 2-minute film](docs/video/teaser.gif)](https://xvlad44.github.io/hackstage-2026-sync-now/film.html)
 
-**[▶ Watch the 2-minute film](https://xvlad44.github.io/hackstage-2026-sync-now/film.html)** (Romanian, with sound)
-&nbsp;·&nbsp; **[Live build](https://hack.xvlad.dev)** &nbsp;·&nbsp; **[Presentation, PDF](docs/sync-now-prezentare.pdf)**
+Built at HACKSTAGE (Bucharest, 12-13 December 2026), inside the 24 hours. The hand-in is this repository:
 
-Built at HACKSTAGE (Bucharest, 12-13 December 2026), inside the 24 hours.
+| | |
+|---|---|
+| **Film, 2 minutes** | [Watch it with sound](https://xvlad44.github.io/hackstage-2026-sync-now/film.html) (Romanian). The file is [docs/video/sync-now-prezentare.mp4](docs/video/sync-now-prezentare.mp4) |
+| **Presentation** | [docs/sync-now-prezentare.pdf](docs/sync-now-prezentare.pdf), 12 slides, in Romanian |
+| **Live build** | <https://hack.xvlad.dev> on a phone; the label's console at [/console](https://hack.xvlad.dev/console), the artist's at [/console/artist](https://hack.xvlad.dev/console/artist). It runs from the team's laptop, so it answers while the laptop is on at the event |
+| **Description** | The rest of this page |
 
 A brand films its product on a phone. A hit from the label's catalogue comes back cut on a musical phrase, with the
 clip edited on its beats, a price and a draft licence. The artist decides which categories may use the music. The
