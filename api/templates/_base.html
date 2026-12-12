@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block title %}SYNC NOW{% endblock %}</title>
+<style>
+  :root {
+    --bg: #111312;
+    --panel: #1e2220;
+    --line: #383d39;
+    --ink: #f4f1ea;
+    --muted: #a9a79f;
+    --btn-ink: #141614;
+    --a: #d9682a;
+    --ok: #6fbf8a;
+    --display: "Bricolage Grotesque Variable", system-ui, sans-serif;
+    --body: "Instrument Sans Variable", system-ui, sans-serif;
+    --num: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.4 var(--body);
+  }
+  main {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 24px 20px 40px;
+  }
+  h1 {
+    font: 700 30px/1.1 var(--display);
+    margin: 12px 0 8px;
+    overflow-wrap: anywhere;
+  }
+  h2 {
+    font: 600 13px/1.4 var(--body);
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin: 0 0 8px;
+  }
+  p { margin: 0 0 8px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .num {
+    font-family: var(--num);
+    font-variant-numeric: tabular-nums;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    padding: 2px 12px;
+    border: 1px solid var(--ink);
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .chip::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--ink);
+  }
+  section {
+    border-top: 1px solid var(--line);
+    padding: 14px 0;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: minmax(96px, 34%) 1fr;
+    gap: 6px 12px;
+    margin: 0;
+  }
+  dt { color: var(--muted); font-size: 13px; padding-top: 2px; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  a { color: var(--ink); text-underline-offset: 3px; }
+  a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  {% block style %}{% endblock %}
+  @media print {
+    :root {
+      --bg: #ffffff;
+      --panel: #ffffff;
+      --line: #c9c6bd;
+      --ink: #141614;
+      --muted: #55534d;
+    }
+    body { background: #ffffff; color: #141614; }
+    main { max-width: none; padding: 0; }
+    section { break-inside: avoid; }
+    .no-print { display: none !important; }
+  }
+</style>
+</head>
+<body>
+<main>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

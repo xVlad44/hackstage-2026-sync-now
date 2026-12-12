@@ -1,0 +1,131 @@
+{% extends "_base.html" %}
+{% block title %}Draft {{ s.licence_id }} · SYNC NOW{% endblock %}
+{% block style %}
+  .lead { color: var(--muted); }
+  .price {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+  .price .num {
+    font: 700 30px/1.1 var(--num);
+    font-variant-numeric: tabular-nums;
+  }
+  .tag {
+    font-size: 13px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 2px 10px;
+  }
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    text-align: left;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 0 0 6px;
+  }
+  td { padding: 8px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  th.r, td.r { text-align: right; padding-left: 12px; white-space: nowrap; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin: 0 0 4px; }
+  .credit {
+    margin-top: 10px;
+    padding: 10px 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+  }
+  .qr { display: flex; gap: 14px; align-items: center; }
+  .qr img {
+    width: 112px;
+    height: 112px;
+    border-radius: 6px;
+    background: #ffffff;
+    flex: none;
+  }
+  .disclaimer { font-weight: 600; }
+{% endblock %}
+{% block content %}
+<span class="chip">Draft · exemplu din demo</span>
+<h1>Draft de licență pentru sincronizare</h1>
+<p class="num">{{ s.licence_id }}</p>
+<p class="lead">Emis pe {{ issued }}. Acesta este un draft dintr-o demonstrație SYNC NOW, nu o licență. Nu dă dreptul de a folosi piesa.</p>
+
+<section aria-labelledby="h-cine">
+  <h2 id="h-cine">Cine</h2>
+  <dl>
+    <dt>Brand</dt><dd>{{ s.customer_name }}</dd>
+    <dt>Tip de client</dt><dd>{{ kind_label }}</dd>
+    <dt>Categorie</dt><dd>{{ category_label }}</dd>
+  </dl>
+</section>
+
+<section aria-labelledby="h-piesa">
+  <h2 id="h-piesa">Piesa</h2>
+  <dl>
+    <dt>Titlu</dt><dd>{{ s.song_title }}</dd>
+    <dt>Artist</dt><dd>{{ s.artist or "—" }}</dd>
+    <dt>Cod piesă</dt><dd class="num">{{ s.song_id }}</dd>
+  </dl>
+</section>
+
+<section aria-labelledby="h-folosire">
+  <h2 id="h-folosire">Folosire</h2>
+  <dl>
+    <dt>Platforme</dt><dd>{{ platforms }}</dd>
+    <dt>Difuzare</dt><dd>{{ paid_label }}</dd>
+    <dt>Teritoriu</dt><dd>{{ territory }}</dd>
+    <dt>Clipuri</dt><dd>{{ videos_label }}</dd>
+    <dt>Ofertă</dt><dd>{{ mode_label }}</dd>
+  </dl>
+</section>
+
+<section aria-labelledby="h-perioada">
+  <h2 id="h-perioada">Perioada</h2>
+  <p>{{ term }} <span class="muted">({{ months_label }})</span></p>
+</section>
+
+<section aria-labelledby="h-pret">
+  <h2 id="h-pret">Preț</h2>
+  <div class="price"><span class="num">{{ price }}</span><span class="tag">exemplu</span></div>
+  <p class="muted small">Preț de exemplu, calculat dintr-o grilă de demonstrație. Nu s-a plătit nimic.</p>
+</section>
+
+<section aria-labelledby="h-reguli">
+  <h2 id="h-reguli">Regulile artistului aplicate</h2>
+  <ul>
+    {% for row in rules_rows %}<li>{{ row }}</li>{% endfor %}
+  </ul>
+  {% if s.credit_text %}<div class="credit">{{ s.credit_text }}</div>{% endif %}
+</section>
+
+<section aria-labelledby="h-impartire">
+  <h2 id="h-impartire">Împărțire</h2>
+  <table>
+    <thead><tr><th>Parte</th><th class="r">Cotă</th><th class="r">Sumă, exemplu</th></tr></thead>
+    <tbody>
+      {% for r in split_rows %}
+      <tr><td>{{ r.label }}</td><td class="r num">{{ r.pct }}</td><td class="r num">{{ r.amount }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section aria-labelledby="h-verificare">
+  <h2 id="h-verificare">Verificare</h2>
+  <div class="qr">
+    <img src="{{ qr_url }}" alt="Cod QR către această pagină">
+    <p class="small muted num">{{ page_url }}</p>
+  </div>
+</section>
+
+<section>
+  <p class="disclaimer">Acest document este un draft generat într-o demonstrație. Nu este o licență și nu acordă niciun drept de folosire a piesei.</p>
+</section>
+{% endblock %}
