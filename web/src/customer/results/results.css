@@ -251,12 +251,21 @@
   min-width: 0;
 }
 
-/* the play button fits a narrow video */
+/* the play button fits a narrow video. Its width comes from its own words: "left: 50%" alone leaves it half the
+   frame to shrink into, and on a phone that broke "Continuă cu sunet" inside a word. When the frame is narrower
+   than the words, they wrap between words, never inside one */
 .showcase .rs-frame .player-play {
+  width: max-content;
   max-width: calc(100% - var(--space) * 4);
   padding-inline: calc(var(--space) * 4);
   white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
   text-align: center;
+}
+
+.showcase .rs-frame .player-play svg {
+  flex: none;
 }
 
 .rs-beats {
