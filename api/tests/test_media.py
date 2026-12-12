@@ -748,14 +748,15 @@ def long_video(tmp_path_factory) -> Path:
     return out
 
 
-def test_a_long_clip_is_cut_to_its_first_15_seconds_and_says_so(client, seats, data, long_video):
+def test_a_clip_over_the_limit_is_cut_to_its_first_seconds_and_says_so(client, seats, data, long_video, monkeypatch):
     from api import routes_media as rm
 
-    assert rm.MAX_CLIP_S == 15.0
+    monkeypatch.setattr(rm, "MAX_CLIP_S", 15.0)  # as SYNC_NOW_MAX_CLIP_S=15 would set it
     up = upload(client, long_video).json()
     assert up["duration"] > 20 and up["clip_trimmed_to_s"] == 15.0
+    assert up["clip_length_s"] == 15.0 and up["max_clip_s"] == 15.0
     body = client.post("/api/match", json={"clip_id": up["clip_id"]}).json()
-    assert body["clip_trimmed_to_s"] == 15.0
+    assert body["clip_trimmed_to_s"] == 15.0 and body["max_clip_s"] == 15.0 and body["clip_length_s"] <= 15.05
     call = seats.calls["match"][-1]
     assert call["clip_path"].startswith("clips/trimmed/") and call["clip_length"] <= 15.05
     assert rm.probe_duration(data / call["clip_path"]) <= 15.5
@@ -765,8 +766,60 @@ def test_a_long_clip_is_cut_to_its_first_15_seconds_and_says_so(client, seats, d
     assert {j["clip_path"] for j in jobs} == {call["clip_path"]}  # the renders use the first 15 s
     assert len(list((data / "clips/trimmed").iterdir())) == 1  # made once, reused
     r = client.post("/api/render", json={"clip_id": up["clip_id"], "cut": make_cut("demo-01")}).json()
-    assert r["clip_trimmed_to_s"] == 15.0
+    assert r["clip_trimmed_to_s"] == 15.0 and r["max_clip_s"] == 15.0
     wait_job(client, r["job_id"])
     short = upload(client, data / "clips/preloaded/a_first.mp4").json()
     assert short["clip_trimmed_to_s"] is None
     assert client.post("/api/match", json={"clip_id": short["clip_id"]}).json()["clip_trimmed_to_s"] is None
+
+
+def test_the_clip_limit_is_a_minute_unless_the_environment_says_otherwise(caplog):
+    from api import routes_media as rm
+
+    assert rm.DEFAULT_MAX_CLIP_S == 60.0 and rm.MAX_CLIP_S == rm.clip_limit_from_env()  # read once, one value
+    assert rm.clip_limit_from_env("") == 60.0 and rm.clip_limit_from_env("30") == 30.0
+    assert rm.clip_limit_from_env("5") == 5.0 and rm.clip_limit_from_env("120") == 120.0
+    with caplog.at_level("WARNING", logger="sync_now.api"):
+        for bad in ("abc", "4", "500", "nan", "-10"):
+            assert rm.clip_limit_from_env(bad) == 60.0, bad
+    assert sum("SYNC_NOW_MAX_CLIP_S" in r.getMessage() for r in caplog.records) == 5
+
+
+def test_a_22_second_clip_is_used_whole_and_its_first_montage_renders_first(client, seats, data, long_video,
+                                                                            monkeypatch):
+    from api import routes_media as rm
+
+    monkeypatch.setattr(rm, "MAX_CLIP_S", rm.DEFAULT_MAX_CLIP_S)  # whatever a local .env says
+    events: list[tuple[str, str]] = []
+    lock = threading.Lock()
+
+    def hook(job):
+        with lock:
+            events.append(("start", job["job_id"]))
+        time.sleep(0.15)
+        with lock:
+            events.append(("end", job["job_id"]))
+
+    seats.render_hook = hook
+    up = upload(client, long_video).json()
+    assert up["clip_trimmed_to_s"] is None and up["max_clip_s"] == 60.0 and up["clip_length_s"] > 20
+    body = client.post("/api/match-and-render", json={"clip_id": up["clip_id"]}).json()
+    assert body["clip_trimmed_to_s"] is None and body["max_clip_s"] == 60.0 and body["clip_length_s"] > 20
+    assert seats.calls["match"][-1]["clip_path"] == up["clip_path"]  # not trimmed
+    first, *rest = [c["job_id"] for c in body["candidates"]]
+    jobs = {j: wait_job(client, j) for j in [first, *rest]}
+    assert all(jobs[j]["status"] == "done" for j in jobs)
+    assert jobs[first]["waits_for"] is None and all(jobs[j]["waits_for"] == first for j in rest)
+    assert events[:2] == [("start", first), ("end", first)]  # the first montage had the machine to itself
+
+
+def test_short_clips_still_render_side_by_side(client, seats, monkeypatch):
+    from api import routes_media as rm
+
+    monkeypatch.setattr(rm, "MAX_CLIP_S", rm.DEFAULT_MAX_CLIP_S)
+    barrier = threading.Barrier(3, timeout=5)
+    seats.render_hook = lambda job: barrier.wait()  # passes only if all three renders run together
+    body = client.post("/api/match-and-render", json={"brief": "x", "preloaded": "a_first"}).json()
+    jobs = [wait_job(client, c["job_id"]) for c in body["candidates"]]
+    assert all(j["status"] == "done" and j["waits_for"] is None for j in jobs)
+    assert body["clip_length_s"] < 2 and body["max_clip_s"] == 60.0

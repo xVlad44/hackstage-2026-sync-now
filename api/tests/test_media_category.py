@@ -435,3 +435,76 @@ def test_the_model_reason_leads_and_the_measured_one_follows(client, seats):
     assert first["song_id"] == "s-mid" and first["reason_main"] == "Veselă, pentru o doză rece."
     assert first["reasons"][0] == first["reason_main"] and first["reasons_more"] == first["reasons"][1:]
     assert first["reasons_more"][0].startswith("Tempo 110")
+
+
+# ---------------------------------------------------------------------- other songs: exclude_song_ids and nudge
+
+ALL_IDS = [s[0] for s in SONGS]
+
+
+def test_other_songs_never_bring_back_the_ones_turned_down(client, seats):
+    first = client.post("/api/match", json={"brief": "cafea"}).json()
+    shown = [c["song_id"] for c in first["candidates"]]
+    assert first["round"] == 1 and first["more_available"] is True and first["message"] is None
+    ask = {"brief": "cafea", "category": "coffee", "category_confirmed": True, "exclude_song_ids": shown}
+    for body in both(client, ask):
+        ids = [c["song_id"] for c in body["candidates"]]
+        assert ids and not set(ids) & set(shown)
+        assert body["round"] == 2 and body["more_available"] is False  # four songs: the last one is shown now
+        assert body["picked_by_label"] == "Alte piese, alese după măsurători audio"
+        assert body["pinned"] is False and body["pinned_label"] is None
+        assert body["category_used"] == "coffee" and body["category_confirm"]["needed"] is False
+    assert seats.live_calls[-1]["exclude"] == shown
+
+
+def test_nothing_left_is_a_200_with_a_message(client, seats):
+    ask = {"brief": "cafea", "exclude_song_ids": ALL_IDS}
+    for body in both(client, ask):
+        assert body["candidates"] == [] and body["more_available"] is False
+        assert body["message"] == "Ai văzut toate piesele potrivite din catalog pentru această categorie."
+        assert body["round"] == 3  # 1 + 4 / 3 rounded up
+    assert body["explain_id"] is None  # no render, no explanation
+
+
+def test_unknown_ids_are_ignored_and_the_list_is_capped(client, seats):
+    body = client.post("/api/match", json={"brief": "cafea", "exclude_song_ids": ["nu-exista", " ", 7]}).json()
+    assert body["round"] == 1 and len(body["candidates"]) == 3  # nothing known: a first pick
+    from api import routes_media as rm
+
+    assert rm.clean_excludes(["s-warm", "s-warm", " s-calm ", "x"] + ALL_IDS * 20) == ["s-warm", "s-calm",
+                                                                                        "s-fast", "s-mid"]
+    assert rm.clean_nudge("  mai   lent  ") == "mai lent" and len(rm.clean_nudge("a" * 500)) == 120
+    assert rm.clean_nudge("   ") is None and rm.pick_round([]) == 1 and rm.pick_round(["a"] * 4) == 3
+
+
+def test_a_pinned_clip_is_not_replayed_for_other_songs(client, seats, data):
+    save_pin(data, "Cafenea de cartier", "clips/own.mp4", None, WEAK_COFFEE)
+    ask = {"brief": "cafenea de cartier", "clip_path": "clips/own.mp4"}
+    assert client.post("/api/match", json=ask).json()["pinned"] is True  # the rehearsed scene, as rehearsed
+    body = client.post("/api/match", json={**ask, "exclude_song_ids": ["s-warm"]}).json()
+    assert body["pinned"] is False and body["pinned_label"] is None and len(seats.live_calls) == 1
+    assert "s-warm" not in [c["song_id"] for c in body["candidates"]]
+    body = client.post("/api/match", json={**ask, "nudge": "mai lent"}).json()  # words alone: a fresh pick too
+    assert body["pinned"] is False and len(seats.live_calls) == 2
+
+
+def test_the_model_gets_the_titles_turned_down_and_the_customers_words(client, seats, data):
+    seats.explainer = FakeExplainer(pick={"ok": True, "model": "claude-fake", "elapsed_s": 0.4, "category": None,
+                                          "picks": [{"song_id": "s-warm", "fit": 0.9, "reason": "Turned down."},
+                                                    {"song_id": "s-calm", "fit": 0.8, "reason": "Liniștită."}]})
+    body = client.post("/api/match", json={"brief": "cafea", "exclude_song_ids": ["s-warm", "s-fast"],
+                                           "nudge": "  ceva mai lent  "}).json()
+    ids = [c["song_id"] for c in body["candidates"]]
+    assert ids[0] == "s-calm" and "s-warm" not in ids and "s-fast" not in ids  # never back, even if picked
+    call = seats.explainer.pick_calls[-1]
+    assert call["nudge"] == "ceva mai lent" and sorted(call["declined"]) == ["s-fast", "s-warm"]  # their titles
+    assert body["picked_by_label"] == "Alte piese alese de Claude, fără cele pe care le-ai dat la o parte"
+    line = last_log(data)
+    assert line["exclude"] == ["s-warm", "s-fast"] and line["nudge"] == "ceva mai lent" and line["round"] == 2
+
+
+def test_other_songs_never_ask_the_category_again(client, seats):
+    first = client.post("/api/match", json={"brief": "un meniu nou"}).json()
+    assert first["category_confirm"]["needed"] is True  # one weak word: asked on the first answer
+    body = client.post("/api/match", json={"brief": "un meniu nou", "exclude_song_ids": ["s-mid"]}).json()
+    assert body["category_confirm"]["needed"] is False and body["category_confirm"]["suggestions"] == []

@@ -382,10 +382,11 @@ def look(backend: str, clip_path: str | None, info: dict | None = None, categori
 
 def _pick_once(backend: str, brief: str | None, customer_kind: str, category: str | None, info: dict | None,
                offers: list[dict], deadline: float, recent: list[str], categories: list[dict] | None,
-               seen: dict | None) -> dict:
+               seen: dict | None, declined: list[str] | None = None, nudge: str | None = None) -> dict:
     measured = info if info and info.get("measured") else None
     content = llm.build_user_content(brief, customer_kind, measured, offers, [], category=category,
-                                     recent=recent, categories=None if seen else categories, seen=seen)
+                                     recent=recent, categories=None if seen else categories, seen=seen,
+                                     declined=declined, nudge=nudge)
     remaining = deadline - time.monotonic()
     if remaining < 0.5:
         raise PickTimeout("no time left for the model")
@@ -404,8 +405,12 @@ def _pick_once(backend: str, brief: str | None, customer_kind: str, category: st
 
 def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = None, customer_kind: str = "agency",
          category: str | None = None, info: dict | None = None, timeout: float | None = None,
-         recent: list[str] | None = None, categories: list[dict] | None = None, seen: dict | None = None) -> dict:
+         recent: list[str] | None = None, categories: list[dict] | None = None, seen: dict | None = None,
+         declined: list[str] | None = None, nudge: str | None = None) -> dict:
     """Ask the model once, text only, to choose up to three of `offered` ((catalogue entry, analysis) pairs).
+
+    Other songs: `declined` are the titles the customer turned down (not in `offered`); `nudge` their words about
+    what they want instead. Both go to the model as text (llm.build_user_content).
 
     Hard wall-clock cap: `timeout` or SYNC_NOW_PICK_TIMEOUT (default 8 s). Returns {"ok", "picks", "backend",
     "model", "category", "note", "failure", "elapsed_s"}; never raises. "failure" is None, "timeout" or "error";
@@ -425,7 +430,7 @@ def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = 
     recent_ids = [sid for sid in dict.fromkeys(recent or []) if sid in offered_ids]
 
     value, exc = _capped(lambda: _pick_once(backend, brief, customer_kind, category, info, offers, deadline,
-                                            recent_ids, categories, seen), cap, deadline)
+                                            recent_ids, categories, seen, declined, nudge), cap, deadline)
     out: dict[str, Any] = {"ok": False, "picks": [], "backend": backend, "model": None, "note": None,
                            "failure": None, "category": None}
     if exc is None:

@@ -72,7 +72,7 @@ export default function BriefScreen({
           )}
           {preloaded.state === 'ready' && clips.length === 0 && (
             <Notice title="Nu există clipuri pregătite pe server">
-              <p className="label">Întoarce-te și filmează 10 secunde.</p>
+              <p className="label">Întoarce-te și filmează un clip scurt.</p>
             </Notice>
           )}
           {preloaded.state === 'ready' && clips.length > 0 && (

@@ -65,6 +65,57 @@
   overscroll-behavior: contain;
 }
 
+/* ---------- the songs: the sets, the cards, "Arată alte 3 piese" (all in the scrolling part, under the video) ---- */
+
+.rs-songs {
+  display: grid;
+  gap: var(--gap);
+}
+
+/* "Înapoi la piesele dinainte", "Setul 2 din 2", "Înainte": quiet text buttons on one line that wraps */
+.rs-sets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space) calc(var(--space) * 3);
+}
+
+.rs-sets .rs-set-btn {
+  width: auto;
+  min-height: var(--touch);
+  padding: 0 calc(var(--space) * 1);
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.rs-set-count {
+  font-variant-numeric: proportional-nums;
+}
+
+/* while other songs are asked for: one calm line with the busy dot, in place of the cards */
+.rs-busy {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--space) * 2);
+  min-height: calc(var(--touch) * 2);
+  font-weight: 600;
+}
+
+.rs-more-songs {
+  display: grid;
+  gap: calc(var(--space) * 3);
+  padding-top: calc(var(--space) * 2);
+}
+
+@media (min-width: 1024px) {
+  .rs-more-songs > .btn {
+    justify-self: start;
+    width: auto;
+    min-width: 210px;
+  }
+}
+
 /* the artist's rule on the chosen song's card: one quiet line, with a mark that is a shape, not only a colour */
 .rs-rule {
   display: inline-flex;

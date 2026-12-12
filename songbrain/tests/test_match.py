@@ -1272,7 +1272,112 @@ def test_the_cut_is_never_longer_than_the_cap(monkeypatch, made_up, no_model):
         return _standin_choose_cut(analysis, target_length)
 
     monkeypatch.setitem(sys.modules, "cutter.cut", types.SimpleNamespace(choose_cut=spy))
-    m.match(brief="cafea", clip_length=60.0)
-    m.candidates_from_picks([{"song_id": "zeu", "fit": 0.9, "reason": "x"}], brief="x", clip_length=42.0)
-    assert seen and set(seen) == {m.MAX_TARGET_LENGTH} and m.MAX_TARGET_LENGTH == 15.0
-    assert m.target_length(9.6, None) == 9.6 and m.target_length(None, {"duration": 60.0}) == 15.0
+    monkeypatch.setattr(m, "MAX_TARGET_LENGTH", m.DEFAULT_MAX_CLIP_S)  # whatever a local .env says
+    m.match(brief="cafea", clip_length=90.0)
+    m.candidates_from_picks([{"song_id": "zeu", "fit": 0.9, "reason": "x"}], brief="x", clip_length=75.0)
+    assert seen and set(seen) == {60.0}
+    seen.clear()
+    m.match(brief="cafea", clip_length=30.0)
+    assert set(seen) == {30.0}  # the cut follows the clip's own length under the cap
+    assert m.target_length(9.6, None) == 9.6 and m.target_length(None, {"duration": 61.0}) == 60.0
+    assert m.target_length(None, None) == 15.0  # no clip: the default length
+    monkeypatch.setattr(m, "MAX_TARGET_LENGTH", 15.0)  # as SYNC_NOW_MAX_CLIP_S=15 would set it
+    assert m.target_length(42.0, None) == 15.0
+
+
+def test_the_cut_cap_is_read_from_the_environment(caplog):
+    assert m.DEFAULT_MAX_CLIP_S == 60.0 and m.MAX_TARGET_LENGTH == m.max_clip_from_env()
+    assert m.max_clip_from_env("") == 60.0 and m.max_clip_from_env("30") == 30.0 and m.max_clip_from_env("5") == 5.0
+    with caplog.at_level("WARNING", logger="songbrain.match"):
+        for bad in ("abc", "4.9", "121", "inf"):
+            assert m.max_clip_from_env(bad) == 60.0, bad
+    assert sum("SYNC_NOW_MAX_CLIP_S" in r.getMessage() for r in caplog.records) == 4
+
+
+# ------------------------------------------------------------------------- other songs: exclude and nudge
+
+@pytest.fixture
+def no_kept_clips():
+    """The clip measurements and looks kept per clip file are process-wide: start each test without them."""
+    m._CLIP_CACHE.clear()
+    m._LOOK_CACHE.clear()
+    yield
+    m._CLIP_CACHE.clear()
+    m._LOOK_CACHE.clear()
+
+
+def test_excluded_songs_never_return_without_a_model(made_up, no_model):
+    first = m.match(brief="black friday")
+    shown = [c["song_id"] for c in first["candidates"]]
+    assert len(shown) == 3 and first["more_available"] is True
+    second = m.match(brief="black friday", exclude=shown)
+    ids = [c["song_id"] for c in second["candidates"]]
+    assert len(ids) == 3 and not set(ids) & set(shown) and second["more_available"] is True  # 7 songs: 1 left
+    third = m.match(brief="black friday", exclude=shown + ids)
+    assert len(third["candidates"]) == 1 and third["more_available"] is False
+    everything = [s[0] for s in MADE_UP]
+    last = m.match(brief="black friday", exclude=everything)
+    assert last["candidates"] == [] and last["more_available"] is False
+    assert last["category_confirm"]["basis"] in m.BASES  # the usual fields are still there
+
+
+def test_excluded_songs_never_return_with_the_model(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("zeu", 0.95, "Rapidă."), ("tare", 0.8, "Caldă."))))
+    res = m.match(brief="black friday", exclude=["zeu", "ras"], nudge="  ceva mai   lent,  în română  ")
+    ids = [c["song_id"] for c in res["candidates"]]
+    assert "zeu" not in ids and "ras" not in ids and ids[0] == "tare" and len(ids) == 3
+    sent = _sent_songs(fake.calls[0])
+    assert {s["song_id"] for s in sent} == {s[0] for s in MADE_UP} - {"zeu", "ras"}  # only what remains
+    text = _sent_text(fake.calls[0])
+    assert "asked for others; they are not on offer now, never pick or mention them: " in text
+    assert "Zeu" in text and "Ras" in text  # the titles of the songs turned down
+    assert "The customer's own words about what they want instead (follow them first): ceva mai lent, în română" \
+        in text
+    assert [s["song_id"] for s in res["explain"]["songs"]] == ["tare"]
+
+
+def test_a_first_pick_sends_neither_list_nor_words(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("zeu", 0.95, "Rapidă."))))
+    m.match(brief="black friday")
+    assert "turned down" not in _sent_text(fake.calls[0]) and "asked for others" not in _sent_text(fake.calls[0])
+
+
+def test_the_nudge_steers_the_feature_ranking_with_the_word_rules(made_up, no_model):
+    tempos = {s[0]: s[1] for s in MADE_UP}
+    plain = m.match(brief="black friday")["candidates"][0]
+    slower = m.match(brief="black friday", nudge="mai lent și calm")["candidates"][0]
+    assert tempos[slower["song_id"]] < tempos[plain["song_id"]]
+    assert any("cerut („lent”)" in r for r in slower["reasons"])  # the customer named the tempo
+    assert m.match(brief="black friday", nudge="x" * 500)["candidates"]  # long words are cut, never an error
+
+
+def test_other_songs_reuse_the_clip_measurements_and_the_look(made_up, monkeypatch, no_kept_clips):
+    calls = []
+    fake_info = types.ModuleType("sync.clipinfo")
+
+    def describe(path):
+        calls.append(path)
+        return {"duration": 9.6, "width": 1080, "height": 1920, "fps": 30.0, "shots": [{"start": 0.0, "end": 9.6}],
+                "motion": 0.3, "brightness": 0.5, "warmth": 0.5}
+
+    fake_info.describe = describe
+    monkeypatch.setitem(sys.modules, "sync.clipinfo", fake_info)
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("zeu", 0.9, "Rapidă.")), look=CAN_LOOK))
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
+    first = m.match(clip_path=CLIP, categories=CATEGORIES)
+    assert len(calls) == 1 and len(fake.look_calls) == 1
+    again = m.match(clip_path=CLIP, categories=CATEGORIES, category="soft_drinks", category_confirmed=True,
+                    exclude=[c["song_id"] for c in first["candidates"]])
+    assert len(calls) == 1 and len(fake.look_calls) == 1  # measured once, looked at once
+    assert again["explain"]["look"] == "ok" and again["explain"]["clip_summary"] == CAN_LOOK["clip_summary"]
+    assert not {c["song_id"] for c in again["candidates"]} & {c["song_id"] for c in first["candidates"]}
+    assert again["category_used"] == "soft_drinks" and again["category_confirm"]["needed"] is False
+    m.match(clip_path=CLIP, categories=CATEGORIES)  # a first pick measures and looks again, as before
+    assert len(calls) == 2 and len(fake.look_calls) == 2
+
+
+def test_more_available_counts_only_songs_on_offer_for_the_category(made_up, no_model):
+    _notes(made_up, "zeu", {"flags": ["violence"]})
+    others = [s[0] for s in MADE_UP if s[0] not in ("zeu", "ras")]
+    assert m.more_available(["ras"], "kids", others) is False  # only zeu is left, and it is never for kids
+    assert m.more_available(["ras"], "coffee", others) is True

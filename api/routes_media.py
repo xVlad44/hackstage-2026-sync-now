@@ -8,6 +8,7 @@ from __future__ import annotations
 import functools
 import inspect
 import json
+import math
 import logging
 import os
 import re
@@ -33,10 +34,36 @@ from common.paths import data_dir, to_abs, to_rel
 router = APIRouter()
 log = logging.getLogger("sync_now.api")
 
-# The longest stretch of a clip that is used: the start screen asks for about ten seconds. A longer clip is cut to
-# its first MAX_CLIP_S seconds (a stream copy under data/clips/trimmed/) before it is matched and rendered, and the
-# answer says so in "clip_trimmed_to_s".
-MAX_CLIP_S = 15.0
+# The longest stretch of a clip that is used, in seconds: 60 (the usual short-video lengths are 15, 30 and 60 s),
+# or SYNC_NOW_MAX_CLIP_S when it is a number from 5 to 120 (read once; songbrain.match reads the same variable
+# with the same rule for the longest cut). A longer clip is cut to its first MAX_CLIP_S seconds (a stream copy
+# under data/clips/trimmed/) before it is matched and rendered; the answer says so in "clip_trimmed_to_s" and
+# carries "clip_length_s" (the length used) and "max_clip_s" (this limit).
+MAX_CLIP_ENV = "SYNC_NOW_MAX_CLIP_S"
+DEFAULT_MAX_CLIP_S = 60.0
+MAX_CLIP_RANGE = (5.0, 120.0)
+# A montage over a clip longer than this renders its first candidate alone, before the other two (jobs.py `after`).
+LEAD_FIRST_OVER_S = 20.0
+
+
+def clip_limit_from_env(raw: str | None = None) -> float:
+    """SYNC_NOW_MAX_CLIP_S when it is a number from 5 to 120, else DEFAULT_MAX_CLIP_S (logged). `raw` stands in for
+    the environment in tests."""
+    raw = os.environ.get(MAX_CLIP_ENV) if raw is None else raw
+    if raw is None or not str(raw).strip():
+        return DEFAULT_MAX_CLIP_S
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not (MAX_CLIP_RANGE[0] <= value <= MAX_CLIP_RANGE[1]):
+        log.warning("%s=%r ignored: give a number of seconds from %g to %g; using %g", MAX_CLIP_ENV, raw,
+                    *MAX_CLIP_RANGE, DEFAULT_MAX_CLIP_S)
+        return DEFAULT_MAX_CLIP_S
+    return value
+
+
+MAX_CLIP_S = clip_limit_from_env()
 
 
 # ---------------------------------------------------------------- errors a person may read
@@ -264,7 +291,7 @@ def capped_clip(rel: str) -> tuple[str, float | None, float | None]:
     cannot be made the whole clip is used and the cut is still capped at MAX_CLIP_S."""
     duration = probe_duration(to_abs(rel))
     if duration is None or duration <= MAX_CLIP_S + 0.05:
-        return rel, duration, None
+        return rel, (min(duration, MAX_CLIP_S) if duration is not None else None), None
     trimmed = _trim_first(to_abs(rel), MAX_CLIP_S)
     if trimmed is None:
         return rel, MAX_CLIP_S, MAX_CLIP_S
@@ -437,9 +464,66 @@ def pinned_match(brief: str | None, clip_path: str | None, clip_length: float | 
         return None
 
 
+# ---------------------------------------------------------------- other songs (exclude_song_ids, nudge)
+
+MAX_EXCLUDE = 30
+MAX_NUDGE = 120
+ALL_SEEN = "Ai văzut toate piesele potrivite din catalog pentru această categorie."
+OTHER_MODEL_LABEL = "Alte piese alese de Claude, fără cele pe care le-ai dat la o parte"
+OTHER_FEATURES_LABEL = "Alte piese, alese după măsurători audio"
+
+
+def catalogue_song_ids() -> set[str] | None:
+    """Every song id in data/catalogue.json, whatever its rights; None when the catalogue cannot be read."""
+    try:
+        catalogue = json.loads((data_dir() / "catalogue.json").read_text(encoding="utf-8"))
+        return {str(s["song_id"]) for s in catalogue.get("songs") or [] if isinstance(s, dict) and s.get("song_id")}
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def clean_excludes(raw: list | None) -> list[str]:
+    """The songs the customer turned down: strings, trimmed, each once, catalogue ids only (unknown ones are
+    ignored), at most MAX_EXCLUDE."""
+    known = catalogue_song_ids()
+    out: list[str] = []
+    for item in raw or []:
+        sid = str(item).strip() if isinstance(item, (str, int)) else ""
+        if sid and sid not in out and (known is None or sid in known):
+            out.append(sid)
+    return out[:MAX_EXCLUDE]
+
+
+def clean_nudge(text: str | None) -> str | None:
+    """The customer's words about other songs: spaces collapsed, at most MAX_NUDGE characters; None when empty."""
+    return " ".join(str(text or "").split())[:MAX_NUDGE].strip() or None
+
+
+def pick_round(exclude: list[str]) -> int:
+    """1 for a first pick; for a later one 1 + the songs turned down / 3, rounded up."""
+    return 1 + math.ceil(len(exclude) / 3) if exclude else 1
+
+
+def finish_round(result: dict, exclude: list[str]) -> None:
+    """"round", "more_available" and, when nothing is left, "message"."""
+    result["round"] = pick_round(exclude)
+    if not isinstance(result.get("more_available"), bool):  # a replayed pin or an older matcher
+        try:
+            more = load_seat("songbrain.match", "more_available")
+            result["more_available"] = bool(more([c.get("song_id") for c in result["candidates"]],
+                                                 result.get("category_used"), exclude))
+        except Exception:  # noqa: BLE001  a hint for the phone; never fail a match over it
+            result["more_available"] = len(result["candidates"]) >= 3
+    if result["candidates"]:
+        result["message"] = None
+    else:
+        result["more_available"] = False
+        result["message"] = ALL_SEEN
+
+
 def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip_length: float | None,
               category: str | None = None, category_confirmed: bool = False,
-              sent_clip: str | None = None) -> dict:
+              sent_clip: str | None = None, exclude: list[str] | None = None, nudge: str | None = None) -> dict:
     """Call the matcher with the category list and the songs shown by the last calls (`recent`), then remember
     this call's songs. The result always holds "detected_category", "category_used" (never null),
     "category_conflict", "category_confirm" (with "basis"), "picked_by", "picked_by_label", "pinned",
@@ -452,13 +536,20 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
     which the pin lookup and the log use, so a pin keeps matching the customer's file when a long clip is trimmed.
 
     When the request's scenario has a pin (same brief normalised, same clip bytes, same category sent), the pin is
-    replayed instead: no model call, no `recent` in or out; "picked_by" is "pin"."""
+    replayed instead: no model call, no `recent` in or out; "picked_by" is "pin".
+
+    Other songs: `exclude` (clean_excludes) and `nudge` (clean_nudge) make a fresh pick: no pin is replayed, the
+    excluded songs never come back, the category question is not asked again, and the answer says "round",
+    "more_available" and, when nothing is left, "message" (finish_round)."""
     started = time.time()
     categories = all_categories()
     category = known_category(category, categories)
     confirmed = bool(category_confirmed and category)
     sent_clip = sent_clip or clip_path
-    replayed = pinned_match(brief, clip_path, clip_length, category, categories, confirmed, sent_clip=sent_clip)
+    exclude = list(exclude or [])
+    fresh = bool(exclude or nudge)
+    replayed = None if fresh else pinned_match(brief, clip_path, clip_length, category, categories, confirmed,
+                                                sent_clip=sent_clip)
     if replayed is not None:
         # Pins saved before these fields existed replay too: everything new is filled here, at replay time.
         explain = replayed.get("explain") if isinstance(replayed.get("explain"), dict) else {}
@@ -472,6 +563,7 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
         replayed["pinned_label"] = pinned_label(replayed)
         if explain and not explain.get("note"):
             explain["note"] = replayed["pinned_label"]  # the explanation screen says it is a saved run too
+        finish_round(replayed, [])
         log_match(brief, sent_clip, customer_kind, category, [], replayed, time.time() - started,
                   pin_key=explain.get("pin_key"), category_confirmed=confirmed)
         return replayed
@@ -486,24 +578,38 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
     recent = recent_songs.ids()
     if recent:
         kwargs["recent"] = recent
+    if exclude:
+        kwargs["exclude"] = exclude  # only when set, like category
+    if nudge:
+        kwargs["nudge"] = nudge
     result = call_seat("songbrain.match", "match", **kwargs)
     if not isinstance(result, dict) or not isinstance(result.get("candidates"), list):
         raise SeatUnavailable("songbrain.match.match", "returned no 'candidates' list")
+    if exclude:  # whatever built the answer, a song the customer turned down never comes back
+        result["candidates"] = [c for c in result["candidates"]
+                                if not (isinstance(c, dict) and c.get("song_id") in set(exclude))]
     recent_songs.add([c.get("song_id") for c in result["candidates"] if isinstance(c, dict)])
     complete_category_fields(result, brief, category, confirmed, categories)
+    if fresh:  # the customer is asking for other songs: the category in force stands, no question again
+        result["category_confirm"].update(needed=False, reason=None, suggestions=[])
     complete_reason_fields(result)
     result["picked_by"] = picked_by(result)
-    result["picked_by_label"] = picked_by_label(result, brief, clip_path is not None)
+    if exclude:
+        result["picked_by_label"] = OTHER_MODEL_LABEL if result["picked_by"] == "model" else OTHER_FEATURES_LABEL
+    else:
+        result["picked_by_label"] = picked_by_label(result, brief, clip_path is not None)
     result["pinned"] = False
     result["pinned_label"] = None
+    finish_round(result, exclude)
     log_match(brief, sent_clip, customer_kind, category, recent, result, time.time() - started,
-              category_confirmed=confirmed)
+              category_confirmed=confirmed, exclude=exclude, nudge=nudge)
     return result
 
 
 def log_match(brief: str | None, clip_path: str | None, customer_kind: str, category: str | None,
               recent: list[str], result: dict, elapsed: float, pin_key: str | None = None,
-              category_confirmed: bool = False) -> None:
+              category_confirmed: bool = False, exclude: list[str] | None = None,
+              nudge: str | None = None) -> None:
     """One line per pick in data/logs/match.jsonl (local only, like everything under data/), so a pick someone
     calls wrong can be traced: what was asked, who picked, what came back. Never fails a request.
     `picked_by` is "model", "features" or "pin" (then `pin_key` names the pin): the answer's own value.
@@ -520,6 +626,8 @@ def log_match(brief: str | None, clip_path: str | None, customer_kind: str, cate
             "picked_by": result.get("picked_by") or picked_by(result), "backend": explain.get("backend"),
             "saw_frames": explain.get("saw_frames"), "clip_summary": explain.get("clip_summary"),
             "note": explain.get("note"), "recent": recent, "pin_key": pin_key,
+            # A request for other songs (never a scenario to pin): what was turned down, the customer's words.
+            "exclude": exclude or [], "nudge": nudge, "round": result.get("round"),
             # The two model calls: the look at the clip's frames, then the text-only pick.
             "look": result.get("look") or explain.get("look") or "none",
             "look_elapsed_s": result.get("look_elapsed_s", explain.get("look_elapsed_s")),
@@ -591,8 +699,10 @@ async def upload_clip(request: Request) -> dict:
                          f"ffprobe read no duration from the upload ({upload.filename!r}, "
                          f"{upload.content_type!r}, {written} bytes)")
     rel = to_rel(dest)
+    trimmed = duration > MAX_CLIP_S + 0.05
     return {"clip_id": clip_id, "clip_path": rel, "duration": duration, "url": media_url(rel), "bytes": written,
-            "clip_trimmed_to_s": MAX_CLIP_S if duration > MAX_CLIP_S + 0.05 else None}
+            "clip_trimmed_to_s": MAX_CLIP_S if trimmed else None, "clip_length_s": min(duration, MAX_CLIP_S),
+            "max_clip_s": MAX_CLIP_S}
 
 
 @router.get("/api/preloaded-clips")
@@ -620,6 +730,10 @@ class MatchBody(BaseModel):
     category: str | None = None
     # True when the customer corrected the category on the results screen: then `category` wins over the clip.
     category_confirmed: bool | None = None
+    # Other songs: the songs already shown and turned down (catalogue ids; unknown ones are ignored; at most 30)
+    # and the customer's few words about what they want instead (at most 120 characters).
+    exclude_song_ids: list[Any] | None = None
+    nudge: str | None = None
 
 
 class RenderBody(BaseModel):
@@ -657,9 +771,12 @@ def match(body: MatchBody) -> dict:
     clip, clip_length, trimmed_to = capped_clip(sent) if sent else (None, None, None)
     t0 = time.perf_counter()
     result = run_match(brief, clip, customer_kind_id(body.customer_kind), clip_length, body.category,
-                       bool(body.category_confirmed), sent_clip=sent)
+                       bool(body.category_confirmed), sent_clip=sent, exclude=clean_excludes(body.exclude_song_ids),
+                       nudge=clean_nudge(body.nudge))
     result.setdefault("elapsed_s", round(time.perf_counter() - t0, 3))
     result["clip_trimmed_to_s"] = trimmed_to
+    result["clip_length_s"] = clip_length
+    result["max_clip_s"] = MAX_CLIP_S
     return result
 
 
@@ -669,9 +786,10 @@ def render(body: RenderBody) -> dict:
     sent = resolve_clip(body.clip_id, body.clip_path)
     if not sent:
         raise MediaError(422, "no_clip", "Alege un clip ca să facem montajul.", "send a clip_id or a clip_path")
-    clip, _, trimmed_to = capped_clip(sent)
+    clip, clip_length, trimmed_to = capped_clip(sent)
     job_id = store.submit(clip, body.cut, body.output)
-    return {"job_id": job_id, "clip_trimmed_to_s": trimmed_to}
+    return {"job_id": job_id, "clip_trimmed_to_s": trimmed_to, "clip_length_s": clip_length,
+            "max_clip_s": MAX_CLIP_S}
 
 
 @router.get("/api/jobs/{job_id}")
@@ -706,15 +824,22 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
     # that is real footage; the generated test patterns are stand-ins for a typed brief and tell it nothing.
     named = (body.preloaded or "").strip()
     show_clip = not used_preloaded or (bool(named) and not is_stand_in(to_abs(sent)))
+    # Other songs (exclude_song_ids, nudge): a fresh pick; with nothing left, no render starts.
     result = run_match(brief, clip if show_clip else None, kind, clip_length, body.category,
-                       bool(body.category_confirmed), sent_clip=sent if show_clip else None)
+                       bool(body.category_confirmed), sent_clip=sent if show_clip else None,
+                       exclude=clean_excludes(body.exclude_song_ids), nudge=clean_nudge(body.nudge))
     picked = result.pop("explain", None)
     match_s = round(time.perf_counter() - t0, 3)
+    # Three render workers run the three montages side by side. Over a long clip the first montage goes alone,
+    # the other two wait for it (jobs.py `after`), so the first one is ready soonest.
+    lead = None
     for cand in result["candidates"]:
         cut = cand.get("cut")
         if not isinstance(cut, dict):
             raise SeatUnavailable("songbrain.match.match", f"candidate {cand.get('song_id')!r} has no cut")
-        cand["job_id"] = store.submit(clip, cut, body.output)
+        cand["job_id"] = store.submit(clip, cut, body.output, after=lead)
+        if lead is None and (clip_length or 0.0) > LEAD_FIRST_OVER_S:
+            lead = cand["job_id"]
     # When the model chose, its pick is the explanation: stored as finished at once ("done", or "failed" when the
     # pick fell back to features), no second call. Otherwise, as before, explain() runs on its own thread after the
     # renders have been queued, reading the clip the video plays over; the phone polls GET /api/explain/{id}.
@@ -727,6 +852,8 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
     result["clip_path"] = sent  # the clip as sent; the renders use its first MAX_CLIP_S s (clip_trimmed_to_s)
     result["clip_url"] = media_url(sent)
     result["clip_trimmed_to_s"] = trimmed_to
+    result["clip_length_s"] = clip_length
+    result["max_clip_s"] = MAX_CLIP_S
     result["preloaded"] = used_preloaded
     result["match_elapsed_s"] = match_s
     return result

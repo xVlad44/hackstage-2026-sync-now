@@ -16,6 +16,8 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
+import os
 import re
 import subprocess
 import sys
@@ -35,9 +37,32 @@ log = logging.getLogger("songbrain.match")
 MAX_CANDIDATES = 3
 MIN_PICK_FIT = 0.4  # a model pick it rates lower than this is not shown; the feature ranking fills the gap
 DEFAULT_LENGTH = 15.0
-# The longest cut, whatever the clip's length: the start screen asks for about ten seconds, and a 60 s phone video
-# must not give a 60 s cut and three long renders. The API trims the clip itself to its first MAX_TARGET_LENGTH s.
-MAX_TARGET_LENGTH = 15.0
+MAX_CLIP_ENV = "SYNC_NOW_MAX_CLIP_S"
+DEFAULT_MAX_CLIP_S = 60.0  # the usual short-video lengths: 15, 30 and 60 seconds
+MAX_CLIP_RANGE = (5.0, 120.0)
+
+
+def max_clip_from_env(raw: str | None = None) -> float:
+    """The longest cut in seconds: SYNC_NOW_MAX_CLIP_S when it is a number from 5 to 120, else DEFAULT_MAX_CLIP_S
+    (a value outside that is ignored with a log line). `raw` stands in for the environment in tests."""
+    raw = os.environ.get(MAX_CLIP_ENV) if raw is None else raw
+    if raw is None or not str(raw).strip():
+        return DEFAULT_MAX_CLIP_S
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not (MAX_CLIP_RANGE[0] <= value <= MAX_CLIP_RANGE[1]):
+        log.warning("%s=%r ignored: give a number of seconds from %g to %g; using %g", MAX_CLIP_ENV, raw,
+                    *MAX_CLIP_RANGE, DEFAULT_MAX_CLIP_S)
+        return DEFAULT_MAX_CLIP_S
+    return value
+
+
+# The longest cut, whatever the clip's length (read once). The API trims a longer clip itself to its first
+# MAX_TARGET_LENGTH seconds (the same variable, api/routes_media.py MAX_CLIP_S).
+MAX_TARGET_LENGTH = max_clip_from_env()
+MAX_NUDGE = 120  # the customer's words about other songs ("mai lent", "ceva în română"), trimmed to this
 FRAME_COUNT = 4
 FRAME_WIDTH = 320
 
@@ -372,13 +397,42 @@ def _ffprobe_duration(path: Path) -> float | None:
         return None
 
 
-def clip_info(clip_abs: Path) -> dict:
-    """`sync.clipinfo.describe`, or ffprobe's duration with neutral features when that is missing or fails."""
+def file_key(path: Path) -> tuple | None:
+    """(resolved path, size, mtime) of a file: the same bytes under the same name; None when it cannot be read."""
+    try:
+        st = path.stat()
+        return (str(path.resolve()), st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
+# What was measured on a clip, and what the look at its frames said, kept per clip file. A request for other songs
+# for the same clip ("other songs", exclude/nudge) reuses them: the clip is not measured or looked at again.
+CACHE_MAX = 128
+_CLIP_CACHE: dict[tuple, dict] = {}
+_LOOK_CACHE: dict[tuple, dict] = {}
+
+
+def _remember(cache: dict, key: tuple | None, value: dict) -> None:
+    if key is None:
+        return
+    if len(cache) >= CACHE_MAX:
+        cache.clear()
+    cache[key] = dict(value)
+
+
+def clip_info(clip_abs: Path, reuse: bool = False) -> dict:
+    """`sync.clipinfo.describe`, or ffprobe's duration with neutral features when that is missing or fails. Every
+    measured result is kept per clip file; with `reuse` a kept one is returned without measuring again."""
+    key = file_key(clip_abs)
+    if reuse and key in _CLIP_CACHE:
+        return dict(_CLIP_CACHE[key])
     try:
         from sync.clipinfo import describe
 
         info = dict(describe(str(clip_abs)))
         info["measured"] = True
+        _remember(_CLIP_CACHE, key, info)
         return info
     except Exception as exc:  # noqa: BLE001 - another seat's module; any failure means "fall back"
         log.info("sync.clipinfo unavailable (%s); using ffprobe", exc)
@@ -1011,14 +1065,38 @@ def category_cue_text(cat_id: str | None, cat_text: str | None, labels: dict[str
     return None
 
 
-def wanted_for(brief: str | None, info: dict | None, cue_text: str | None) -> dict:
-    """What is wanted: the brief's cues, else the category's (cue_text), combined with the clip's."""
+def wanted_for(brief: str | None, info: dict | None, cue_text: str | None, nudge: str | None = None) -> dict:
+    """What is wanted: the brief's cues, else the category's (cue_text), combined with the clip's. The customer's
+    `nudge` (their words about other songs: "mai lent", "ceva vesel") is read by the same word rules and wins
+    where it says something: its tempo, energy and moods come first."""
     from_brief = wanted_from_brief(brief)
     if not from_brief["hits"] and cue_text:
         from_category = wanted_from_brief(cue_text)
         if from_category["hits"]:
             from_brief = {**from_category, "source": "category"}
-    return combine(from_brief, wanted_from_clip(info) if info else None)
+    want = combine(from_brief, wanted_from_clip(info) if info else None)
+    asked = wanted_from_brief(nudge) if nudge else None
+    if asked and asked["hits"]:
+        for key in ("tempo", "energy"):
+            if asked[key] is not None:
+                want[key] = asked[key]
+        want["moods"] = list(dict.fromkeys(asked["moods"] + want["moods"]))
+        want["hits"] = asked["hits"] + [h for h in want["hits"] if h not in asked["hits"]]
+        want["tempo_named"] = asked["tempo_words"] + want["tempo_named"]
+        want["hit_source"] = "brief"
+    return want
+
+
+def more_available(shown: list[str] | tuple = (), category: str | None = None,
+                   exclude: list[str] | tuple | set = (), songs: list[tuple[dict, dict]] | None = None) -> bool:
+    """True when at least one song on offer for `category` is neither shown nor excluded: clear rights, an
+    analysis, and not a flagged song while the category is kids. `songs` defaults to load_clear_songs()."""
+    gone = set(shown) | set(exclude)
+    for _, a in load_clear_songs() if songs is None else songs:
+        if a["song_id"] in gone or (song_flags(a) and category in FLAG_EXCLUDED_CATEGORIES):
+            continue
+        return True
+    return False
 
 
 def target_length(clip_length: float | None, info: dict | None) -> float:
@@ -1056,9 +1134,16 @@ def _with_id(first: dict | None, second: dict) -> dict:
 def match(brief: str | None = None, clip_path: str | None = None, customer_kind: str = "agency",
           clip_length: float | None = None, category: str | None = None, model_pick: bool = True,
           recent: list[str] | None = None, categories: list[dict] | None = None,
-          category_confirmed: bool = False) -> dict:
+          category_confirmed: bool = False, exclude: list[str] | None = None, nudge: str | None = None) -> dict:
     """The Match result (CONTRACTS.md shape 4): up to three clear songs, best first, each with a CutSpec, plus
-    "detected_category", "category_used", "category_conflict" and "category_confirm".
+    "detected_category", "category_used", "category_conflict", "category_confirm" and "more_available" (a song
+    on offer for the category used would remain after this answer).
+
+    Other songs: `exclude` lists songs the customer already turned down; they are never offered, never picked and
+    never returned (the model is told their titles). `nudge` is the customer's few words about what they want
+    instead (at most 120 characters): the model reads them as the customer's words; the feature ranking reads them
+    with the word rules (wanted_for). With either, a clip's measurements and the look at its frames are reused
+    when an earlier request kept them (clip_info, _LOOK_CACHE). When nothing is left, "candidates" is [].
 
     No `category` is the normal case: the category is detected. "category_used" is never None: with nothing sent
     and nothing told it is OTHER_CATEGORY, and "category_confirm" ({"needed", "reason", "suggestions"}, see
@@ -1083,12 +1168,16 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     """
     recent = [str(r) for r in recent or [] if r]
     brief = (brief or "").strip() or None
+    excluded = {str(x).strip() for x in exclude or [] if str(x or "").strip()}
+    nudge = " ".join(str(nudge or "").split())[:MAX_NUDGE] or None
+    fresh = bool(excluded or nudge)  # a request for other songs
     labels = _labels(categories)
     req_id, req_text = resolve_category((category or "").strip() or None, categories)
     confirmed = bool(category_confirmed and req_id)
     by_words = _words_detection(brief, labels)
     restricted: set[str] | None = None
     hint_texts: list[str | None] = [brief]  # what the suggestions are read from: the brief, then the model's words
+    songs: list[tuple[dict, dict]] = []  # the songs on offer for this request (the excluded ones taken out)
 
     def finish(result: dict, detected: dict, used: str | None = None, conflict: dict | None = None,
                from_clip: bool = False) -> dict:
@@ -1099,6 +1188,8 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
                                                       used=result["category_used"], texts=hint_texts,
                                                       categories=categories, restricted=restricted,
                                                       from_clip=from_clip)
+        result["more_available"] = more_available([c["song_id"] for c in result["candidates"]],
+                                                  result["category_used"], songs=songs)
         return result
 
     clip_abs = None
@@ -1107,12 +1198,14 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
         clip_abs = to_abs(clip_path)
         if not clip_abs.exists():
             raise FileNotFoundError(f"clip not found: {clip_path}")
-        info = clip_info(clip_abs)
+        info = clip_info(clip_abs, reuse=fresh)
 
     rule_category = req_id or by_words["id"]
-    want = wanted_for(brief, info, category_cue_text(rule_category, req_text, labels))
-    songs = load_clear_songs()
-    restricted = restricted_categories([e for e, _ in songs]) if songs else None
+    want = wanted_for(brief, info, category_cue_text(rule_category, req_text, labels), nudge)
+    all_songs = load_clear_songs()
+    restricted = restricted_categories([e for e, _ in all_songs]) if all_songs else None
+    songs = [(e, a) for e, a in all_songs if a["song_id"] not in excluded]
+    declined = [str(a.get("title") or a["song_id"]) for _, a in all_songs if a["song_id"] in excluded]
     if not songs:
         return finish({"candidates": []}, by_words)
     ranked, signal = rank(songs, want, recent, rule_category)
@@ -1127,7 +1220,16 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     cat_list = [{"id": cid, "label": label} for cid, label in labels.items()] or None
     # 1. The look: a small call with two frames (none with a face) says what the clip shows. It never blocks the
     #    pick: when it fails or is skipped, the pick goes on with the brief and the category sent.
-    seen = explainer.look(backend, clip_path, info, cat_list) if clip_path else {"status": "none", "elapsed_s": 0.0}
+    #    A request for other songs reuses the look an earlier request kept for this clip file.
+    look_key = file_key(clip_abs) if clip_abs is not None else None
+    if not clip_path:
+        seen = {"status": "none", "elapsed_s": 0.0}
+    elif fresh and look_key in _LOOK_CACHE:
+        seen = dict(_LOOK_CACHE[look_key], elapsed_s=0.0, reused=True)
+    else:
+        seen = explainer.look(backend, clip_path, info, cat_list)
+        if seen.get("status") == "ok":
+            _remember(_LOOK_CACHE, look_key, seen)
     look_ok = seen.get("status") == "ok"
     from_look = (_model_detection(seen["category"], labels)
                  if look_ok and isinstance(seen.get("category"), dict) else None)
@@ -1144,7 +1246,7 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     elif look_id and not req_id:
         used = look_id
     if used and used != rule_category:
-        want = wanted_for(brief, info, category_cue_text(used, req_text if used == req_id else None, labels))
+        want = wanted_for(brief, info, category_cue_text(used, req_text if used == req_id else None, labels), nudge)
         ranked, signal = rank(songs, want, recent, used)
     category_text = req_text
     if conflict:
@@ -1159,8 +1261,9 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
                      "category": (f"{labels.get(look_id, look_id)} ({look_id}), confidence "
                                   f"{float(from_look.get('confidence') or 0.0):.2f}") if look_id else "none"}
     # 3. The pick, text only.
+    other = {"declined": declined, "nudge": nudge} if fresh else {}  # only the songs on offer go to the model
     outcome = explainer.pick(backend, songs, brief=brief, customer_kind=customer_kind, category=category_text,
-                             info=info, recent=recent, categories=cat_list, seen=seen_text)
+                             info=info, recent=recent, categories=cat_list, seen=seen_text, **other)
     look_s = float(seen.get("elapsed_s") or 0.0)
     pick_s = float(outcome.get("elapsed_s") or 0.0)
     explain_rec = {"source": "features", "backend": backend, "model": outcome.get("model"),
@@ -1191,7 +1294,8 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
                         else by_words)
     if not used and detected.get("id"):
         used = detected["id"]
-    picks = outcome["picks"][:MAX_CANDIDATES]
+    # Only songs on offer for this request (an excluded song is never one, whatever the answer says).
+    picks = [p for p in outcome["picks"] if p.get("song_id") in by_id][:MAX_CANDIDATES]
     # Best first, and nothing the model itself rates as a poor fit (it sometimes lists one only to say so).
     picks = sorted((p for p in picks if float(p["fit"]) >= MIN_PICK_FIT), key=lambda p: -float(p["fit"]))
     if used in FLAG_EXCLUDED_CATEGORIES:  # the prompt says so too; this makes it certain

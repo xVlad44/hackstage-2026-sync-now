@@ -926,7 +926,7 @@
     border-radius: 32px;
   }
 
-  .screen--results > .list {
+  .screen--results > .rs-songs {
     grid-area: list;
   }
 

@@ -116,11 +116,13 @@ def kind_line(customer_kind: str | None) -> str:
 def build_user_content(brief: str | None, customer_kind: str, clip: dict | None, songs: list[dict],
                        frames: list[bytes], category: str | None = None,
                        recent: list[str] | None = None, categories: list[dict] | None = None,
-                       seen: dict | None = None) -> list[dict]:
+                       seen: dict | None = None, declined: list[str] | None = None,
+                       nudge: str | None = None) -> list[dict]:
     """The user message. `category` is the category to pick for as text ("Tehnologie (tech)"); `categories`
     the list the model reports its own reading of the ad from ([{"id", "label"}]); `seen` what the look at the
     clip's frames found ({"clip_summary", "product", "ad_needs", "category": text}), sent as text in place of
-    frames."""
+    frames. `declined`: titles of songs the customer heard and turned down (not in `songs`); `nudge`: the
+    customer's words about what they want instead."""
     content: list[dict] = []
     for jpeg in frames[:4]:
         content.append({
@@ -135,6 +137,12 @@ def build_user_content(brief: str | None, customer_kind: str, clip: dict | None,
         listed = "; ".join(f"{c['id']}: {c['label']}" for c in categories if c.get("id"))
         lines.append(f"Ad categories (id: label): {listed}.")
     lines.append(f"Brief: {brief.strip() if brief else '(none, match the clip)'}")
+    if declined:
+        lines.append("The customer heard these songs and asked for others; they are not on offer now, never "
+                     "pick or mention them: " + "; ".join(t.strip()[:80] for t in declined if t) + ".")
+    if nudge:
+        lines.append(f"The customer's own words about what they want instead (follow them first): "
+                     f"{nudge.strip()[:120]}")
     if recent:
         lines.append("Shown to the last customers (most recent first): " + ", ".join(recent) + ".")
     if clip:

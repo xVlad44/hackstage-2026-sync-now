@@ -83,6 +83,10 @@ export interface MatchAndRenderRequest {
   category?: string | null
   /** True when the customer corrected the industry: then `category` wins over the clip. */
   category_confirmed?: boolean
+  /** "Arată alte 3 piese": the account, every song shown so far in the run, and the customer's optional words. */
+  account_id?: string | null
+  exclude_song_ids?: string[]
+  nudge?: string | null
 }
 
 export interface RenderedCandidate extends MatchCandidate {

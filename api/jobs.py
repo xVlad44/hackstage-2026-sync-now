@@ -113,11 +113,14 @@ def media_url(rel_path: str | None) -> str | None:
 class JobStore:
     def __init__(self, max_workers: int = MAX_WORKERS):
         self._jobs: dict[str, dict[str, Any]] = {}
+        self._waiting: dict[str, list[dict]] = {}  # job id -> requests held until that job has finished
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="render")
 
-    def submit(self, clip_path: str, cut: dict, output: dict | None = None) -> str:
-        """Queue a render. Raises SeatUnavailable at once if sync.render does not import."""
+    def submit(self, clip_path: str, cut: dict, output: dict | None = None, after: str | None = None) -> str:
+        """Queue a render. Raises SeatUnavailable at once if sync.render does not import. With `after` (a job id
+        that has not finished yet), the render waits, "queued" with "waits_for", and starts once that job is done or
+        failed: the first montage over a long clip then has the machine to itself."""
         load_seat("sync.render", "render")
         job_id = "r_" + uuid.uuid4().hex[:10]
         request = {
@@ -139,9 +142,15 @@ class JobStore:
             "clip_path": clip_path,
             "song_id": cut.get("song_id"),
             "submitted_at": time.time(),
+            "waits_for": None,
         }
         with self._lock:
             self._jobs[job_id] = record
+            lead = self._jobs.get(after) if after else None
+            if lead is not None and lead.get("finished_at") is None:
+                record["waits_for"] = after
+                self._waiting.setdefault(after, []).append(request)
+                return job_id
         self._pool.submit(self._run, request)
         return job_id
 
@@ -179,7 +188,11 @@ class JobStore:
             self._update(job_id, status="failed", elapsed_s=round(time.perf_counter() - t0, 3),
                          **render_failure(stage, technical))
         finally:
-            self._update(job_id, finished_at=time.time())
+            with self._lock:
+                self._jobs[job_id]["finished_at"] = time.time()
+                held = self._waiting.pop(job_id, [])
+            for later in held:  # the renders that waited for this one start now
+                self._pool.submit(self._run, later)
 
     def get(self, job_id: str) -> dict | None:
         with self._lock:

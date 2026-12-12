@@ -27,6 +27,23 @@ export type Source =
 
 export type RunPhase = 'uploading' | 'matching' | 'rendering' | 'failed'
 
+/** One set of songs in a run: the first pick, then each "Arată alte 3 piese". */
+export interface RunSet {
+  candidates: RenderedCandidate[]
+  explainId: string | null
+  explain: ExplainResult | null
+  /** Who picked a set asked for with "Arată alte 3 piese" (the answer's own words); null for the first pick. */
+  label: string | null
+  /** Asked for with "Arată alte 3 piese": a fresh pick, never a saved run. */
+  fresh: boolean
+}
+
+/** The "Arată alte 3 piese" action: idle, asking, failed (the set in view stays), or off with its sentence. */
+export interface MoreState {
+  state: 'idle' | 'loading' | 'error' | 'done'
+  message: string | null
+}
+
 export interface Run {
   source: Source
   phase: RunPhase
@@ -44,6 +61,20 @@ export interface Run {
   meta?: MatchMeta | null
   /** The clip the renders play over, as the match answered it (`clip_url`); null until then or when not sent. */
   clipUrl?: string | null
+  /** Every set of songs so far; `candidates`, `explainId` and `explain` above mirror the one in view. */
+  sets: RunSet[]
+  /** The set in view: the one "Alege piesa" uses. */
+  view: number
+  more: MoreState
+  /** The body of the first pick, sent again (with the songs to leave out) for other songs. */
+  request: MatchAndRenderRequest | null
+}
+
+/** The run with set `i` in view. */
+export function withView(r: Run, i: number): Run {
+  const s = r.sets[i]
+  if (!s) return r
+  return { ...r, view: i, candidates: s.candidates, explainId: s.explainId, explain: s.explain }
 }
 
 /** The words that went with a run, trimmed; '' when there were none. */
@@ -63,7 +94,9 @@ export function originOf(source: Source): Origin {
 
 /** Below this the phone refuses a clip; above MAX the server uses the first seconds only. */
 export const MIN_CLIP_SECONDS = 3
-export const MAX_CLIP_SECONDS = 15
+// The server's default limit (SYNC_NOW_MAX_CLIP_S can lower it): a longer clip is used up to here. What was really
+// used comes back from the server as clip_trimmed_to_s, and the results screen shows that.
+export const MAX_CLIP_SECONDS = 60
 
 // ---- The artist's rule for a song in a category (GET /api/catalogue) ----
 

@@ -81,7 +81,7 @@ export default function StartScreen({
       return
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      setError('Clipul are peste 200 MB. Alege unul mai scurt, de circa 10 secunde.')
+      setError('Clipul are peste 200 MB. Alege unul mai scurt, de cel mult un minut.')
       return
     }
     if (file.size === 0) {
@@ -108,12 +108,12 @@ export default function StartScreen({
       <header className="intro">
         <h1>Un hit pe clipul produsului tău</h1>
         <p className="lead">
-          Filmezi 10 secunde. Primești o piesă din catalogul casei de discuri, tăiată pe frază și montată pe bătăi, cu
+          Filmezi un clip scurt, de la câteva secunde până la un minut. Primești o piesă din catalogul casei de discuri, tăiată pe frază și montată pe bătăi, cu
           un preț exemplu și, dacă regulile artistului permit, un draft de licență.
         </p>
         <ol className="how">
           <li>
-            <span className="how-n num">1</span>Filmezi 10 secunde, cu câteva cuvinte dacă vrei
+            <span className="how-n num">1</span>Filmezi produsul, până la un minut, cu câteva cuvinte dacă vrei
           </li>
           <li>
             <span className="how-n num">2</span>Recunoaștem ce promovezi și alegem piesa din catalog
@@ -187,7 +187,7 @@ export default function StartScreen({
               disabled={checking}
               onChange={(e) => void picked(e)}
             />
-            {checking ? 'Citim clipul' : touch ? 'Filmează 10 secunde' : 'Alege un clip de pe laptop'}
+            {checking ? 'Citim clipul' : touch ? 'Filmează clipul' : 'Alege un clip de pe laptop'}
           </label>
           {!touch && (
             <p className="label hint" id={fileHelpId}>

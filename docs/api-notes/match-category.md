@@ -29,7 +29,8 @@ phone that still sends `category` works as before.
 | `picked_by_label` | The sentence for who picked (see "Who picked" below) |
 | `pinned` | Unchanged: true for a replayed rehearsal run (then `picked_by` is `"pin"`) |
 | `pinned_label` | New: `"Piese alese de Claude la repetiție. Tăierea și montajul se fac acum."` for a replayed run, null otherwise |
-| `clip_trimmed_to_s` | New: `15.0` when the clip was longer than 15 s and only its first 15 s were used; null otherwise |
+| `clip_trimmed_to_s` | New: the limit (`max_clip_s`, 60 s by default) when the clip was longer and only its first `max_clip_s` seconds were used; null otherwise |
+| `clip_length_s`, `max_clip_s` | New: the clip length used (after any trim; null without a clip) and the limit in force |
 | per candidate `reason_main`, `reasons_more` | New: the main reason (the model's or the saved run's own) and the measured ones, secondary. `reasons` is unchanged for older readers |
 
 ### When to ask (`category_confirm`)
@@ -82,13 +83,19 @@ Show `reason_main` as the reason and `reasons_more` as secondary detail. For a m
 calls a tempo "cerut" unless the customer's words named one ("lent", "energic", ...), and never reads as a drawback:
 "Tempo 125, ritm alert, peste un singur cadru de 10 s cu mișcare lentă."
 
-### Long clips (`clip_trimmed_to_s`)
+### Long clips (`clip_trimmed_to_s`, `clip_length_s`, `max_clip_s`)
 
-The server uses at most the first 15 s of a clip (`MAX_CLIP_S` in `api/routes_media.py`): a longer clip is copied
-to its first 15 s under `data/clips/trimmed/` and that copy is matched and rendered, so the cut is at most 15 s.
-`POST /api/clips`, `POST /api/match`, `POST /api/match-and-render` and `POST /api/render` carry
-`clip_trimmed_to_s: 15.0` then (null otherwise). `clip_path` and `clip_url` stay the clip as sent. Suggested
-line: "Am folosit primele 15 secunde din clip."
+The server uses at most the first `max_clip_s` seconds of a clip: 60 by default (the usual short-video lengths are
+15, 30 and 60 s), or `SYNC_NOW_MAX_CLIP_S` when it is a number from 5 to 120 (read once at start; anything else is
+ignored with a log line). `MAX_CLIP_S` in `api/routes_media.py` and `MAX_TARGET_LENGTH` in `songbrain/match.py`
+read the same variable. A longer clip is copied to its first `max_clip_s` seconds under `data/clips/trimmed/` and
+that copy is matched and rendered; the cut follows the clip's own length (the most whole bars that fit, across
+sections when one section is too short). `POST /api/clips`, `POST /api/match`, `POST /api/match-and-render` and
+`POST /api/render` carry `clip_trimmed_to_s` (the limit when trimmed, else null), `clip_length_s` (the length
+used) and `max_clip_s`. `clip_path` and `clip_url` stay the clip as sent. Suggested line, with the numbers from the
+answer: "Am folosit primele {clip_trimmed_to_s} secunde din clip." Over a clip longer than 20 s the first montage
+renders alone and the other two wait for it (their job has `waits_for`: the first job's id), so the first video is
+ready soonest; over a shorter clip the three render side by side as before.
 
 ### Errors
 
@@ -206,3 +213,7 @@ depend on the industry); sending one there is ignored.
 Run `POST /api/match` or `POST /api/match-and-render` again with `category` and `category_confirmed: true` only when
 the customer also wants other songs, picked for the corrected industry. That is a new pick (and, with a model, the
 usual look and pick calls); no other call is added.
+
+### Other songs (`exclude_song_ids`, `nudge`)
+
+`POST /api/match` and `POST /api/match-and-render` take `exclude_song_ids` (the songs already shown and turned down; unknown ids are ignored; at most 30) and `nudge` (the customer's few words about what they want instead, such as "mai lent"; trimmed, at most 120 characters). With either one the request is a fresh pick: no saved run is replayed (`pinned: false`, `pinned_label: null`), an excluded song never comes back, the clip's measurements and the look at its frames are reused from the earlier request for the same clip file, the category sent (`category`, `category_confirmed`) stays in force and `category_confirm.needed` is false; the model gets the titles turned down and the nudge as the customer's words, while the audio-measurement ranking continues below the excluded songs and reads the nudge with its tempo and mood words. Every answer carries `round` (1 for a first pick, else 1 + excluded / 3 rounded up), `more_available` (a song on offer for the category used would remain after this answer) and `message` (null, or "Ai văzut toate piesele potrivite din catalog pentru această categorie." with `candidates: []`, `more_available: false`, status 200, no render). With songs turned down, `picked_by_label` reads "Alte piese alese de Claude, fără cele pe care le-ai dat la o parte" (model) or "Alte piese, alese după măsurători audio" (no model).

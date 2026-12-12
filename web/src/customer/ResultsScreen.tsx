@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 
 import { videoUrlOf, type Choice, type ExplainResult } from '../api'
 import type { MatchMeta } from './contracts'
 import { bpm, secs, span } from './format'
-import { fromModel, type SongRule, type SongView } from './model'
+import { fromModel, type MoreState, type SongRule, type SongView } from './model'
 import { Notice, StatusChip } from './ui'
 import VideoPlayer from './VideoPlayer'
 import BeatDots from './results/BeatDots'
@@ -66,6 +66,65 @@ function reasonsOf(s: SongView): { main: string; more: string[] } {
 }
 
 const CATEGORY_HINT = 'Alege mai întâi categoria: regulile artistului țin cont de ea.'
+const MAX_NUDGE = 120
+
+/**
+ * "Arată alte 3 piese" and its optional words, after the cards (in the scrolling part, so the video above stays in
+ * view). Off with its sentence once the catalogue has nothing more; a failure says the server's words.
+ */
+function MoreSongs({ more, onMore }: { more: MoreState; onMore: (nudge: string) => void }) {
+  const [nudge, setNudge] = useState('')
+  const nudgeId = useId()
+  const noteId = useId()
+  const off = more.state === 'loading' || more.state === 'done'
+  const ask = () => {
+    if (!off) onMore(nudge)
+  }
+  return (
+    <div className="rs-more-songs">
+      <div className="field">
+        <label className="label" htmlFor={nudgeId}>
+          Ce ai vrea altfel, opțional
+        </label>
+        <input
+          id={nudgeId}
+          className="input"
+          type="text"
+          maxLength={MAX_NUDGE}
+          autoComplete="off"
+          enterKeyHint="search"
+          value={nudge}
+          onChange={(e) => setNudge(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              ask()
+            }
+          }}
+        />
+      </div>
+      <button
+        type="button"
+        className="btn btn-secondary"
+        aria-disabled={off}
+        aria-describedby={more.state === 'done' && more.message ? noteId : undefined}
+        onClick={ask}
+      >
+        {more.state === 'loading' ? 'Căutăm alte piese' : 'Arată alte 3 piese'}
+      </button>
+      {more.state === 'done' && more.message && (
+        <p className="label" id={noteId}>
+          {more.message}
+        </p>
+      )}
+      {more.state === 'error' && (
+        <Notice tone="accent" title="Nu am putut aduce alte piese">
+          {more.message && <p className="label">{more.message}</p>}
+        </Notice>
+      )}
+    </div>
+  )
+}
 /** The smallest video height on a short screen; under it the video may reach under the bar. */
 const MIN_VIDEO_H = 220
 
@@ -141,7 +200,19 @@ export default function ResultsScreen({
   onChoose,
   onPreloaded,
   onRestart,
+  sets,
+  setLabel,
+  more,
+  onMore,
+  onSet,
 }: {
+  /** Which set of songs is in view, of how many ("Setul 2 din 2"). */
+  sets: { index: number; count: number }
+  /** Who picked a set asked for with "Arată alte 3 piese"; null for the first pick. */
+  setLabel: string | null
+  more: MoreState
+  onMore: (nudge: string) => void
+  onSet: (index: number) => void
   songs: SongView[]
   explain: ExplainResult | null
   hasBrief: boolean
@@ -185,11 +256,27 @@ export default function ResultsScreen({
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const cat = readCategory(meta, category, categories)
   const askRef = useRef<HTMLHeadingElement>(null)
-  const pinned = meta?.pinned === true
+  // A set asked for with "Arată alte 3 piese" is a fresh pick, never the saved run.
+  const pinned = setLabel === null && meta?.pinned === true
 
   // Try to start the first finished render by itself once; any tap on a song starts that song's render.
   const [autoTry, setAutoTry] = useState(0)
   const triedFirst = useRef(false)
+
+  // When a new set arrives: the keyboard goes to its first card, the screen reader hears how many, and its first
+  // finished render may start by itself again.
+  const listRef = useRef<HTMLDivElement>(null)
+  const [newSaid, setNewSaid] = useState('')
+  const seenSets = useRef(sets.count)
+  useEffect(() => {
+    if (sets.count > seenSets.current) {
+      triedFirst.current = false
+      setNewSaid(songs.length === 1 ? 'O piesă nouă' : `${songs.length} piese noi`)
+      listRef.current?.querySelector<HTMLElement>('.song')?.focus()
+    }
+    seenSets.current = sets.count
+  }, [sets.count, songs.length])
+
   useEffect(() => {
     if (songSrc && !triedFirst.current && !userPicked) {
       triedFirst.current = true
@@ -247,7 +334,8 @@ export default function ResultsScreen({
 
   const needsCategory = cat?.needsChoice === true
   const songReady = Boolean(current && current.job?.status === 'done' && !currentRefusal)
-  const canChoose = songReady && !needsCategory
+  const searching = more.state === 'loading'
+  const canChoose = songReady && !needsCategory && !searching
   const placeholder = (() => {
     if (!current) return <p>Alege o piesă din listă.</p>
     if (currentRefusal) return <p>{refusalLine(currentRefusal)}</p>
@@ -272,14 +360,14 @@ export default function ResultsScreen({
     )
   })()
 
-  const picked = pickedLine(meta, explain, hasBrief)
+  const picked = setLabel ?? pickedLine(meta, explain, hasBrief)
   const trimmed = typeof meta?.clipTrimmedTo === 'number' ? Math.round(meta.clipTrimmedTo) : null
 
   const lead =
     songs.length === 1 ? 'O piesă pentru clipul tău.' : `${songs.length} piese pentru clipul tău. Atinge una ca să vezi montajul ei.`
 
   const hint = (() => {
-    if (canChoose) return null
+    if (canChoose || searching) return null
     if (current && currentRefusal) return 'Cererea pentru această piesă a fost refuzată. Alege alta.'
     if (current?.job?.status === 'failed') return 'Montajul a eșuat. Alege altă piesă sau un clip pregătit.'
     if (needsCategory) return CATEGORY_HINT
@@ -345,23 +433,55 @@ export default function ResultsScreen({
         </div>
       </div>
 
-      <div className="list" role="radiogroup" aria-label="Piese găsite">
-        {songs.map((s) => {
-          const id = s.candidate.song_id
-          return (
-            <SongCard
-              key={id}
-              s={s}
-              on={id === selected}
-              refusal={refused[id]}
-              onPick={() => {
-                onSelect(id)
-                setOriginalFor(null)
-                setAutoTry((n) => n + 1)
-              }}
-            />
-          )
-        })}
+      <div className="rs-songs">
+        {sets.count > 1 && !searching && (
+          <nav className="rs-sets" aria-label="Seturi de piese">
+            {sets.index > 0 && (
+              <button type="button" className="btn btn-quiet rs-set-btn" onClick={() => onSet(sets.index - 1)}>
+                Înapoi la piesele dinainte
+              </button>
+            )}
+            <span className="label rs-set-count">
+              Setul {sets.index + 1} din {sets.count}
+            </span>
+            {sets.index < sets.count - 1 && (
+              <button type="button" className="btn btn-quiet rs-set-btn" onClick={() => onSet(sets.index + 1)}>
+                Înainte
+              </button>
+            )}
+          </nav>
+        )}
+
+        {searching ? (
+          <p className="rs-busy tone-busy" role="status">
+            <span className="dot" aria-hidden="true" />
+            Căutăm alte piese
+          </p>
+        ) : (
+          <div className="list" role="radiogroup" aria-label="Piese găsite" ref={listRef}>
+            {songs.map((s) => {
+              const id = s.candidate.song_id
+              return (
+                <SongCard
+                  key={id}
+                  s={s}
+                  on={id === selected}
+                  refusal={refused[id]}
+                  onPick={() => {
+                    onSelect(id)
+                    setOriginalFor(null)
+                    setAutoTry((n) => n + 1)
+                  }}
+                />
+              )
+            })}
+          </div>
+        )}
+
+        <MoreSongs more={more} onMore={onMore} />
+        <p className="visually-hidden" aria-live="polite">
+          {newSaid}
+        </p>
       </div>
 
       <div className="actions">

@@ -37,6 +37,7 @@ import {
   ruleFor,
   sceneIdFromUrl,
   storeSale,
+  withView,
   type AccountState,
   type Origin,
   type Run,
@@ -63,6 +64,9 @@ const STEP_INDEX: Record<Step, number> = { start: 0, brief: 1, working: 1, resul
 const POLL_MS = 700
 const EXPLAIN_POLL_MS = 800
 const EXPLAIN_GIVE_UP_MS = 30_000
+
+/** "Arată alte 3 piese" is off once the catalogue has nothing more for this category. */
+const ALL_SEEN = 'Ai văzut toate piesele potrivite din catalog pentru această categorie.'
 
 /** The use the price screen opens with before the server's options arrive. */
 const BASE_USE: SaleUse = { platforms: ['tiktok'], paid: false, territory: 'RO', videos: 1, months: 12, artist_appears: false }
@@ -215,6 +219,8 @@ export default function CustomerFlow() {
   const [sale, setSale] = useState<Sale | null>(null)
   const [saleOrigin, setSaleOrigin] = useState<Origin | null>(null)
   const runAbort = useRef<AbortController | null>(null)
+  /** The pending "Arată alte 3 piese" request. */
+  const moreAbort = useRef<AbortController | null>(null)
   /** When the current flow started (file chosen, clip submitted, scene started); a retry keeps it. */
   const flowStart = useRef<{ source: Source; at: string } | null>(null)
   const resultsShownFor = useRef<Source | null>(null)
@@ -422,7 +428,13 @@ export default function CustomerFlow() {
     loadPreloaded()
   }, [loadPreloaded])
 
-  useEffect(() => () => runAbort.current?.abort(), [])
+  useEffect(
+    () => () => {
+      runAbort.current?.abort()
+      moreAbort.current?.abort()
+    },
+    [],
+  )
 
   // ---- a run: upload (for a filmed clip), then match and render together ----
 
@@ -457,6 +469,10 @@ export default function CustomerFlow() {
         explain: null,
         meta: null,
         clipUrl: null,
+        sets: [],
+        view: 0,
+        more: { state: 'idle', message: null },
+        request: null,
       })
       show('working')
       try {
@@ -510,6 +526,7 @@ export default function CustomerFlow() {
           return
         }
         const explainId = isObj(res) && typeof res.explain_id === 'string' && res.explain_id ? res.explain_id : null
+        const explain: ExplainResult | null = explainId ? { explain_id: explainId, status: 'running' } : null
         setRun((r) =>
           r && r.source === source
             ? {
@@ -519,7 +536,10 @@ export default function CustomerFlow() {
                 phase: 'rendering',
                 candidates,
                 explainId,
-                explain: explainId ? { explain_id: explainId, status: 'running' } : null,
+                explain,
+                sets: [{ candidates, explainId, explain, label: null, fresh: false }],
+                view: 0,
+                request: body,
               }
             : r,
         )
@@ -673,7 +693,12 @@ export default function CustomerFlow() {
     let timer: ReturnType<typeof setTimeout> | undefined
     const ac = new AbortController()
     const until = Date.now() + EXPLAIN_GIVE_UP_MS
-    const settle = (e: ExplainResult) => setRun((r) => (r && r.explainId === explainId ? { ...r, explain: e } : r))
+    const settle = (e: ExplainResult) =>
+      setRun((r) =>
+        r && r.explainId === explainId
+          ? { ...r, explain: e, sets: r.sets.map((s) => (s.explainId === explainId ? { ...s, explain: e } : s)) }
+          : r,
+      )
     const tick = async () => {
       let res: ExplainResult | null = null
       try {
@@ -783,9 +808,88 @@ export default function CustomerFlow() {
     return run.clipUrl ?? listed ?? null
   }, [run, ownClipUrl, preloaded.clips])
 
+  // ---- other songs: "Arată alte 3 piese" asks again, leaving out every song shown in this run ----
+
+  const askMore = useCallback(
+    async (nudgeRaw: string) => {
+      if (!run || !run.request || run.more.state === 'loading' || run.more.state === 'done') return
+      const source = run.source
+      const shown = Array.from(new Set(run.sets.flatMap((s) => s.candidates.map((c) => c.song_id))))
+      const nudge = nudgeRaw.trim()
+      const body: MatchAndRenderRequest = {
+        ...run.request,
+        category: category ?? run.meta?.categoryUsed ?? null,
+        category_confirmed: true,
+        account_id: activeAccount.account_id,
+        exclude_song_ids: shown,
+        ...(nudge ? { nudge } : {}),
+      }
+      moreAbort.current?.abort()
+      const ac = new AbortController()
+      moreAbort.current = ac
+      const setMore = (more: Run['more']) => setRun((r) => (r && r.source === source ? { ...r, more } : r))
+      setMore({ state: 'loading', message: null })
+      try {
+        const res: unknown = await api.matchAndRender(body, ac.signal)
+        if (ac.signal.aborted) return
+        const o: Obj = isObj(res) ? res : {}
+        const said = typeof o.message === 'string' && o.message.trim() ? o.message.trim() : null
+        const allSeen = said ?? ALL_SEEN
+        const candidates = readCandidates(res)
+        if (!candidates.length) {
+          setMore({ state: 'done', message: allSeen })
+          return
+        }
+        // An older server ignores the songs to leave out and answers the same ones: keep the set in view.
+        const fresh = candidates.filter((c) => !shown.includes(c.song_id))
+        if (!fresh.length) {
+          setMore({ state: 'done', message: 'Nu am găsit alte piese pentru acest clip' })
+          return
+        }
+        const meta = readMatchMeta(res)
+        const sentLabel = typeof o.picked_by_label === 'string' && o.picked_by_label.trim() ? o.picked_by_label.trim() : null
+        // A fresh pick: the answer's own words, never the saved-run sentence.
+        const label =
+          sentLabel && !meta.pinned
+            ? sentLabel
+            : meta.pickedBy === 'features'
+              ? 'Alte piese, alese după măsurători audio'
+              : 'Alte piese alese de Claude, fără cele pe care le-ai dat la o parte'
+        const explainId = typeof o.explain_id === 'string' && o.explain_id ? o.explain_id : null
+        const explain: ExplainResult | null = explainId ? { explain_id: explainId, status: 'running' } : null
+        const more: Run['more'] = o.more_available === false ? { state: 'done', message: allSeen } : { state: 'idle', message: null }
+        setRun((r) => {
+          if (!r || r.source !== source) return r
+          const sets = [...r.sets, { candidates: fresh, explainId, explain, label, fresh: true }]
+          return withView({ ...r, sets, more }, sets.length - 1)
+        })
+        setSelected(fresh[0]?.song_id ?? null)
+        setUserPicked(false)
+      } catch (e) {
+        if (isAbort(e) || ac.signal.aborted) return
+        setMore({ state: 'error', message: messageOf(e) })
+      }
+    },
+    [run, category, activeAccount],
+  )
+
+  /** Brings an earlier (or later) set back into view, without a new request. */
+  const showSet = useCallback(
+    (i: number) => {
+      if (!run || !run.sets[i] || run.more.state === 'loading') return
+      const set = run.sets[i]
+      const ready = set.candidates.find((c) => run.jobs[c.job_id]?.status === 'done' && !refused[c.song_id])
+      setRun((r) => (r ? withView(r, i) : r))
+      setSelected((ready ?? set.candidates[0])?.song_id ?? null)
+      setUserPicked(false)
+    },
+    [run, refused],
+  )
+
   /** "Începe din nou": the account the page opened with, the default use, no run, no request kept. */
   const reset = useCallback(() => {
     runAbort.current?.abort()
+    moreAbort.current?.abort()
     flowStart.current = null
     resultsShownFor.current = null
     sceneUse.current = null
@@ -1006,6 +1110,11 @@ export default function CustomerFlow() {
           categories={options.categories}
           onCategory={(id: string) => setCategory(id)}
           clipUrl={clipUrl}
+          sets={{ index: run.view, count: run.sets.length }}
+          setLabel={run.sets[run.view]?.fresh ? (run.sets[run.view]?.label ?? null) : null}
+          more={run.request ? run.more : { state: 'done', message: null }}
+          onMore={(nudge) => void askMore(nudge)}
+          onSet={showSet}
         />
       )}
       {step === 'use' && selectedSong && category && (
