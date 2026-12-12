@@ -12,13 +12,6 @@ const MAX_WORDS = 140
 /** "Adaugă un ton": words a chip adds to the field, or takes out of it. */
 const TONES = ['energic', 'relaxat', 'amuzant', 'premium', 'de vară', 'de sărbători', 'pentru tineri', 'lansare', 'reducere']
 
-/** The placeholder turns between these while the field is empty and not in use (only the first with reduced motion). */
-const EXAMPLES = [
-  'ex. suc de mere la doză, rece, de vară',
-  'ex. cafenea nouă în centru, relaxat, pentru tineri',
-  'ex. reducere de sărbători la adidași, energic',
-]
-const EXAMPLE_MS = 3500
 
 /** A word as compared: no case, no diacritics, no punctuation around it. */
 function bare(word: string): string {
@@ -65,13 +58,6 @@ function toggleTone(text: string, tone: string): string {
   return parts.join(', ')
 }
 
-function reducedMotion(): boolean {
-  try {
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  } catch {
-    return false
-  }
-}
 
 /** Uploads through the public https tunnel are capped by its provider at 100 MB: check against 95 MB. */
 const TUNNEL_MAX_BYTES = 95 * 1024 * 1024
@@ -166,14 +152,7 @@ export default function StartScreen({
   const chosenRef = useRef<HTMLElement | null>(null)
   const chosenId = useId()
   const tonesId = useId()
-  const [wordsFocused, setWordsFocused] = useState(false)
-  const [example, setExample] = useState(0)
-  const turning = !words && !wordsFocused
-  useEffect(() => {
-    if (!turning || reducedMotion()) return
-    const t = window.setInterval(() => setExample((n) => (n + 1) % EXAMPLES.length), EXAMPLE_MS)
-    return () => window.clearInterval(t)
-  }, [turning])
+
   const touch = useMemo(hasTouch, [])
   const headId = useId()
   const wordsId = useId()
@@ -300,15 +279,15 @@ export default function StartScreen({
       <header className="intro">
         <h1>Clipul tău, montat pe muzică, gata de postat</h1>
         <p className="lead">
-          Filmezi produsul. Alegem piesa din catalogul casei de discuri sau o alegi tu, o tăiem pe frază, îți montăm clipul
-          pe bătăi și pregătim draftul de licență, dacă regulile artistului permit.
+          Filmezi produsul. Alegem piesa, o tăiem pe frază și montăm clipul pe ritm. Primești pe loc draftul de licență,
+          dacă artistul permite.
         </p>
         <ol className="how">
           <li>
             <span className="how-n num">1</span>Filmezi produsul, până la un minut
           </li>
           <li>
-            <span className="how-n num">2</span>Alegem piesa și îți montăm clipul pe bătăi
+            <span className="how-n num">2</span>Alegem piesa și îți montăm clipul pe ritm
           </li>
           <li>
             <span className="how-n num">3</span>Primești montajul gata de postat și draftul de licență
@@ -357,10 +336,8 @@ export default function StartScreen({
             autoComplete="off"
             enterKeyHint="done"
             value={words}
-            placeholder={EXAMPLES[reducedMotion() ? 0 : example] ?? EXAMPLES[0]}
+            placeholder="ex. cafenea nouă, relaxat"
             aria-describedby={helpId}
-            onFocus={() => setWordsFocused(true)}
-            onBlur={() => setWordsFocused(false)}
             onChange={(e) => onWords(e.target.value)}
           />
           <p className="label" id={helpId}>
@@ -440,10 +417,10 @@ export default function StartScreen({
           </section>
         )}
 
-        {error && <Notice tone="accent" title={error} />}
-
         {chosen ? (
           <div className="actions">
+            {/* A refused clip is said here, in the bar, right above the button. */}
+            {error && <Notice tone="accent" title={error} />}
             <button type="button" className="btn btn-primary" onClick={() => send(chosen)}>
               {chosen.length > 1 ? `Montează cele ${clips(chosen.length)}` : 'Montează clipul'}
             </button>
@@ -453,6 +430,7 @@ export default function StartScreen({
           </div>
         ) : (
           <div className="actions">
+            {error && <Notice tone="accent" title={error} />}
             <label className={checking === 'one' ? 'btn btn-primary file-btn is-waiting' : 'btn btn-primary file-btn'}>
               <input
                 className="visually-hidden"
@@ -465,7 +443,9 @@ export default function StartScreen({
               />
               {checking === 'one' ? 'Citim clipul' : touch ? 'Filmează clipul' : 'Alege un clip de pe laptop'}
             </label>
-            {!touch && (
+            {touch ? (
+              <p className="label hint">Filmează între 8 și 15 secunde, cu produsul în cadru.</p>
+            ) : (
               <p className="label hint" id={fileHelpId}>
                 Se deschide lista de fișiere a laptopului.
               </p>
@@ -481,7 +461,7 @@ export default function StartScreen({
                 disabled={checking !== null}
                 onChange={(e) => void pickedMany(e)}
               />
-              {checking === 'many' ? 'Citim clipurile' : 'Alege mai multe clipuri'}
+              {checking === 'many' ? 'Citim clipurile' : touch ? 'Alege din galerie' : 'Alege mai multe clipuri'}
             </label>
             <button type="button" className="btn btn-secondary" onClick={onPreloaded}>
               Alege un clip pregătit

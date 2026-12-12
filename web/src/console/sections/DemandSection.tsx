@@ -1,7 +1,6 @@
-// "Cerere pe categorii": requests at our table per category, each bar split by what happened to them.
+// "Cererea pe categorii": the requests received through SYNC NOW per category, each bar split by what happened.
 // Horizontal stacked bars, largest first, one shared length scale; the total is written at each bar's tip.
-// All time, seed rows left out (the endpoint's default): the sub-line says so, because the list and the band above
-// count on other bases. Colours by meaning, as on the other screens: issued --ok, waiting --muted (neutral), refused
+// All time, pre-loaded rows included (include_seed=1), as the sales table and the customer kinds count them. Colours by meaning, as on the other screens: issued --ok, waiting --muted (neutral), refused
 // --b (the artist console's "Niciodată"), the rest --line. Cobalt is not used: it is "master" and the action colour.
 // Fuchsia next to green is close for deutan eyes, so refused segments are also striped and waiting sits between them;
 // every series is named in the legend, the tooltip and the table.
@@ -23,7 +22,7 @@ import { fmtInt, plural } from '../words'
 import './insights.css'
 
 const POLL_MS = 5000
-const NOTE = 'Cereri la masa noastră, nu cererea din piață.'
+const NOTE = 'Cererile primite prin SYNC NOW, nu toată piața.'
 const TIP_W = 260
 const TIP_H = 132
 
@@ -51,7 +50,7 @@ const MOCK_DEMAND = {
     { id: 'crypto', label: 'Criptomonede și investiții', refused: 1, total: 1 },
     { id: 'other', label: 'Altele', issued: 1, total: 1 },
   ],
-  note: 'Cereri la masa noastră, nu cererea din piață. Date de exemplu.',
+  note: NOTE,
 }
 
 const cereri = (n: number) => `${fmtInt(n)} ${plural(n, 'cerere', 'cereri', 'de cereri')}`
@@ -159,7 +158,7 @@ export default function DemandSection({ artist }: SectionProps) {
   const max = rows.reduce((m, r) => Math.max(m, r.total), 0)
 
   const totals = data?.totals ?? null
-  const period = mock ? 'Date de exemplu, nu de la server' : 'De la început'
+  const period = 'De la început'
   const showOther = totals ? otherOf(totals) > 0 : false
   const showUnknown = rows.some((r) => unknownOf(r) > 0)
   const legend = LEGEND.filter((p) => p.key !== 'other' || showOther)
@@ -180,7 +179,7 @@ export default function DemandSection({ artist }: SectionProps) {
     <section className="cn-section in-sec" aria-labelledby="in-demand-h">
       <div className="cn-section__head">
         <div>
-          <h2 id="in-demand-h">Cerere pe categorii</h2>
+          <h2 id="in-demand-h">Cererea pe categorii</h2>
           <p className="cn-sub">
             {period}
             {totals && totals.total > 0
@@ -310,7 +309,7 @@ export default function DemandSection({ artist }: SectionProps) {
           )}
 
           <div className="in-foot">
-            <p className="in-note">{data.note ?? NOTE}</p>
+            <p className="in-note">{NOTE}</p>
             <button
               type="button"
               className="cn-btn in-toggle"
@@ -325,7 +324,7 @@ export default function DemandSection({ artist }: SectionProps) {
           <div id="in-demand-table" className={`in-tablewrap${showTable ? '' : ' cn-sr'}`}>
             <table className="cn-table in-table">
               <caption className="cn-sr">
-                Cereri pe categorii, după starea lor. {period}. {data.note ?? NOTE}
+                Cereri pe categorii, după starea lor. {period}. {NOTE}
               </caption>
               <thead>
                 <tr>

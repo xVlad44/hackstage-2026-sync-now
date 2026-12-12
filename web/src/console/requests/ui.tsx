@@ -66,6 +66,33 @@ export function errorText(e: unknown): string {
   return "Serverul nu a răspuns.";
 }
 
+/** The console's phone width: below it the queue card puts its decision first and the search hint gets shorter. */
+export const NARROW = "(max-width: 560px)";
+
+/** Whether a media query matches now, kept in step with the window. */
+export function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => {
+    try {
+      return window.matchMedia(query).matches;
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    let m: MediaQueryList;
+    try {
+      m = window.matchMedia(query);
+    } catch {
+      return;
+    }
+    const sync = () => setOn(m.matches);
+    sync();
+    m.addEventListener("change", sync);
+    return () => m.removeEventListener("change", sync);
+  }, [query]);
+  return on;
+}
+
 /** The time now, read again every `everyMs` (for "Așteaptă de 12 min"). */
 export function useNow(everyMs: number): number {
   const [now, setNow] = useState(() => Date.now());

@@ -62,9 +62,21 @@
   color: var(--muted);
   margin-bottom: 4px;
 }
+/* numbers: the number font, tabular digits, never broken inside (the page's body breaks long words anywhere) */
 .cn-num {
   font-family: var(--num);
-  font-variant-numeric: tabular-nums;
+  /* not tabular: in this font tabular figures also widen the comma, the point and the colon */
+  font-variant-numeric: normal;
+  overflow-wrap: normal;
+}
+/* a time or a percentage: tabular digits would space out its colon or comma ("18 : 57", "16 ,7%") */
+.cn-plain {
+  font-variant-numeric: normal;
+}
+/* a price or a count stays on one line */
+.cn-nowrap {
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 .cn-id {
   display: block;
@@ -370,11 +382,15 @@
   font-size: 13px;
   color: var(--muted);
 }
+/* big numbers use the number font (the display font's digits read squashed), tabular, bold */
 .cn-tile__value {
-  font-family: var(--display);
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
   font-size: 40px;
   line-height: 1.1;
-  font-weight: 600;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 .cn-tile__unit {
   font-size: 13px;
@@ -487,6 +503,12 @@
 .cn-table th.cn-r {
   text-align: right;
 }
+/* body lets long words break anywhere, which lets a table squeeze a column to one letter per line:
+   in cells a word breaks only when it cannot fit at all */
+.cn-table td,
+.cn-table th {
+  overflow-wrap: break-word;
+}
 .cn-table td {
   padding: 12px;
   border-bottom: 1px solid var(--line);
@@ -526,6 +548,12 @@
 }
 .cn-table--sales th:nth-child(2) {
   width: 14%;
+}
+.cn-table--sales th:nth-child(3) {
+  width: 11%;
+}
+.cn-table--sales th:nth-child(4) {
+  width: 13%;
 }
 .cn-table--sales th:nth-child(5) {
   width: 15%;
@@ -1093,6 +1121,24 @@
 .cn-now__none {
   font-size: 15px;
   color: var(--muted);
+}
+/* a request waiting for approval: one line, its card is right below */
+.cn-now__line {
+  font-size: 15px;
+}
+
+/* the split in the list: one line in the number font; on a phone it may wrap between the parts, never inside one */
+.cn-splitline {
+  display: inline-block;
+  max-width: 190px;
+  font-size: 14px;
+  /* breaks only between the two parts: inside a part the spaces are non-breaking */
+  white-space: normal;
+}
+@media (max-width: 560px) {
+  .cn-splitline {
+    white-space: normal;
+  }
 }
 .cn.cn--stage .cn-now {
   padding: 12px 18px;

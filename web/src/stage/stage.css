@@ -103,11 +103,11 @@
 
 .st-time {
   display: block;
-  font-family: var(--display);
+  font-family: var(--num);
   font-weight: 700;
   font-size: clamp(64px, 5.4vw, 104px);
   line-height: 0.95;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
   white-space: nowrap;
@@ -120,22 +120,16 @@
   white-space: normal;
 }
 
-/* fixed cells: the value never shifts sideways while it ticks, whatever the font's own figures do */
-.st-time__d {
-  display: inline-block;
-  width: 0.66em;
-  text-align: center;
-}
-
+/* the number font's tabular digits all have one width (tnum), so the cells take the glyph's own width: no gaps,
+   and the value still never shifts sideways while it ticks */
+.st-time__d,
 .st-time__sep {
-  display: inline-block;
-  width: 0.26em;
-  text-align: center;
+  display: inline;
 }
 
 .st-time__u {
   font-family: var(--body);
-  font-size: 0.4em;
+  font-size: max(16px, 0.4em);
   font-weight: 600;
   letter-spacing: 0;
   white-space: pre;
@@ -170,7 +164,9 @@
   min-width: 0;
 }
 
+/* two lines high even when the label takes one, so the three values sit on one line */
 .st-counter__label {
+  min-height: 2.5em;
   font-family: var(--body);
   font-size: 16px;
   font-weight: 600;
@@ -180,12 +176,12 @@
 }
 
 .st-counter__value {
-  font-family: var(--display);
+  font-family: var(--num);
   font-weight: 700;
   font-size: 44px;
   font-size: clamp(32px, 30cqi, 56px);
   line-height: 1;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--ink);
@@ -199,7 +195,7 @@
 
 .st-unit {
   font-family: var(--body);
-  font-size: 0.4em;
+  font-size: max(16px, 0.4em);
   font-weight: 600;
   letter-spacing: 0;
   white-space: pre;
@@ -287,35 +283,7 @@
   gap: calc(var(--space) * 1.5);
 }
 
-.st-scene__why {
-  max-width: 300px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 16px;
-  font-weight: 500;
-}
-
-/* a scene that is not ready: no glass, a dashed edge and the reason in words */
-:root .st-scene:disabled {
-  background: transparent;
-  border: 1px dashed var(--muted);
-  box-shadow: none;
-  color: var(--muted);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-:root .st-scene:disabled:hover,
-:root .st-scene:disabled:active {
-  transform: none;
-  border-color: var(--muted);
-  box-shadow: none;
-}
-
-:root .st-scene:disabled::before {
-  content: none;
-}
+/* a scene that is not ready is not drawn here at all: the launcher lists it with its reason */
 
 /* what the running scene should do next, for the presenter */
 .st-expect {
@@ -592,7 +560,7 @@
   }
 
   :root .st-strip .status {
-    font-size: 15px;
+    font-size: 16px;
     line-height: 1.2;
     padding: calc(var(--space) * 0.75) calc(var(--space) * 3);
   }
@@ -629,7 +597,7 @@
   }
 
   .st-facts {
-    font-size: 15px;
+    font-size: 16px;
   }
 
   /* counters: three lines instead of three columns */
@@ -655,24 +623,24 @@
   }
 
   .st-line__fig {
-    font-family: var(--display);
+    font-family: var(--num);
     font-weight: 700;
     font-size: 26px;
     line-height: 1.05;
-    letter-spacing: -0.02em;
+    letter-spacing: 0;
     font-variant-numeric: tabular-nums;
     color: var(--ink);
   }
 
   .st-line__text {
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 500;
     color: var(--ink);
   }
 
   .st-counters__note {
     display: none;
-    font-size: 15px;
+    font-size: 16px;
   }
 
   .st-counters__note.is-blank {
@@ -706,7 +674,7 @@
   :root .st-scene,
   :root .st-restart,
   :root .st-menu-btn {
-    font-size: 15px;
+    font-size: 16px;
     padding: calc(var(--space) * 1.5) calc(var(--space) * 3.5);
   }
 
@@ -739,13 +707,8 @@
     max-width: none;
   }
 
-  .st-scene-list .st-scene__why {
-    max-width: none;
-    white-space: normal;
-  }
-
   .st-expect {
-    font-size: 15px;
+    font-size: 16px;
     line-height: 1.25;
     -webkit-line-clamp: 3;
   }
@@ -764,7 +727,7 @@
   }
 
   .st-parked {
-    font-size: 15px;
+    font-size: 16px;
     padding: calc(var(--space) * 1) calc(var(--space) * 3);
   }
 }
@@ -853,11 +816,6 @@
 
   .st-time {
     font-size: 56px;
-  }
-
-  .st-scene__why {
-    max-width: 100%;
-    white-space: normal;
   }
 }
 

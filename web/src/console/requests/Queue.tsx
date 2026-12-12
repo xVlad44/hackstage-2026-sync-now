@@ -12,7 +12,7 @@ import { AdScreenBlock, screenWarning } from "./Assist";
 import type { Assist } from "./Assist";
 import { ClipPlayer, clipUrl } from "./Clip";
 import { describeUse, firstArtist, saleCategory, songArtist, songTitle } from "./describe";
-import { Busy, Notice, Retry, useNow, useReducedMotion } from "./ui";
+import { Busy, NARROW, Notice, Retry, useMedia, useNow, useReducedMotion } from "./ui";
 
 const SENDING: Record<ActKind, string> = {
   approve: "Salvăm aprobarea",
@@ -204,6 +204,9 @@ function QueueCard({
   const credit = songArtist(sale, songs);
   const use = describeUse(sale);
   const waited = waitedLabel(sale.created_at, now);
+  // On a phone the decision comes first, before the montage, as on the stage (the DOM order, so focus follows it).
+  const narrow = useMedia(NARROW);
+  const first = stage || narrow;
 
   // On the stage nothing may sit above the decide buttons: the warning opens below them, with the description.
   const decide = (
@@ -220,7 +223,7 @@ function QueueCard({
 
   return (
     <li id={`cn-card-${sale.sale_id}`} tabIndex={-1} className={`cn-card${isNew ? " cn-card--new" : ""}`}>
-      <ClipPlayer src={clipUrl(sale)} title={`${brand}, ${title}`} autoPlay />
+      {!narrow && <ClipPlayer src={clipUrl(sale)} title={`${brand}, ${title}`} autoPlay />}
       <div className="cn-card__body">
         <div className="cn-card__head">
           {isNew && (
@@ -231,13 +234,14 @@ function QueueCard({
           )}
           <h3 className="cn-card__brand">{brand}</h3>
           <p className="cn-small">
-            {kindLabel(sale.customer_kind)} · cerută la <span className="cn-num">{fmtWhen(sale.created_at)}</span>
+            {kindLabel(sale.customer_kind)} · cerută la <span className="cn-num cn-plain">{fmtWhen(sale.created_at)}</span>
           </p>
           {waited && <p className="cn-wait cn-num">{waited}</p>}
         </div>
 
-        {stage && decide}
+        {first && decide}
         {stage && screen}
+        {narrow && <ClipPlayer src={clipUrl(sale)} title={`${brand}, ${title}`} autoPlay />}
 
         <dl className="cn-facts cn-card__facts">
           <div>
@@ -255,7 +259,7 @@ function QueueCard({
             <dt>Preț</dt>
             <dd>
               {sale.price ? (
-                <span className="cn-num cn-strong">{fmtMoney(sale.price.amount, sale.price.currency)}</span>
+                <span className="cn-num cn-nowrap cn-strong">{fmtMoney(sale.price.amount, sale.price.currency)}</span>
               ) : (
                 DASH
               )}
@@ -273,7 +277,7 @@ function QueueCard({
         </div>
 
         {!stage && screen}
-        {!stage && decide}
+        {!first && decide}
       </div>
     </li>
   );
@@ -404,6 +408,9 @@ export function DecideControls({
           </button>
         </div>
       )}
+      <p className="cn-small">
+        Decizi în numele {artist ? `lui ${artist}` : "artistului"}. Decizia apare și în consola artistului.
+      </p>
 
       {canRemember && (
         <label className="cn-tick" htmlFor={tickId}>
@@ -417,7 +424,8 @@ export function DecideControls({
           <span>
             Ține minte pentru {brand}
             <span className="cn-small">
-              La toate {songsOf(artist)}. „Niciodată” rămâne refuz.
+              De acum, cererile {brand} pentru {songsOf(artist)} se aprobă automat în categoriile pe „Doar cu acord”.
+              „Niciodată” rămâne refuz.
             </span>
           </span>
         </label>

@@ -10,7 +10,7 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
 /** The one sentence for a run whose songs come from a saved rehearsal pick (stage strip and launcher alike). */
-export const SAVED_RUN = 'Piese alese de Claude la repetiție, montaj făcut acum'
+export const SAVED_RUN = 'Piese alese de Claude dinainte, montaj făcut acum'
 
 export class StageHttpError extends Error {
   readonly status: number
@@ -74,8 +74,9 @@ export function readToday(raw: unknown): Today {
 
 /** Throws StageHttpError; a 404 means the insights router is not loaded yet. `since` as the address gave it. */
 export async function fetchToday(signal?: AbortSignal, since?: string | null): Promise<Today> {
-  const q = since ? `?since=${encodeURIComponent(since)}` : ''
-  return readToday(await getJson(`/api/insights/today${q}`, signal))
+  // the pre-loaded rows count too (include_seed=1), as in the label console's fetchToday
+  const q = since ? `&since=${encodeURIComponent(since)}` : ''
+  return readToday(await getJson(`/api/insights/today?include_seed=1${q}`, signal))
 }
 
 // ---- GET /api/sales?limit=1 (the newest sale, for a visitor who films on their own phone) ----

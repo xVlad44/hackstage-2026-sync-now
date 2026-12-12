@@ -81,7 +81,7 @@ function LeadCard({ sale, songs, assist }: { sale: Sale; songs: Map<string, Cata
         <div>
           <h3 className="cn-card__brand">{brand}</h3>
           <p className="cn-small">
-            {kindLabel(sale.customer_kind)} · cerută la <span className="cn-num">{fmtWhen(sale.created_at)}</span>
+            {kindLabel(sale.customer_kind)} · cerută la <span className="cn-num cn-plain">{fmtWhen(sale.created_at)}</span>
           </p>
         </div>
         <StatusChip sale={sale} />

@@ -1,7 +1,8 @@
 // "Tocmai acum": the newest request of the last ten minutes, whatever happened to it, the moment the console's
 // polling sees it, so a request decided on the spot (a draft issued at once) is seen arriving too. Seed rows never
 // show. A new request replaces the strip's content with the page's arrival motion (sn-pop, off under reduced
-// motion); the page's live region says "Cerere nouă: …" (arrivalText).
+// motion); the page's live region says "Cerere nouă: …" (arrivalText). A request that waits for approval is one
+// line here (its card is right below, in the queue), without the montage.
 
 import { useMemo } from "react";
 import type { CatalogueSong, Sale } from "../data";
@@ -36,7 +37,7 @@ export function outcomeText(s: Sale): string {
   }
 }
 
-/** "Cerere nouă: Băuturi Exemplu, emis pe loc", for the page's polite live region. */
+/** "Cerere nouă: Cafeneaua din Colț, emis pe loc", for the page's polite live region. */
 export function arrivalText(s: Sale): string {
   const what =
     s.status === "draft_issued" && (s.decision?.by ?? "rules") === "rules"
@@ -50,8 +51,8 @@ export function arrivalText(s: Sale): string {
 function agoText(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   if (s < 5) return "chiar acum";
-  if (s < 60) return `acum ${s} s`;
-  return `acum ${Math.floor(s / 60)} min`;
+  if (s < 60) return `acum ${s}\u00a0s`;
+  return `acum ${Math.floor(s / 60)}\u00a0min`;
 }
 
 export function NowStrip({
@@ -107,6 +108,25 @@ function NowItem({
   const src = clipUrl(sale);
   const priced = sale.price && sale.status !== "refused" && sale.status !== "lead";
   const ago = sale.created_at ? agoText(now - new Date(sale.created_at).getTime()) : null;
+  const reveal = (
+    <button type="button" className="cn-btn cn-btn--small cn-now__go" onClick={() => onReveal(sale)}>
+      Arată cererea
+    </button>
+  );
+
+  // A request that waits for approval has its card right below, in the queue: one line here, without the montage.
+  if (sale.status === "pending_approval") {
+    return (
+      <div className="cn-now__item cn-now__item--noclip cn-now__item--line">
+        <p className="cn-now__line">
+          <span className="cn-strong">{brand}</span>, {title}
+          {ago && <span className="cn-muted cn-num cn-plain"> · {ago}</span>}
+          <span className="cn-muted"> · așteaptă acordul, mai jos</span>
+        </p>
+        {reveal}
+      </div>
+    );
+  }
 
   return (
     <div className={`cn-now__item${src ? "" : " cn-now__item--noclip"}`}>
@@ -118,7 +138,7 @@ function NowItem({
       <div className="cn-now__body">
         <p className="cn-now__brand">
           <span className="cn-strong">{brand}</span>
-          {ago && <span className="cn-muted cn-num"> {ago}</span>}
+          {ago && <span className="cn-muted cn-num cn-plain"> {ago}</span>}
         </p>
         <p className="cn-now__song">
           {title}
@@ -133,14 +153,12 @@ function NowItem({
           {priced && sale.price && (
             <span className="cn-num">
               {" "}
-              · {fmtMoney(sale.price.amount, sale.price.currency)}
+              · <span className="cn-nowrap">{fmtMoney(sale.price.amount, sale.price.currency)}</span>
             </span>
           )}
         </p>
       </div>
-      <button type="button" className="cn-btn cn-btn--small cn-now__go" onClick={() => onReveal(sale)}>
-        Arată cererea
-      </button>
+      {reveal}
     </div>
   );
 }

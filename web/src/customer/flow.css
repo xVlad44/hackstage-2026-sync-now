@@ -251,7 +251,8 @@
   bottom: 0;
   transform: translateX(-50%);
   pointer-events: none;
-  background: linear-gradient(to top, var(--bg) 45%, color-mix(in srgb, var(--bg) 70%, transparent) 75%, transparent);
+  /* solid behind the buttons; only its top 32 px fade, so no text shows through */
+  background: linear-gradient(to top, var(--bg) calc(100% - 32px), transparent);
 }
 
 /* ---- fields ---- */
@@ -1152,4 +1153,81 @@
 /* a montage that is not 9:16 (4:5, 1:1) is shown whole inside the same 9:16 box: the layout never jumps */
 .player.is-letterbox video {
   object-fit: contain;
+}
+
+/* the player while its file loads or stalls: the same button, saying so, with the share buffered */
+.player-play.is-loading {
+  font-variant-numeric: tabular-nums;
+}
+
+.player-play.is-loading .dot {
+  background: currentColor;
+}
+
+/* the working screen: a stage's detail ("3 piese") and its chip never break inside themselves */
+.stage-label {
+  min-width: 0;
+}
+
+.stage-side {
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.stage-side > * {
+  white-space: nowrap;
+}
+
+.work-slow {
+  margin: 0;
+}
+
+/* "Alege <titlu>": the song's name in the main button, two lines at most */
+.btn-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* the actions bar may hold a notice (a refused clip, a request that did not save) right above its button */
+.actions > .notice {
+  margin: 0;
+}
+
+/* on the phone a song card gives one reason; the measured ones stay for the wide screen */
+@media (max-width: 1023px) {
+  .song .reasons {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .actions > .notice {
+    flex-basis: 100%;
+  }
+}
+
+/* secondary text on the phone flow: 14 px, not 13 */
+:root .flow .label,
+:root .flow .song-meta,
+:root .flow .status,
+:root .flow .player-pause,
+:root .flow .rs-rule,
+:root .flow .rs-map-legend,
+:root .flow .rs-catpick-head,
+:root .flow .cm-line-detail,
+:root .flow .brand {
+  font-size: 14px;
+}
+
+/* the video's buttons sit on a dark frame: a white ring with a dark edge, seen on any picture */
+:root .player button:focus-visible,
+:root .player a:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--ink);
 }

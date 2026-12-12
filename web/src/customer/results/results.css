@@ -527,3 +527,12 @@
 .rs-nudges .chip {
   text-align: left;
 }
+
+/* an applied edit brings the player into view under the bar at the top */
+.rs-frame {
+  scroll-margin-top: calc(var(--space) * 16);
+}
+
+.rs-frame:focus {
+  outline: none;
+}

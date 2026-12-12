@@ -16,13 +16,19 @@ export function Mark({ mode }: { mode: Mode | "mixed" }) {
   );
 }
 
-/** One bar split by how many categories sit in each mode; a constant width, so it compares song to song. */
+/** One bar split by how many categories sit in each mode; a constant width, so it compares song to song. Colour is
+ *  not the only cue: the refused part is hatched and the three counts are printed beside the bar ("21, 9, 4"). */
 export function Meter({ c }: { c: Record<Mode, number> }) {
   return (
-    <span className="ac-meter" role="img" aria-label={`${c.auto} automat, ${c.approval} doar cu acord, ${c.refused} niciodată`}>
-      <span className="ac-meter-auto" style={{ flexGrow: c.auto }} />
-      <span className="ac-meter-approval" style={{ flexGrow: c.approval }} />
-      <span className="ac-meter-refused" style={{ flexGrow: c.refused }} />
+    <span className="ac-meter-row" role="img" aria-label={`${c.auto} automat, ${c.approval} doar cu acord, ${c.refused} niciodată`}>
+      <span className="ac-meter">
+        <span className="ac-meter-auto" style={{ flexGrow: c.auto }} />
+        <span className="ac-meter-approval" style={{ flexGrow: c.approval }} />
+        <span className="ac-meter-refused" style={{ flexGrow: c.refused }} />
+      </span>
+      <span className="ac-meter-n">
+        {c.auto}, {c.approval}, {c.refused}
+      </span>
     </span>
   );
 }

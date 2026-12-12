@@ -22,8 +22,16 @@ import { createPortal } from "react-dom";
 import { MODES } from "../artistData";
 import type { Category, CategoryGroup, Mode } from "../artistData";
 import { Mark } from "./parts";
+import { plural } from "../words";
 
 type LaneId = Mode | "mixed";
+
+/** What each lane does to a request, said once under its name. */
+const LANE_LINE: Record<Mode, string> = {
+  auto: "Draftul de licență se emite pe loc, fără tine.",
+  approval: "Cererea te așteaptă sus, la „Așteaptă acordul tău”.",
+  refused: "Cererea e refuzată pe loc.",
+};
 
 /** How far (px) a pressed card must travel before it lifts: a shorter press is a click. */
 const DRAG_START = 6;
@@ -91,6 +99,8 @@ interface Asking {
   item: Item;
   to: Mode;
   q: MoveQuestion;
+  /** "Categoriile: …" for a closed group card, whose categories are not on screen */
+  names: string | null;
 }
 
 interface FocusAsk {
@@ -227,9 +237,11 @@ export function Board({ scope, label, cats, modeOf, onMove, confirmMove, groups,
       void move(item, to, fly);
       return;
     }
+    const closed = item.group !== null && !isGroupOpen(from, item.group);
+    const names = closed && item.cats.length > 0 ? `Categoriile: ${item.cats.map((c) => c.label).join(", ")}.` : null;
     setOpen(null);
     setRecent(item.key);
-    setAsking({ item, to, q });
+    setAsking({ item, to, q, names });
     ask({ key: item.key, choice: true });
   };
 
@@ -489,13 +501,18 @@ export function Board({ scope, label, cats, modeOf, onMove, confirmMove, groups,
         className="ac-ask"
         role="group"
         aria-label={question.q.title}
-        aria-describedby={question.q.text ? `${panelId}-text` : undefined}
+        aria-describedby={[question.q.text ? `${panelId}-text` : null, question.names ? `${panelId}-names` : null].filter(Boolean).join(" ") || undefined}
         onKeyDown={(e) => onChoicesKey(e, item.key, cancelAsk)}
       >
         <p className="ac-ask-title">{question.q.title}</p>
         {question.q.text && (
           <p id={`${panelId}-text`} className="ac-ask-text">
             {question.q.text}
+          </p>
+        )}
+        {question.names && (
+          <p id={`${panelId}-names`} className="ac-ask-text">
+            {question.names}
           </p>
         )}
         <div className="ac-ask-btns">
@@ -638,10 +655,22 @@ export function Board({ scope, label, cats, modeOf, onMove, confirmMove, groups,
       </button>
     );
 
+  const catsWord = (n: number) => `${n} ${plural(n, "categorie", "categorii", "de categorii")}`;
+
   const ghostLabel = lifted ? (lifted.item.group ? `${lifted.item.label} · ${lifted.item.cats.length}` : lifted.item.label) : "";
 
   return (
     <div className="ac-board">
+      {grouped ? (
+        <p className="ac-muted ac-board-hint">
+          Apasă pe un grup ca să-l deschizi și pe o categorie ca s-o muți. Punctele din stânga unui grup mută tot grupul.
+        </p>
+      ) : (
+        <p className="ac-muted ac-board-hint">
+          <span className="ac-hint-fine">Apasă pe un card ca să-l muți, sau trage-l cu mouse-ul în altă coloană.</span>
+          <span className="ac-hint-touch">Apasă pe un card ca să-l muți.</span>
+        </p>
+      )}
       <div
         ref={boardRef}
         className={`ac-lanes${grouped ? " ac-lanes--grouped" : ""}${dragging ? " is-dragging" : ""}`}
@@ -651,9 +680,12 @@ export function Board({ scope, label, cats, modeOf, onMove, confirmMove, groups,
         {lanes.map((lane) => (
           <div key={lane.id} data-lane={lane.id} className={laneClass(lane.id)}>
             <h3 className="ac-h3 ac-lane-head" id={`ac-lane-${scope}-${lane.id}`}>
-              <Mark mode={lane.id} /> {lane.label} <span className="ac-count">{lane.cats.length}</span>
+              <Mark mode={lane.id} /> {lane.label} <span className="ac-count">{catsWord(lane.cats.length)}</span>
             </h3>
-            <ul className="ac-lane-list" aria-labelledby={`ac-lane-${scope}-${lane.id}`}>
+            <p className="ac-lane-note" id={`ac-lane-${scope}-${lane.id}-note`}>
+              {LANE_LINE[lane.id]}
+            </p>
+            <ul className="ac-lane-list" aria-labelledby={`ac-lane-${scope}-${lane.id}`} aria-describedby={`ac-lane-${scope}-${lane.id}-note`}>
               {laneBody(lane.cats, lane.id, lane.label)}
               {lane.cats.length === 0 && <li className="ac-empty ac-lane-empty">Nicio categorie.</li>}
             </ul>
@@ -668,7 +700,7 @@ export function Board({ scope, label, cats, modeOf, onMove, confirmMove, groups,
         {mixed.length > 0 && (
           <div data-lane="mixed" className={laneClass("mixed")}>
             <h3 className="ac-h3 ac-lane-head" id={`ac-lane-${scope}-mixed`}>
-              <Mark mode="mixed" /> Diferă pe piese <span className="ac-count">{mixed.length}</span>
+              <Mark mode="mixed" /> Diferă pe piese <span className="ac-count">{catsWord(mixed.length)}</span>
             </h3>
             <p className="ac-lane-note">Categorii unde piesele tale au reguli diferite. Mutarea de aici le aduce pe toate la aceeași regulă.</p>
             <ul className="ac-lane-list" aria-labelledby={`ac-lane-${scope}-mixed`}>
@@ -678,19 +710,6 @@ export function Board({ scope, label, cats, modeOf, onMove, confirmMove, groups,
           </div>
         )}
       </div>
-      {grouped ? (
-        <p className="ac-muted ac-board-hint">
-          <span className="ac-hint-fine">
-            Apasă pe un grup ca să-l deschizi și pe o categorie ca s-o muți. Mânerul din stânga mută tot grupul; poți trage și cu mouse-ul în altă coloană.
-          </span>
-          <span className="ac-hint-touch">Apasă pe un grup ca să-l deschizi și pe o categorie ca s-o muți. Mânerul din stânga mută tot grupul.</span>
-        </p>
-      ) : (
-        <p className="ac-muted ac-board-hint">
-          <span className="ac-hint-fine">Apasă pe un card ca să-l muți, sau trage-l cu mouse-ul în altă coloană.</span>
-          <span className="ac-hint-touch">Apasă pe un card ca să-l muți.</span>
-        </p>
-      )}
       {lifted &&
         createPortal(
           <div ref={ghostRef} className="ac-ghost" style={{ width: lifted.w }} aria-hidden="true">

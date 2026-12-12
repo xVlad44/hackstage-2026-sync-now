@@ -97,7 +97,7 @@ export function HandoffPanel({ handoff }: { handoff: Handoff }) {
     <div className="cm-handoff" role="status">
       <p className="cm-handoff-title">
         <span className="dot" aria-hidden="true" />
-        Peste limita unei cereri directe, fără preț
+        Campanie mare: prețul îl stabilește casa de discuri
       </p>
       {handoff.reasons.length > 0 && (
         <ul className="cm-list cm-handoff-why" aria-label="De ce">

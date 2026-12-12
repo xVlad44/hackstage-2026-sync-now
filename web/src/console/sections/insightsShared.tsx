@@ -153,15 +153,16 @@ const secOne = new Intl.NumberFormat('ro-RO', { maximumFractionDigits: 1 })
 
 /** 8,5 s · 41 s · 2 min 5 s */
 export function fmtSeconds(s: number): string {
-  if (s < 10) return `${secOne.format(s)} s`
-  if (s < 120) return `${Math.round(s)} s`
+  // A number and its unit never split across lines (NBSP).
+  if (s < 10) return `${secOne.format(s)}\u00a0s`
+  if (s < 120) return `${Math.round(s)}\u00a0s`
   let m = Math.floor(s / 60)
   let r = Math.round(s - m * 60)
   if (r === 60) {
     m += 1
     r = 0
   }
-  return r ? `${m} min ${r} s` : `${m} min`
+  return r ? `${m}\u00a0min ${r}\u00a0s` : `${m}\u00a0min`
 }
 
 /** "2026-12-12" -> "12 decembrie", read as a local date. */

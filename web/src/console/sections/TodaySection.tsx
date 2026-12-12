@@ -1,7 +1,8 @@
-// "Azi, măsurat": the console's one place for today's numbers. Requests, today's example total (a sum of example
-// prices on today's drafts, never money received), what waits, what was refused and by whom, the big campaigns, and
-// the measured time from filming to the draft. The period is said once, in the sub-line. The figures use the
-// console's tile type (label, value, unit) without the tile's glass: the section is the one glass surface here.
+// "Azi, măsurat": the console's one place for today's numbers. Requests, the value of today's drafts (a sum of
+// their prices, never money received), what waits, what was refused and by whom, the big campaigns, and the measured
+// time from filming to the draft. The period is said once, in the sub-line. Pre-loaded rows created today count too
+// (include_seed=1), as in the sales table. The figures use the console's tile type (label, value, unit) without the
+// tile's glass: the section is the one glass surface here.
 
 import type { SectionProps } from './types'
 import { fetchToday } from './insightsApi'
@@ -37,11 +38,13 @@ function Missing({ label, why }: { label: string; why: string }) {
   )
 }
 
-function ExampleTotal({ t }: { t: Today }) {
-  if (!t.issuedTotal) return <Missing label="Total" why="Serverul nu trimite încă suma prețurilor de azi." />
+const TOTAL_LABEL = 'Valoarea drafturilor de azi'
+
+function DraftsValue({ t }: { t: Today }) {
+  if (!t.issuedTotal) return <Missing label={TOTAL_LABEL} why="Serverul nu trimite încă suma prețurilor de azi." />
   return (
     <div className="in-fig">
-      <p className="cn-tile__label">Total</p>
+      <p className="cn-tile__label">{TOTAL_LABEL}</p>
       <p className="in-fig__money">
         <span className="cn-tile__value cn-num">{fmtMoney(t.issuedTotal.amount, t.issuedTotal.currency)}</span>
       </p>
@@ -62,7 +65,7 @@ function Refusals({ t }: { t: Today }) {
           <dd className="cn-tile__value cn-num">{fmtInt(byRules)}</dd>
         </div>
         <div>
-          <dt className="cn-tile__unit">de o persoană</dt>
+          <dt className="cn-tile__unit">la acord, de casa de discuri sau de artist</dt>
           <dd className={byPerson === null ? 'in-fig__none' : 'cn-tile__value cn-num'}>
             {byPerson === null ? 'Nu știm încă' : fmtInt(byPerson)}
           </dd>
@@ -71,7 +74,7 @@ function Refusals({ t }: { t: Today }) {
       <p className="cn-tile__unit">
         {byPerson === null
           ? 'Regulile refuză pe loc. Refuzurile date în consolă nu sunt numărate încă de server.'
-          : 'Regulile refuză pe loc; o persoană refuză din coada de acord.'}
+          : 'Regulile refuză pe loc; casa de discuri sau artistul refuză din coada de acord.'}
       </p>
     </div>
   )
@@ -83,7 +86,7 @@ function Timing({ t }: { t: Today }) {
   const manual = t.approvedByLabel
   const manualLine =
     manual && manual.measuredDrafts && manual.measuredDrafts > 0 && manual.medianSecondsToDraft !== null
-      ? `cu acord dat de o persoană: ${fmtSeconds(manual.medianSecondsToDraft)} median, din ${drafturi(manual.measuredDrafts)}`
+      ? `cu acord dat de casa de discuri sau de artist: ${fmtSeconds(manual.medianSecondsToDraft)} median, din ${drafturi(manual.measuredDrafts)}`
       : null
   if (measured > 0 && t.medianSecondsToDraft !== null) {
     return (
@@ -166,7 +169,7 @@ export default function TodaySection({ artist }: SectionProps) {
                     : `${cereriWord(t.requests)}${t.issued !== null ? `, ${fmtInt(t.issued)} cu draft emis` : ''}`
               }
             />
-            <ExampleTotal t={t} />
+            <DraftsValue t={t} />
             <Figure
               label="Așteaptă acord"
               value={fmtInt(t.waiting)}

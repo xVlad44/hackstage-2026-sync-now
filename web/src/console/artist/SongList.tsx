@@ -180,7 +180,7 @@ export function SongList({ page, query, onQuery, onPage, selected, onSelect, cat
                     ) : (
                       s.price.base !== null && (
                         <span className="ac-songcard-price">
-                          {fmtMoney(s.price.base, s.price.currency)}
+                          <span className="ac-songcard-price-k">preț de bază</span> {fmtMoney(s.price.base, s.price.currency)}
                         </span>
                       )
                     )}
@@ -196,7 +196,7 @@ export function SongList({ page, query, onQuery, onPage, selected, onSelect, cat
         </ul>
       )}
 
-      {total > 0 && (
+      {total > 0 && allCount > 1 && (
         <div className="ac-pager" role="group" aria-label="Paginile cu piese">
           <button ref={prevRef} type="button" className="btn btn-secondary" disabled={first} onClick={() => turn(-1)}>
             Pagina anterioară

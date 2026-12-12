@@ -249,8 +249,13 @@ describe("the model's help", () => {
   it("reads what the model saw in an ad", () => {
     expect(readAdLook({ checked: true, summary: "O sticlă.", seen_categories: ["Alcool", { id: "betting", label: "Pariuri" }], warning: "Atenție la alcool." })).toEqual({
       checked: true, summary: "O sticlă.", seen_categories: ["Alcool", "Pariuri"], warning: "Atenție la alcool.", note: null, written_by: null,
+      fits_declared: null, declared_category: null,
     });
     expect(readAdLook({ checked: false, note: "O față în cadre." }).checked).toBe(false);
+    const fit = readAdLook({ checked: true, summary: "Cote.", fits_declared: false, declared_category: { id: "soft_drinks", label: "Băuturi răcoritoare" } });
+    expect(fit.fits_declared).toBe(false);
+    expect(fit.declared_category).toBe("Băuturi răcoritoare");
+    expect(readAdLook({ checked: false, fits_declared: null, declared_category: { id: "coffee", label: "Cafea" } }).fits_declared).toBeNull();
   });
 
   it("knows from /api/health whether the help is there", () => {

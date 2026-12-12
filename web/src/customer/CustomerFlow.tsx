@@ -26,7 +26,15 @@ import {
   type SaleUse,
 } from '../api'
 import { postStage } from '../stageChannel'
-import { FALLBACK_ACCOUNT, fetchAccounts, fetchScenes, readMatchMeta, type Account, type Scene } from './contracts'
+import {
+  FALLBACK_ACCOUNT,
+  fetchAccounts,
+  fetchScenes,
+  liteUrlOf,
+  readMatchMeta,
+  type Account,
+  type Scene,
+} from './contracts'
 import './flow.css'
 import {
   accountIdFromUrl,
@@ -550,6 +558,7 @@ export default function CustomerFlow() {
         const rawClip = isObj(res) && typeof res.clip_url === 'string' && res.clip_url ? res.clip_url : null
         const clipUrl = rawClip ? mediaUrl(rawClip) : null
         const clipPath = isObj(res) && typeof res.clip_path === 'string' && res.clip_path ? res.clip_path : null
+        const clipLiteUrl = liteUrlOf(res, 'clip_lite_url')
         setCategory(meta.categoryUsed ?? 'other')
         if (!candidates.length) {
           setRun((r) =>
@@ -575,6 +584,7 @@ export default function CustomerFlow() {
                 meta,
                 clipUrl,
                 clipPath,
+                clipLiteUrl,
                 phase: 'rendering',
                 candidates,
                 explainId,
@@ -876,6 +886,13 @@ export default function CustomerFlow() {
     const listed = name ? preloaded.clips.find((c) => stem(c.clip_id) === name)?.video_url : undefined
     return run.clipUrl ?? listed ?? null
   }, [run, ownClipUrl, preloaded.clips])
+
+  // Its light copy for slow links: only for the server's own clip (a filmed clip plays from this phone's memory).
+  const clipLiteUrl = useMemo((): string | null => {
+    if (!run || !run.clipUrl || !run.clipLiteUrl) return null
+    if (run.source.type === 'clip' && !isJoined(run.source)) return null
+    return run.clipLiteUrl
+  }, [run])
 
   // ---- other songs: "Arată alte 3 piese" asks again, leaving out every song shown in this run ----
 
@@ -1544,6 +1561,7 @@ export default function CustomerFlow() {
           nudges={run.sets[run.view]?.nudges ?? run.sets[0]?.nudges ?? []}
           onCategory={(id: string) => setCategory(id)}
           clipUrl={clipUrl}
+          clipLiteUrl={clipLiteUrl}
           sets={{
             index: run.view,
             count: run.sets.length,
@@ -1591,6 +1609,7 @@ export default function CustomerFlow() {
           onRestart={reset}
           onSale={onSaleUpdate}
           postText={postText}
+          pinned={run?.meta?.pinned === true}
         />
       )}
     </div>

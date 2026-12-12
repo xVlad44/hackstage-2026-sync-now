@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { videoUrlOf, type CatalogueSong, type CategoryGroup, type Choice, type ExplainResult } from '../api'
-import type { MatchMeta } from './contracts'
+import { liteUrlOf, type MatchMeta } from './contracts'
 import { bpm, firstSeconds, secs, span } from './format'
 import {
   DEFAULT_STYLE,
@@ -34,7 +34,7 @@ function renderStatus(s: SongView, refusal: string | undefined) {
     case 'failed':
       return <StatusChip tone="accent">Montaj eșuat</StatusChip>
     case 'running':
-      return <StatusChip tone="busy">Montăm pe bătăi</StatusChip>
+      return <StatusChip tone="busy">Montăm pe ritm</StatusChip>
     default:
       return <StatusChip tone="idle">La rând</StatusChip>
   }
@@ -50,7 +50,7 @@ function ruleLine(rule: SongRule | null | undefined): string | null {
  * and that the cut and the edit are made now; nothing on it reads as picked just now.
  */
 function pickedLine(meta: MatchMeta | null, explain: ExplainResult | null, hasBrief: boolean): string | null {
-  if (meta?.pinned) return meta.pinnedLabel ?? 'Piese alese de Claude la repetiție. Tăierea și montajul se fac acum.'
+  if (meta?.pinned) return meta.pinnedLabel ?? 'Piese alese de Claude dinainte. Tăierea și montajul se fac acum.'
   const from = [hasBrief ? 'din cuvintele tale' : null, explain?.saw_frames === true ? 'din cadrele clipului' : null].filter(
     (s): s is string => s !== null,
   )
@@ -98,7 +98,7 @@ function endCardLine(s: SongView | null): string | null {
     .map((l) => l.trim())
     .filter(Boolean)
     .slice(0, 2)
-  return lines.length ? `Montajul se încheie cu un carton: ${lines.join(' · ')}` : null
+  return lines.length ? `Montajul se încheie cu un carton: ${lines.join(', ')}` : null
 }
 
 const CATEGORY_HINT = 'Alege mai întâi categoria: regulile artistului țin cont de ea.'
@@ -113,6 +113,8 @@ export interface EditInput {
   adviceOff: boolean
   onAdvice: () => void
   onApply: (style: EditStyle) => void
+  /** The panel holds changes that were not applied. */
+  onDirty: (dirty: boolean) => void
 }
 
 type Panel = 'search' | 'length' | 'edit'
@@ -312,7 +314,13 @@ function MoreSongs({
             advice={edit.advice}
             adviceOff={edit.adviceOff}
             onAdvice={edit.onAdvice}
-            onApply={edit.onApply}
+            onApply={(style) => {
+              // Applied: the panel closes and the screen takes the person back to the player.
+              refocus.current = null
+              setPanel(null)
+              edit.onApply(style)
+            }}
+            onDirty={edit.onDirty}
             onClose={close}
           />
         </div>
@@ -370,7 +378,8 @@ function SongCard({
       </span>
       {on && <SongMap cut={cut} duration={s.duration} />}
       <span className="song-meta num">
-        {s.tempo !== null && <span>{bpm(s.tempo)}</span>}
+        {/* the tempo once: not here when the reason on the card already gives it */}
+        {s.tempo !== null && !/\bbpm\b/i.test(main) && <span>{bpm(s.tempo)}</span>}
         {!on && <span>{span(cut.start, cut.end)}</span>}
         <span>{secs(cut.length)}</span>
       </span>
@@ -391,6 +400,7 @@ export default function ResultsScreen({
   categories,
   onCategory,
   clipUrl,
+  clipLiteUrl = null,
   onSelect,
   onChoose,
   onPreloaded,
@@ -462,6 +472,8 @@ export default function ResultsScreen({
   onCategory: (id: string) => void
   /** The clip with its own sound; null when unknown. */
   clipUrl: string | null
+  /** Its light copy for slow links; null when there is none. */
+  clipLiteUrl?: string | null
   onSelect: (songId: string) => void
   onChoose: () => void
   onPreloaded: () => void
@@ -469,6 +481,7 @@ export default function ResultsScreen({
 }) {
   const current = songs.find((s) => s.candidate.song_id === selected) ?? null
   const songSrc = current?.job?.status === 'done' ? videoUrlOf(current.job) : null
+  const songLite = songSrc ? liteUrlOf(current?.job) : null
   const currentRefusal = current ? refused[current.candidate.song_id] : undefined
 
   // Before and after: the edit with the song, or the clip with its own sound. The choice belongs to the song it
@@ -478,6 +491,7 @@ export default function ResultsScreen({
   const canCompare = Boolean(songSrc && original)
   const showing: SoundMode = canCompare && selected !== null && originalFor === selected ? 'original' : 'song'
   const src = showing === 'original' ? original : songSrc
+  const liteSrc = showing === 'original' ? clipLiteUrl : songLite
   const originalWords = filmed ? 'Clipul tău, cu sunetul filmat' : 'Clipul pregătit, cu sunetul lui'
 
   // The player's time goes straight to the beat dots, not through this screen's state.
@@ -493,6 +507,39 @@ export default function ResultsScreen({
   // Try to start the first finished render by itself once; any tap on a song starts that song's render.
   const [autoTry, setAutoTry] = useState(0)
   const triedFirst = useRef(false)
+
+  // "Editează montajul": changes held in the panel keep "Alege" off; an applied edit takes the person back to the
+  // player, and its new montage starts once its render is done (and the player can play it).
+  const [editDirty, setEditDirty] = useState(false)
+  const [playAfterEdit, setPlayAfterEdit] = useState<{ songId: string; from: string | null } | null>(null)
+  const frameRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!playAfterEdit) return
+    if (!current || current.candidate.song_id !== playAfterEdit.songId) {
+      setPlayAfterEdit(null)
+      return
+    }
+    if (songSrc && songSrc !== playAfterEdit.from) {
+      setPlayAfterEdit(null)
+      setAutoTry((n) => n + 1)
+    }
+  }, [playAfterEdit, current, songSrc])
+  const backToPlayer = () => {
+    const el = frameRef.current
+    if (!el) return
+    let smooth = true
+    try {
+      smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    } catch {
+      smooth = false
+    }
+    el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' })
+    try {
+      el.focus({ preventScroll: true })
+    } catch {
+      el.focus()
+    }
+  }
 
   // When a new set arrives: the keyboard goes to its first card, the screen reader hears how many, and its first
   // finished render may start by itself again.
@@ -520,7 +567,6 @@ export default function ResultsScreen({
 
   // On the phone the video takes the height left between its top and the docked bar, so its bottom edge and its
   // play button stay in view above "Alege piesa" (also in the 390 x 700 frame on the stage).
-  const frameRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = frameRef.current
     if (!el) return
@@ -569,7 +615,7 @@ export default function ResultsScreen({
   const needsCategory = cat?.needsChoice === true
   const songReady = Boolean(current && current.job?.status === 'done' && !currentRefusal)
   const searching = more.state === 'loading' || pick.state === 'loading'
-  const canChoose = songReady && !needsCategory && !searching
+  const canChoose = songReady && !needsCategory && !searching && !editDirty
   const placeholder = (() => {
     if (!current) return <p>Alege o piesă din listă.</p>
     if (currentRefusal) return <p>{refusalLine(currentRefusal)}</p>
@@ -586,7 +632,7 @@ export default function ResultsScreen({
     }
     return (
       <>
-        <p className="player-title">Montăm pe bătăi</p>
+        <p className="player-title">Montăm pe ritm</p>
         <p className="label">
           {current.title}, {current.job?.status === 'running' ? 'în lucru' : 'la rând'}
         </p>
@@ -618,14 +664,28 @@ export default function ResultsScreen({
           advice: advice[current.candidate.song_id] ?? null,
           adviceOff: adviceGone,
           onAdvice: () => onAdvice(current.candidate.song_id),
-          onApply: (style) => onEdit(current.candidate.song_id, style),
+          onApply: (style) => {
+            setPlayAfterEdit({ songId: current.candidate.song_id, from: songSrc })
+            onEdit(current.candidate.song_id, style)
+            backToPlayer()
+          },
+          onDirty: setEditDirty,
         }
       : null
 
-  const lead =
-    songs.length === 1 ? 'O piesă pentru clipul tău.' : `${songs.length} piese pentru clipul tău. Atinge una ca să vezi montajul ei.`
+  // What is playing, and how many more songs are below.
+  const others = songs.length - 1
+  const rest = others === 1 ? ' Derulează pentru cealaltă piesă.' : others > 1 ? ` Derulează pentru celelalte ${others} piese.` : ''
+  const lead = current
+    ? showing === 'original'
+      ? `Se aude ${originalWords.charAt(0).toLocaleLowerCase('ro-RO')}${originalWords.slice(1)}.${rest}`
+      : `Se aude ${current.title}${current.artist ? `, ${current.artist}` : ''}.${rest}`
+    : songs.length === 1
+      ? 'O piesă pentru clipul tău.'
+      : `${songs.length} piese pentru clipul tău.`
 
   const hint = (() => {
+    if (editDirty) return 'Aplică editarea sau închide panoul.'
     if (canChoose || searching) return null
     if (current && currentRefusal) return 'Cererea pentru această piesă a fost refuzată. Alege alta.'
     if (current?.job?.status === 'failed') return 'Montajul a eșuat. Alege altă piesă sau un clip pregătit.'
@@ -643,9 +703,10 @@ export default function ResultsScreen({
 
       <div className="showcase">
         <div className="rs-stage">
-          <div className="rs-frame" ref={frameRef}>
+          <div className="rs-frame" ref={frameRef} tabIndex={-1}>
             <VideoPlayer
               src={src}
+              liteSrc={liteSrc}
               title={current?.title ?? ''}
               autoTry={autoTry}
               placeholder={placeholder}
@@ -796,7 +857,7 @@ export default function ResultsScreen({
             else if (hint === CATEGORY_HINT) askRef.current?.focus()
           }}
         >
-          Alege piesa
+          <span className="btn-clamp">{current ? `Alege ${current.title}` : 'Alege piesa'}</span>
         </button>
         {hint && <p className="label hint">{hint}</p>}
       </div>

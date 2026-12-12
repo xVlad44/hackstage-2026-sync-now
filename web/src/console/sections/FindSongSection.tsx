@@ -483,11 +483,11 @@ export default function FindSongSection({ artist }: SectionProps) {
                 </span>
               </button>
               <p className="fs-note" id={noteId}>
-                Verificăm doar fișierul încărcat. Rămâne pe acest laptop.
+                Verificăm doar fișierul încărcat. Rămâne pe serverul SYNC NOW.
               </p>
               {mock ? (
                 <p className="fs-mock">
-                  Verificarea are nevoie de server. Acum vezi date de exemplu, așa că nu comparăm fișiere.
+                  Verificarea are nevoie de server. În modul de test nu comparăm fișiere.
                 </p>
               ) : (
                 <details className="fs-tech">
@@ -554,7 +554,7 @@ function Unavailable({ index }: { index: IndexApi }) {
   return (
     <div className="fs-na">
       <p className="cn-strong">Verificarea fișierelor nu este disponibilă încă.</p>
-      <p className="cn-small">Serverul de pe acest laptop rulează fără această parte. Apare după ce serverul este repornit.</p>
+      <p className="cn-small">Serverul SYNC NOW rulează fără această parte. Apare după ce serverul este repornit.</p>
       <button type="button" className="cn-btn" onClick={index.refresh} disabled={checking}>
         {checking ? 'Încercăm din nou' : 'Încearcă din nou'}
       </button>
@@ -745,12 +745,12 @@ function Found({
       <dl className="fs-facts">
         <div className="fs-fact fs-fact--main">
           <dt>În piesă</dt>
-          <dd className="fs-t cn-num">{span(song.songStart, song.songEnd)}</dd>
+          <dd className="fs-t cn-num cn-plain">{span(song.songStart, song.songEnd)}</dd>
           {length !== null && <dd className="cn-small">{lengthLabel(length)} din piesă</dd>}
         </div>
         <div className="fs-fact">
           <dt>În fișier</dt>
-          <dd className="fs-t cn-num">{span(song.clipStart, song.clipEnd)}</dd>
+          <dd className="fs-t cn-num cn-plain">{span(song.clipStart, song.clipEnd)}</dd>
           <dd className="cn-small fs-file">
             {file.name}
             {result.clipSeconds !== null ? `, ${lengthLabel(result.clipSeconds)} de sunet` : ''}
@@ -810,7 +810,7 @@ function Drafts({ drafts }: { drafts: DetectDraft[] }) {
             ) : (
               <span className="fs-draft__id cn-muted">Draft fără număr</span>
             )}
-            <span className="fs-draft__when cn-muted cn-num">{when(d.createdAt)}</span>
+            <span className="fs-draft__when cn-muted cn-num cn-plain">{when(d.createdAt)}</span>
           </li>
         ))}
       </ul>

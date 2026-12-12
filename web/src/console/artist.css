@@ -106,7 +106,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  padding: 0 4px;
+  padding: 0;
   font-size: 15px;
   font-weight: 600;
   color: var(--ink);
@@ -201,10 +201,10 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  padding: 0 4px;
+  padding: 0;
   background: none;
   border: 0;
-  color: var(--a);
+  color: var(--ink);
   font-size: 14px;
   font-weight: 600;
   text-decoration: underline;
@@ -212,7 +212,7 @@
 }
 
 .ac-link:hover {
-  color: var(--ink);
+  text-decoration-thickness: 2px;
 }
 
 .ac-x {
@@ -336,7 +336,7 @@
   font-family: var(--num);
   font-size: 24px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: normal;
 }
 
 /* ---------- the requests that wait ---------- */
@@ -489,6 +489,12 @@
   min-width: 140px;
 }
 
+/* what "Aprobă" does, said once under the buttons */
+.ac-req-after {
+  font-size: 13px;
+  color: var(--muted);
+}
+
 .ac-done {
   display: flex;
   align-items: center;
@@ -618,6 +624,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.ac-songcard-price-k {
+  font-weight: 400;
+  color: var(--muted);
+}
+
 /* a song that is not on offer: no price, its state in words */
 .ac-songcard-off {
   flex: none;
@@ -705,7 +716,7 @@
 .ac-meter {
   display: flex;
   gap: 2px;
-  height: 6px;
+  height: 8px;
   border-radius: 999px;
   overflow: hidden;
 }
@@ -724,6 +735,25 @@
 
 .ac-meter-refused {
   background: var(--b);
+  /* a second cue besides the hue, as in insights.css: fuchsia and green can look alike to some eyes */
+  background-image: repeating-linear-gradient(-45deg, transparent 0 4px, var(--glass-1) 4px 6px);
+}
+
+/* the bar and its three counts (Automat, Doar cu acord, Niciodată), read out as one label */
+.ac-meter-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+}
+
+.ac-meter-n {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .ac-detail {
@@ -768,7 +798,8 @@
   width: 140px;
   min-height: 48px;
   padding: 0 14px;
-  font-family: var(--display);
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
   font-weight: 700;
   font-size: 22px;
 }
@@ -833,18 +864,6 @@
     outline-color 0.25s;
 }
 
-.ac-lane--auto {
-  box-shadow: inset 0 3px 0 var(--ok);
-}
-
-.ac-lane--approval {
-  box-shadow: inset 0 3px 0 var(--a);
-}
-
-.ac-lane--refused {
-  box-shadow: inset 0 3px 0 var(--b);
-}
-
 /* songs differ: a row of its own under the three lanes, so the board never jumps to four columns */
 .ac-lane--mixed {
   grid-column: 1 / -1;
@@ -865,6 +884,10 @@
   font-size: 13px;
   color: var(--muted);
   max-width: 72ch;
+}
+
+.ac-lane-head + .ac-lane-note {
+  margin-top: -4px;
 }
 
 /* a long lane scrolls inside itself on a wide screen; the padding leaves room for the hover lift and the focus ring */
@@ -1163,14 +1186,17 @@
   }
 }
 
-/* on a touch screen a card is tapped, not dragged: no grip */
-@media (hover: none) and (pointer: coarse) {
-  .ac-grip {
-    display: none;
+/* with a mouse a row shows its grip only on hover or keyboard focus; a touch screen has no hover, so it always shows */
+@media (hover: hover) {
+  .ac-card .ac-grip {
+    opacity: 0;
   }
 
-  .ac-gcard-handle .ac-grip {
-    display: block;
+  .ac-card:hover .ac-grip,
+  .ac-card:focus-within .ac-grip,
+  .ac-card.is-open .ac-grip,
+  .ac-card.is-lifted .ac-grip {
+    opacity: 1;
   }
 }
 
@@ -1429,7 +1455,7 @@
 
 .ac-assist-h {
   font-family: var(--display);
-  font-size: 18px;
+  font-size: 22px;
   line-height: 1.2;
 }
 
@@ -1577,6 +1603,11 @@
   color: var(--muted);
 }
 
+/* whether the picture fits the declared category: in words; a misfit is bold, not only coloured */
+.ac-look-fit--off {
+  font-weight: 600;
+}
+
 /* the sentence the artist must read before deciding: above the buttons, in words, not colour alone */
 .ac-look-warn {
   padding: 10px 14px;
@@ -1698,8 +1729,10 @@
     padding: 16px;
   }
 
+  /* on a phone the request and its buttons come first, the clip under them */
   .ac-req-clip {
     width: min(100%, 200px);
+    order: 2;
   }
 
   .ac-req-actions .btn {

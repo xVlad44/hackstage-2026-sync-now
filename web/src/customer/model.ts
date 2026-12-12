@@ -205,6 +205,8 @@ export interface Run {
   parts?: number | null
   /** The clip the renders use, as the match answered it (`clip_path`), for "Ce ar schimba Claude". */
   clipPath?: string | null
+  /** The light copy of `clipUrl` for slow links (`clip_lite_url`); null when the answer has none. */
+  clipLiteUrl?: string | null
 }
 
 /** A run of several clips (two to six chosen together). */

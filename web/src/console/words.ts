@@ -1,6 +1,8 @@
-// Romanian words and number formats for the console. Unknown codes fall back to the raw value.
+// Romanian words and number formats for the console. Unknown codes fall back to the raw value. A number and its
+// unit are held together by a non-breaking space (NBSP), so "12 luni" or "1.720 EUR" never splits across lines.
 
 export const DASH = "—";
+export const NBSP = "\u00a0";
 
 const KIND: Record<string, string> = {
   local_brand: "Brand local",
@@ -16,37 +18,54 @@ const KIND_PLURAL: Record<string, string> = {
   agency: "Agenții",
 };
 
+/** Every category the engine has (api/commerce/labels.py CATEGORIES), its label in lower case, so a sentence can
+ *  carry it ("niciodată alcool, arme"). Older ids the engine no longer sends stay for rows saved earlier. */
 const CATEGORY: Record<string, string> = {
   coffee: "cafea",
-  betting: "pariuri",
-  alcohol: "alcool",
-  tobacco: "tutun",
-  politics: "politică",
+  food: "mâncare și restaurante",
+  snacks: "dulciuri și snacks",
+  soft_drinks: "băuturi răcoritoare",
+  energy_drinks: "băuturi energizante",
   fashion: "modă",
-  food: "mâncare",
-  beverages: "băuturi",
+  beauty: "cosmetice",
+  fitness: "sport și fitness",
+  retail: "magazine și supermarketuri",
+  home: "casă și decorațiuni",
+  kids: "produse pentru copii",
+  pets: "animale de companie",
   tech: "tehnologie",
+  telecom: "telefonie și internet",
+  finance: "bănci și finanțe",
+  gaming: "jocuri video",
+  education: "educație și cursuri",
+  real_estate: "imobiliare",
+  automotive: "auto",
+  travel: "turism",
+  events: "evenimente și festivaluri",
+  health: "sănătate și farmacie",
+  supplements: "suplimente alimentare",
+  weight_loss: "slăbit și diete",
+  alcohol: "alcool",
+  tobacco: "tutun și vape",
+  betting: "pariuri și jocuri de noroc",
+  politics: "politică",
+  adult: "conținut pentru adulți",
+  weapons: "arme",
+  religion: "religie",
+  social_causes: "cauze sociale și ONG-uri",
+  crypto: "criptomonede și investiții",
+  other: "altele",
+  // older ids
+  beverages: "băuturi",
   cosmetics: "cosmetice",
   sport: "sport",
   sports: "sport",
   auto: "auto",
-  finance: "finanțe",
-  telecom: "telecom",
-  travel: "turism",
-  retail: "comerț",
   pharma: "farma",
-  gaming: "jocuri",
-  snacks: "dulciuri și snacks",
-  beauty: "cosmetice",
-  fitness: "sport și fitness",
-  automotive: "auto",
-  kids: "produse pentru copii",
-  home: "casă și decorațiuni",
-  health: "sănătate și farmacie",
-  events: "evenimente și festivaluri",
-  energy_drinks: "băuturi energizante",
-  soft_drinks: "băuturi răcoritoare",
-  other: "alt domeniu",
+  causes: "cauze sociale și ONG-uri",
+  medical: "clinici și servicii medicale",
+  wellness: "wellness și suplimente",
+  apps: "aplicații și servicii online",
 };
 
 const PLATFORM: Record<string, string> = {
@@ -97,27 +116,30 @@ const pctFmt = new Intl.NumberFormat("ro-RO", { maximumFractionDigits: 1 });
 
 export const fmtInt = (n: number | null | undefined) => (n === null || n === undefined ? DASH : intFmt.format(n));
 export const fmtMoney = (amount: number, currency: string) =>
-  `${(Math.abs(amount - Math.round(amount)) < 0.005 ? moneyInt : moneyDec).format(amount)} ${currency}`;
+  `${fmtAmount(amount)}${NBSP}${currency}`;
+/** The number of a price without its currency: "147,50", "149". */
+export const fmtAmount = (amount: number) =>
+  (Math.abs(amount - Math.round(amount)) < 0.005 ? moneyInt : moneyDec).format(amount);
 export const fmtPct = (share: number) => `${pctFmt.format(share * 100)}%`;
 
-/** "15:22:03". */
-export function fmtTime(iso: string | null): string {
+/** "15:22:03", or "15:22" without the seconds. */
+export function fmtTime(iso: string | null, seconds = true): string {
   if (!iso) return DASH;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return DASH;
-  return d.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return d.toLocaleTimeString("ro-RO", seconds ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
 }
 
 const MONTHS = ["ian", "feb", "mar", "apr", "mai", "iun", "iul", "aug", "sept", "oct", "nov", "dec"];
 
 /** The console's one way to say when: "15:22:03" today, "11 dec, 15:22" another day ("11 dec 2025, 15:22"
- *  another year). */
-export function fmtWhen(iso: string | null, now = new Date()): string {
+ *  another year). `seconds: false` (the sales table): "15:22" today. */
+export function fmtWhen(iso: string | null, now = new Date(), seconds = true): string {
   if (!iso) return DASH;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return DASH;
   const sameYear = d.getFullYear() === now.getFullYear();
-  if (sameYear && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) return fmtTime(iso);
+  if (sameYear && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) return fmtTime(iso, seconds);
   const hm = d.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" });
   return `${d.getDate()} ${MONTHS[d.getMonth()] ?? ""}${sameYear ? "" : ` ${d.getFullYear()}`}, ${hm}`;
 }
@@ -141,11 +163,11 @@ export function waitedLabel(iso: string | null, now: number): string | null {
   const s = Math.max(0, Math.floor((now - t) / 1000));
   if (s < 60) return "Așteaptă de mai puțin de un minut";
   const m = Math.floor(s / 60);
-  if (m < 60) return `Așteaptă de ${m} min`;
+  if (m < 60) return `Așteaptă de ${m}${NBSP}min`;
   const h = Math.floor(m / 60);
-  if (h < 24) return `Așteaptă de ${h} h ${String(m % 60).padStart(2, "0")} min`;
+  if (h < 24) return `Așteaptă de ${h}${NBSP}h ${String(m % 60).padStart(2, "0")}${NBSP}min`;
   const days = Math.floor(h / 24);
-  return `Așteaptă de ${days} ${plural(days, "zi", "zile", "de zile")}`;
+  return `Așteaptă de ${days}${NBSP}${plural(days, "zi", "zile", "de zile")}`;
 }
 
 /** "1 cerere" / "2 cereri" / "20 de cereri" with Romanian plural rules. */
@@ -157,12 +179,12 @@ export function plural(n: number, one: string, few: string, many: string): strin
 
 export function videosLabel(n: number | null): string | null {
   if (n === null) return null;
-  return `${fmtInt(n)} ${plural(n, "clip", "clipuri", "de clipuri")}`;
+  return `${fmtInt(n)}${NBSP}${plural(n, "clip", "clipuri", "de clipuri")}`;
 }
 
 export function monthsLabel(n: number | null): string | null {
   if (n === null) return null;
-  return `${fmtInt(n)} ${plural(n, "lună", "luni", "de luni")}`;
+  return `${fmtInt(n)}${NBSP}${plural(n, "lună", "luni", "de luni")}`;
 }
 
 /** "Refuzată: artistul nu acceptă pariuri". The request is feminine ("cererea"), so a "Refuzat" the server wrote
@@ -223,8 +245,8 @@ export function lowerFirst(s: string): string {
 export function secondsLabel(n: number | null): string | null {
   if (n === null || !Number.isFinite(n) || n < 0) return null;
   const s = Math.round(n);
-  if (s < 60) return `${s} s`;
+  if (s < 60) return `${s}${NBSP}s`;
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min ${String(s % 60).padStart(2, "0")} s`;
-  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+  if (m < 60) return `${m}${NBSP}min ${String(s % 60).padStart(2, "0")}${NBSP}s`;
+  return `${Math.floor(m / 60)}${NBSP}h ${String(m % 60).padStart(2, "0")}${NBSP}min`;
 }

@@ -111,7 +111,7 @@ export function SaleDetailPanel({
         <dl className="cn-facts cn-facts--one">
           <div>
             <dt>Cerută la</dt>
-            <dd className="cn-num">{fmtWhen(sale.created_at)}</dd>
+            <dd className="cn-num cn-plain">{fmtWhen(sale.created_at)}</dd>
           </div>
           {sale.licence_id && (
             <div>
@@ -157,7 +157,7 @@ export function SaleDetailPanel({
               <dd>
                 {who}
                 {(sale.decision?.by === "label" || sale.decision?.by === "artist") && decidedAt && (
-                  <span className="cn-small cn-num">{fmtWhen(decidedAt)}</span>
+                  <span className="cn-small cn-num cn-plain">{fmtWhen(decidedAt)}</span>
                 )}
               </dd>
             </div>
@@ -166,7 +166,7 @@ export function SaleDetailPanel({
             <div>
               <dt>Draft retras</dt>
               <dd>
-                <span className="cn-num">{fmtWhen(sale.revoked_at)}</span>
+                <span className="cn-num cn-plain">{fmtWhen(sale.revoked_at)}</span>
                 {sale.revoked_by && <span className="cn-small">{byLabel(sale.revoked_by)}</span>}
               </dd>
             </div>
@@ -222,7 +222,7 @@ export function Timeline({ events, decision = null }: { events: SaleEvent[]; dec
         const extra = brandLine && e.kind === "draft_issued" && brandLine !== e.text ? brandLine : null;
         return (
           <li key={`${e.kind}-${i}`} className="cn-trail__step">
-            <span className="cn-trail__time cn-num">{fmtWhen(e.at)}</span>
+            <span className="cn-trail__time cn-num cn-plain">{fmtWhen(e.at)}</span>
             <span className="cn-trail__dot" aria-hidden="true" />
             <div className="cn-trail__what">
               <span className="cn-strong">{w.label}</span>
@@ -306,7 +306,7 @@ function RevokeControl({ sale, act, onRevoke }: { sale: Sale; act: ActState | nu
         ) : armed ? (
           `„Da, retrage draftul” retrage draftul ${sale.licence_id ?? ""}. Pagina lui va spune că a fost retras; numărul rămâne ocupat.`
         ) : (
-          "Două apăsări: prima pregătește, a doua retrage."
+          "Clientul vede pe pagina draftului că a fost retras."
         )}
       </p>
     </div>

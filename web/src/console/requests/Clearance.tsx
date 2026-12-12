@@ -12,11 +12,16 @@ import { Busy, errorText } from "./ui";
 
 const COUNTED = new Set(["allowlist", "proof"]);
 
-/** "1 din 3" for the list: the allow-list and proof steps that exist, and how many are done. */
-export function clearanceProgress(c: Clearance | null): { done: number; total: number } | null {
+/** "0 din 2" for the list: the allow-list and proof steps that exist, how many are done, and whether the brand gave
+ *  no account at all. */
+export function clearanceProgress(c: Clearance | null): { done: number; total: number; noAccount: boolean } | null {
   const steps = c ? c.items.filter((i) => i.kind !== null && COUNTED.has(i.kind)) : [];
   if (!steps.length) return null;
-  return { done: steps.filter((i) => i.status === "done").length, total: steps.length };
+  return {
+    done: steps.filter((i) => i.status === "done").length,
+    total: steps.length,
+    noAccount: steps.every((i) => !i.account),
+  };
 }
 
 function periodText(c: Clearance): string {
@@ -30,7 +35,7 @@ function periodText(c: Clearance): string {
 const STATUS_WORDS: Record<string, string> = {
   done: "Făcut",
   prepared: "Pregătit",
-  missing_account: "Lipsește contul brandului",
+  missing_account: "Brandul nu a dat contul",
 };
 const statusWords = (i: ClearanceItem) => i.statusLabel ?? (i.status ? STATUS_WORDS[i.status] : null) ?? DASH;
 

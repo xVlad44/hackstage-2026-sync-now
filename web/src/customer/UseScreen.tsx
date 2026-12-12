@@ -82,6 +82,15 @@ export default function UseScreen({
   const songId = song.candidate.song_id
   const accountId = account.account_id
   const noPlatform = use.platforms.length === 0
+  // "12 luni, 2 platforme, 1 clip, România": the chosen use, under the price.
+  const useLine = [
+    use.months === 1 ? '1 lună' : use.months >= 20 ? `${use.months} de luni` : `${use.months} luni`,
+    use.platforms.length === 1 ? '1 platformă' : `${use.platforms.length} platforme`,
+    clips(use.videos),
+    options.territories.find((t) => t.value === use.territory)?.label ?? null,
+  ]
+    .filter((x): x is string => Boolean(x))
+    .join(', ')
   // "Adaugă conturile tale": closed until asked for, so the screen is no longer for someone who skips it.
   const accountFields = accountFieldsFor(use.platforms)
   const [accountsOpen, setAccountsOpen] = useState(() => Object.values(accounts).some((v) => Boolean(v && v.trim())))
@@ -209,7 +218,6 @@ export default function UseScreen({
         </div>
 
         <ChipMulti legend="Platforme" options={options.platforms} values={use.platforms} onChange={(platforms) => set({ platforms })} />
-        {noPlatform && <p className="label">Alege cel puțin o platformă.</p>}
 
         {onAccounts && accountFields.length > 0 &&
           (accountsOpen ? (
@@ -306,18 +314,12 @@ export default function UseScreen({
             {offerAvailable && promoOn && credit && <CreditLine text={credit} />}
             <ToggleOption
               title="Artistul apare în reclamă"
-              hint="O campanie cu artistul trece de limita unei cereri directe: echipa de parteneriate a casei de discuri o vede în consolă."
+              hint="Cu artistul în reclamă, prețul îl stabilește echipa de parteneriate a casei de discuri."
               on={use.artist_appears === true}
               onChange={(on) => set({ artist_appears: on })}
             />
           </div>
         </fieldset>
-
-        {sendError && (
-          <Notice tone="accent" title={sendError.title}>
-            {sendError.text && <p className="label">{sendError.text}</p>}
-          </Notice>
-        )}
 
         <div className="actions cm-actions">
           {handoff && shown ? (
@@ -332,7 +334,9 @@ export default function UseScreen({
                   </button>
                 </>
               ) : noPlatform ? (
-                <span className="label">Alege o platformă ca să vezi prețul.</span>
+                <span className="label" role="status">
+                  Alege cel puțin o platformă.
+                </span>
               ) : shown ? (
                 <>
                   <span className="label">{busy ? 'Recalculăm prețul' : 'Preț'}</span>
@@ -355,7 +359,14 @@ export default function UseScreen({
               )}
             </section>
           )}
+          {!handoff && quote.state !== 'error' && !noPlatform && shown && <p className="label cm-use-line">{useLine}</p>}
           {!handoff && quote.state !== 'error' && !noPlatform && shown && <PriceReceipt quote={shown} busy={busy} />}
+          {/* A failed request is said here, in the bar, right above the button that sends it. */}
+          {sendError && (
+            <Notice tone="accent" title={sendError.title}>
+              {sendError.text && <p className="label">{sendError.text}</p>}
+            </Notice>
+          )}
           <button type="button" className="btn btn-primary" aria-disabled={noPlatform || sending} onClick={() => void submit()}>
             {buttonText}
           </button>

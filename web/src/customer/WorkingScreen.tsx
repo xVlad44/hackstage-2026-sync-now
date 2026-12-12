@@ -18,6 +18,9 @@ function useElapsed(since: number, running: boolean): number {
   return Math.max(0, Math.floor((now - since) / 1000))
 }
 
+/** After this many seconds with no result the screen says it takes longer than usual. */
+const SLOW_AFTER_S = 45
+
 interface Stage {
   label: string
   state: StepState
@@ -39,6 +42,8 @@ export default function WorkingScreen({
 }) {
   const failed = run.phase === 'failed'
   const elapsed = useElapsed(run.startedAt, !failed)
+  // Past this many seconds with no result, the screen says so and offers a prepared clip.
+  const slow = !failed && elapsed >= SLOW_AFTER_S
   const doneCount = songs.filter((s) => s.job?.status === 'done').length
   const total = run.candidates.length
   const filmed = run.source.type === 'clip'
@@ -56,7 +61,7 @@ export default function WorkingScreen({
   const matchState: StepState = matched ? 'done' : failedAt === 'match' ? 'failed' : reached ? 'now' : 'next'
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
   const stages: Stage[] = pinned
-    ? [{ label: 'Încărcăm piesele alese la repetiție', state: matchState, detail: matched ? count(total, 'piesă', 'piese') : undefined }]
+    ? [{ label: 'Încărcăm piesele alese dinainte', state: matchState, detail: matched ? count(total, 'piesă', 'piese') : undefined }]
     : [
         { label: 'Citim clipul', state: matchState, detail: detected ?? undefined },
         { label: 'Alegem piesele', state: matchState, detail: matched ? count(total, 'piesă', 'piese') : undefined },
@@ -75,7 +80,7 @@ export default function WorkingScreen({
   }
   stages.push(
     { label: 'Tăiem pe frază', state: matched ? 'done' : 'next', detail: matched ? count(total, 'tăietură', 'tăieturi') : undefined },
-    { label: 'Montăm pe bătăi', state: matched ? 'now' : 'next', detail: matched ? `${doneCount} din ${total} gata` : undefined },
+    { label: 'Montăm pe ritm', state: matched ? 'now' : 'next', detail: matched ? `${doneCount} din ${total} gata` : undefined },
   )
   // After a failure, only what was done and the step that failed are shown: nothing reads as still coming.
   const shown = failed ? stages.filter((s) => s.state === 'done' || s.state === 'failed') : stages
@@ -144,6 +149,12 @@ export default function WorkingScreen({
           </ol>
         )}
 
+        {slow && (
+          <p className="label work-slow" role="status">
+            Durează mai mult decât de obicei. Poți aștepta sau alege un clip pregătit.
+          </p>
+        )}
+
         {failed && (
           <Notice
             tone="accent"
@@ -166,9 +177,16 @@ export default function WorkingScreen({
               )}
             </>
           ) : (
-            <button type="button" className="btn btn-secondary" onClick={onCancel}>
-              Renunță
-            </button>
+            <>
+              {slow && (
+                <button type="button" className="btn btn-secondary" onClick={onPreloaded}>
+                  Alege un clip pregătit
+                </button>
+              )}
+              <button type="button" className="btn btn-secondary" onClick={onCancel}>
+                Renunță
+              </button>
+            </>
           )}
         </div>
       </div>

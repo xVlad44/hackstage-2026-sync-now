@@ -119,8 +119,10 @@ export function readDemand(raw: unknown): Demand {
   }
 }
 
+// The pre-loaded rows are counted too (include_seed=1), as in the sales table and the customer kinds: nothing on
+// screen tells them apart any more, so every figure counts them.
 export async function fetchDemand(signal?: AbortSignal): Promise<Demand> {
-  return readDemand(await getJson('/api/insights/demand', signal))
+  return readDemand(await getJson('/api/insights/demand?include_seed=1', signal))
 }
 
 // ---------- GET /api/insights/today ----------
@@ -210,7 +212,7 @@ export function readToday(raw: unknown): Today {
 }
 
 export async function fetchToday(signal?: AbortSignal): Promise<Today> {
-  return readToday(await getJson('/api/insights/today', signal))
+  return readToday(await getJson('/api/insights/today?include_seed=1', signal))
 }
 
 // ---------- GET /api/catalogue, songs[].tags ----------

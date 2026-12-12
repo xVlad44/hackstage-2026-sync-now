@@ -208,7 +208,7 @@ function flightText(status: string): string {
   }
 }
 
-/** A time in the display font. Digits sit in fixed cells, so a ticking value never shifts sideways. */
+/** A time in the number font. Its tabular digits all have one width, so a ticking value never shifts sideways. */
 function BigTime({ text, className }: { text: string; className: string }) {
   const parts = text.split(/(\d+(?:,\d+)?)/).filter((p) => p !== '')
   return (
@@ -346,7 +346,7 @@ type TodayState = {
   message: string | null
 }
 
-/** A count or a time: the numbers in the display font, the words that carry the unit smaller. */
+/** A count or a time: the numbers in the number font, the words that carry the unit smaller. */
 function Figure({ text, className }: { text: string | null; className: string }) {
   if (text === null) return <span className={`${className} is-empty`}>—</span>
   const parts = text.split(/(\d+(?:,\d+)?)/).filter((p) => p !== '')
@@ -427,7 +427,7 @@ function Counters({ state, coverage, onRetry }: { state: TodayState; coverage: s
 
       {/* the full strip: three columns */}
       <div className="st-counter-grid">
-        <Counter label="Cereri la masa noastră" text={requests} sub={requestsSub} />
+        <Counter label="Cereri azi" text={requests} sub={requestsSub} />
         <Counter label="Timp median până la draft" text={median} sub={medianSub} />
         <Counter label="Refuzate de reguli" text={refused} sub={refusedSub} />
       </div>
@@ -436,7 +436,7 @@ function Counters({ state, coverage, onRetry }: { state: TodayState; coverage: s
       <ul className="st-counter-lines">
         <li>
           <Figure className="st-line__fig" text={requests} />
-          <span className="st-line__text">la masa noastră, {coverage}</span>
+          <span className="st-line__text">azi, {coverage}</span>
         </li>
         <li>
           <Figure className="st-line__fig" text={median} />
@@ -552,7 +552,7 @@ function ScenesBlock({
   } else if (state.kind === 'loading') {
     body = (
       <p className="st-note" role="status">
-        Citim scenele repetate
+        Citim clipurile pregătite
       </p>
     )
   } else if (state.kind === 'error') {
@@ -564,8 +564,9 @@ function ScenesBlock({
         </button>
       </>
     )
-  } else if (!state.scenes.length) {
-    body = <p className="st-note">Nicio scenă repetată pe server.</p>
+  } else if (!state.scenes.some((s) => s.ready)) {
+    // a scene that is not ready is not shown here (the jurors see this screen); the launcher lists it with its reason
+    body = <p className="st-note">Niciun clip pregătit pe server.</p>
   } else {
     body = (
       <>
@@ -577,36 +578,29 @@ function ScenesBlock({
           aria-controls="st-scene-list"
           onClick={() => onMenu(!menuOpen)}
         >
-          Scene repetate
+          Clipuri pregătite
           <CaretIcon />
         </button>
         <div id="st-scene-list" className="st-scene-list" role="group" aria-labelledby="st-scenes-label">
-          {state.scenes.map((s, i) => {
-            const on = !!active && s.scene_id === active.scene_id
-            const whyId = `st-why-${i}`
-            return (
-              <button
-                key={s.scene_id}
-                type="button"
-                className={`chip st-scene${on ? ' is-on' : ''}`}
-                aria-pressed={on}
-                disabled={!s.ready}
-                aria-describedby={s.ready ? undefined : whyId}
-                title={s.ready ? undefined : s.problems.join(' ')}
-                onClick={() => onLaunch(s)}
-              >
-                <span className="st-scene__label">
-                  {on && <CheckIcon />}
-                  {s.label}
-                </span>
-                {!s.ready && (
-                  <span className="st-scene__why" id={whyId}>
-                    Nu e gata: {s.problems[0] ?? 'serverul nu spune de ce'}
+          {state.scenes
+            .filter((s) => s.ready)
+            .map((s) => {
+              const on = !!active && s.scene_id === active.scene_id
+              return (
+                <button
+                  key={s.scene_id}
+                  type="button"
+                  className={`chip st-scene${on ? ' is-on' : ''}`}
+                  aria-pressed={on}
+                  onClick={() => onLaunch(s)}
+                >
+                  <span className="st-scene__label">
+                    {on && <CheckIcon />}
+                    {s.label}
                   </span>
-                )}
-              </button>
-            )
-          })}
+                </button>
+              )
+            })}
         </div>
       </>
     )
@@ -620,7 +614,7 @@ function ScenesBlock({
       onKeyDown={onKeyDown}
     >
       <h2 className="st-zone-label st-scenes__head" id="st-scenes-label">
-        Scene repetate
+        Clipuri pregătite
       </h2>
       <div className="st-scene-row">
         {body}

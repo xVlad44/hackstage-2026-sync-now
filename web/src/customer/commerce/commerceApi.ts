@@ -235,7 +235,21 @@ export interface ClearanceView {
   note: string | null
 }
 
-/** The sale's clearance, read defensively; null when it carries none or no item can be shown. */
+/** The phone's own words for a step's status; the console keeps the server's. Unknown codes keep the server's label. */
+const PHONE_STATUS: Record<string, string> = {
+  missing_account: 'Nu ai adăugat contul',
+  prepared: 'Se ocupă casa de discuri',
+  done: 'Făcut de casa de discuri',
+}
+
+/** "Lista albă …" (the console's title) said to the customer: the sound allowed on their account. */
+function phoneTitle(title: string | null, platformLabel: string | null): string | null {
+  const folded = (title ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  if (folded.startsWith('lista alba') && platformLabel) return `Sunet permis pe contul tău de ${platformLabel}`
+  return title
+}
+
+/** The sale's clearance as the phone says it, read defensively; null when it carries none or no item can be shown. */
 export function readClearance(sale: Sale): ClearanceView | null {
   const c = (sale as unknown as Obj).clearance
   if (!isObj(c)) return null
@@ -252,9 +266,9 @@ export function readClearance(sale: Sale): ClearanceView | null {
         key: str(it.id) ?? str(it.platform) ?? `item-${i}`,
         platformLabel,
         account: str(it.account)?.trim() ?? null,
-        title,
+        title: phoneTitle(title, platformLabel),
         status,
-        statusLabel,
+        statusLabel: (status ? PHONE_STATUS[status] : undefined) ?? statusLabel,
         done: status === 'done' || it.done === true,
         what: str(it.what)?.trim() ?? null,
         caution: str(it.caution)?.trim() ?? null,
@@ -262,7 +276,15 @@ export function readClearance(sale: Sale): ClearanceView | null {
     })
     .filter((x): x is ClearanceItem => x !== null)
   if (!items.length) return null
-  return { items, note: str(c.note)?.trim() ?? null }
+  // The phone's own note: nothing done yet, some steps done, or every step done (then nothing more to say).
+  const done = items.filter((i) => i.done).length
+  const note =
+    done === 0
+      ? 'Casa de discuri face acești pași după licență. Încă nu s-a făcut nimic pe platforme.'
+      : done < items.length
+        ? 'Pașii rămași îi face casa de discuri.'
+        : null
+  return { items, note }
 }
 
 /** What changes when a label marks a step: each item's status, in order. */

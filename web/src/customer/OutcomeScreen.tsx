@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { licencePageUrl, licenceQrUrl, mediaUrl, videoUrlOf, type CaptionRequest, type Sale } from '../api'
 import { money } from './format'
+import { liteUrlOf } from './contracts'
 import type { Origin, SongView } from './model'
 import { Notice, focusHeading } from './ui'
 import VideoPlayer from './VideoPlayer'
@@ -73,7 +74,10 @@ export default function OutcomeScreen({
   onRestart,
   onSale,
   postText = null,
+  pinned = false,
 }: {
+  /** The run replayed a saved pick: the draft's timer counts the cut, the montage and the draft only. */
+  pinned?: boolean
   /** What "Scrie textul postării" sends besides the song: the account, the category in force, what the model saw in
    *  the clip and the customer's words; null when the text is not offered. */
   postText?: Omit<CaptionRequest, 'song_id'> | null
@@ -129,6 +133,8 @@ export default function OutcomeScreen({
   const artist = song?.artist ?? extras.artist
   const category = (categoryLabel || extras.categoryLabel || '').toLowerCase()
   const video = videoUrlOf(song?.job) ?? (live.video_path ? mediaUrl(live.video_path) : null)
+  // The light copy plays on slow links; "Salvează montajul de probă" keeps the full file.
+  const videoLite = (videoUrlOf(song?.job) ? liteUrlOf(song?.job) : null) ?? liteUrlOf(live)
   const common: ViewProps = { sale: live, title, artist, category, brand, hasOther, onPickAnother, onRestart }
 
   let view
@@ -143,10 +149,21 @@ export default function OutcomeScreen({
       view = <LeadView key="lead" {...common} />
       break
     case 'revoked':
-      view = <DraftView key="revoked" {...common} video={null} revoked origin={origin} />
+      view = <DraftView key="revoked" {...common} video={null} revoked origin={origin} pinned={pinned} />
       break
     default:
-      view = <DraftView key="draft" {...common} video={video} revoked={false} origin={origin} postText={postText} />
+      view = (
+        <DraftView
+          key="draft"
+          {...common}
+          video={video}
+          videoLite={videoLite}
+          revoked={false}
+          origin={origin}
+          postText={postText}
+          pinned={pinned}
+        />
+      )
   }
 
   return (
@@ -307,10 +324,10 @@ function LeadView({ sale, title, brand, onRestart }: ViewProps) {
   return (
     <>
       <header className="intro">
-        <h1>Campanie mare: fără preț pe loc</h1>
+        <h1>Cererea a ajuns la casa de discuri</h1>
         <p className="lead">
-          Cererea trece de limita unei cereri directe. Echipa de parteneriate a casei de discuri o vede în consolă. Nu
-          s-a trimis niciun mesaj.
+          Pentru o campanie de această mărime nu calculăm prețul pe loc. Echipa de parteneriate vede cererea și stabilește
+          prețul.
         </p>
       </header>
 
@@ -349,11 +366,17 @@ function DraftView({
   title,
   onRestart,
   video,
+  videoLite = null,
   revoked,
   origin,
   postText = null,
+  pinned = false,
 }: ViewProps & {
+  /** The run replayed a saved pick. */
+  pinned?: boolean
   video: string | null
+  /** The light copy for slow links; the download keeps `video`. */
+  videoLite?: string | null
   revoked: boolean
   origin: Origin | null
   postText?: Omit<CaptionRequest, 'song_id'> | null
@@ -364,7 +387,15 @@ function DraftView({
   const d = readDecision(sale)
   const seconds = typeof sale.seconds_to_draft === 'number' && Number.isFinite(sale.seconds_to_draft) ? sale.seconds_to_draft : null
   // A draft that waited for a person shows no time: the wait is theirs, not the product's.
-  const timing = revoked || d.byPerson || seconds === null ? null : origin === 'filmed' ? 'De la filmare la draft' : 'De la clip la draft'
+  // A saved pick is not timed as if it were picked now: only the cut, the montage and the draft are.
+  const timing =
+    revoked || d.byPerson || seconds === null
+      ? null
+      : pinned
+        ? 'Tăiere, montaj și draft'
+        : origin === 'filmed'
+          ? 'De la filmare la draft'
+          : 'De la clip la draft'
   const credit = saleExtras(sale).creditText
   const free = sale.price.amount === 0
   const clearance = revoked ? null : readClearance(sale)
@@ -373,7 +404,11 @@ function DraftView({
     <>
       <header className="intro">
         <h1>{revoked ? 'Draftul de licență a fost retras' : 'Draftul de licență e gata'}</h1>
-        <p className="lead">{revoked ? revokedText(sale) : 'Este un draft, nu o licență: nu dă dreptul de a folosi piesa.'}</p>
+        <p className="lead">
+          {revoked
+            ? revokedText(sale)
+            : 'Casa de discuri vede acum cererea ta. Licența semnată vine de la ea; până atunci montajul e doar de probă.'}
+        </p>
         {!revoked && d.byPerson && <p className="cm-line-calm">{decidedText(d, true)}</p>}
         {!revoked && d.customerLine && <p className="cm-line-calm">{d.customerLine}</p>}
         {timing && seconds !== null && (
@@ -384,14 +419,6 @@ function DraftView({
       </header>
 
       <div className="pane">
-        {video && !revoked && (
-          <div className="cm-outcome-video">
-            <VideoPlayer src={video} title={title} autoTry={0} />
-          </div>
-        )}
-
-        {postText && !revoked && <PostText key={sale.sale_id} request={{ ...postText, song_id: sale.song_id }} />}
-
         <section className="panel licence" aria-label="Draftul de licență">
           <p className="label">Număr draft</p>
           <p className="licence-id num">{id ?? 'fără număr'}</p>
@@ -430,6 +457,15 @@ function DraftView({
             )
           )}
         </section>
+
+        {video && !revoked && (
+          <div className="cm-outcome-video">
+            <VideoPlayer src={video} liteSrc={videoLite} title={title} autoTry={0} />
+          </div>
+        )}
+
+        {postText && !revoked && <PostText key={sale.sale_id} request={{ ...postText, song_id: sale.song_id }} />}
+
 
         {clearance && <Clearance view={clearance} />}
 

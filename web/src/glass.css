@@ -286,7 +286,8 @@ body::after {
 }
 
 :root .price-amount {
-  font-family: var(--display);
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
   font-weight: 700;
 }
 

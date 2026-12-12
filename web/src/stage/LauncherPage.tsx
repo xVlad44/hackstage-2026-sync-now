@@ -8,7 +8,6 @@ import { isMock } from '../api'
 import { fetchAccounts, fetchScenes, type Account, type Scene } from '../customer/contracts'
 import {
   PHONE_TAB,
-  SAVED_RUN,
   STAGE_TAB,
   clockOf,
   countOf,
@@ -65,12 +64,6 @@ function SceneCard({ scene, since }: { scene: Scene; since: string | null }) {
             <span className="status tone-ok">
               <span className="dot" aria-hidden="true" />
               Pregătită
-            </span>
-          )}
-          {scene.pinned && (
-            <span className="status tone-idle">
-              <span className="dot" aria-hidden="true" />
-              {SAVED_RUN}
             </span>
           )}
         </div>
@@ -288,7 +281,7 @@ export default function LauncherPage() {
         {meta && meta.pinsOn === false && (
           <div className="notice st-empty">
             <p className="notice-title">Rulările salvate sunt oprite pe server</p>
-            <p>Nicio scenă nu redă acum piesele alese la repetiție.</p>
+            <p>Nicio scenă nu redă acum piesele alese dinainte.</p>
           </div>
         )}
         {state.scenes.length === 0 ? (
@@ -317,8 +310,11 @@ export default function LauncherPage() {
     <main className="st-launch">
       <header className="st-launch__head">
         <p className="brand">SYNC NOW · pentru echipă</p>
-        <h1>Scene repetate</h1>
-        <p className="st-launch__lead">Fiecare scenă deschide telefonul în contul unui brand, cu un clip pregătit.</p>
+        <h1>Clipuri pregătite</h1>
+        <p className="st-launch__lead">
+          Fiecare scenă deschide telefonul în contul unui brand, cu un clip pregătit. Piesele pentru clipurile pregătite
+          le-a ales Claude dinainte; tăierea și montajul se fac acum.
+        </p>
         {count !== null && ready !== null && count > 0 && (
           <p className="label">
             {readyLine(ready, count)}

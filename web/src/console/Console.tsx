@@ -50,10 +50,10 @@ import { SaleDetailPanel } from "./requests/Detail";
 import { describeUse, saleCategory, songArtist, songTitle } from "./requests/describe";
 import { LeadsSection } from "./requests/Leads";
 import { NowStrip, arrivalText } from "./requests/Now";
-import { SplitCell, SplitLegend } from "./requests/Split";
+import { SplitLine } from "./requests/Split";
 import { QueueSection, noteText } from "./requests/Queue";
 import type { DecideHandlers } from "./requests/Queue";
-import { NewTabIcon, Notice, Retry, StatusChip, useReducedMotion } from "./requests/ui";
+import { NARROW, NewTabIcon, Notice, Retry, StatusChip, useMedia, useReducedMotion } from "./requests/ui";
 import TodaySection from "./sections/TodaySection";
 import DemandSection from "./sections/DemandSection";
 import RulesSection from "./sections/RulesSection";
@@ -263,7 +263,10 @@ export function KindsSection({
               <li key={k} className="cn-kind">
                 <span className="cn-kind__name">{kindPlural(k)}</span>
                 <span className="cn-kind__n cn-num">
-                  {fmtInt(n)} <span className="cn-muted">{plural(n, "cerere", "cereri", "de cereri")}, {fmtPct(share)}</span>
+                  {fmtInt(n)}{" "}
+                  <span className="cn-muted cn-plain">
+                    {plural(n, "cerere", "cereri", "de cereri")}, {fmtPct(share)}
+                  </span>
                 </span>
                 <span className="cn-kind__track" aria-hidden="true">
                   {share > 0 && <span className="cn-kind__bar" style={{ width: `${share * 100}%` }} />}
@@ -385,6 +388,14 @@ export function SalesSection({
   const matched = useMemo(() => searched?.filter((s) => passes(s, filter)) ?? null, [searched, filter]);
   const visible = matched ? matched.slice(0, shown) : null;
   const narrowed = query.trim() !== "" || filter !== "all";
+  const narrow = useMedia(NARROW);
+  // The same bases as "Azi, măsurat" and "Cererea pe categorii": every row, the pre-loaded ones too.
+  const todayCount = useMemo(() => {
+    if (!sales) return 0;
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    return sales.filter((s) => s.created_at && new Date(s.created_at).getTime() >= start.getTime()).length;
+  }, [sales]);
   const splitNote = sales?.find((s) => s.split_note)?.split_note ?? null;
 
   return (
@@ -397,11 +408,10 @@ export function SalesSection({
             decizie. Fiecare document emis este un draft de licență.
           </p>
         </div>
-        {sales && sales.length > 0 && (
+        {sales && sales.length > 0 && splitNote && (
           <div className="cn-split-key">
-            <SplitLegend sales={sales} />
             {/* The engine's note, once for the list (each opened request repeats it under its own split). */}
-            {splitNote && <p className="cn-small">{splitNote}</p>}
+            <p className="cn-small">{splitNote}</p>
           </div>
         )}
       </div>
@@ -442,7 +452,7 @@ export function SalesSection({
               label="Caută o cerere"
               value={query}
               onChange={setQuery}
-              placeholder="Brand, piesă, artist sau număr de draft"
+              placeholder={narrow ? "Brand, piesă sau nr. draft" : "Brand, piesă, artist sau număr de draft"}
             />
             <div className="chips cn-filters" role="group" aria-label="Arată după stare">
               {FILTERS.map((f, i) => (
@@ -459,11 +469,11 @@ export function SalesSection({
             </div>
           </div>
           <p className="cn-small">
-            {matched && visible && matched.length > visible.length
-              ? `Se văd primele ${fmtInt(visible.length)} din ${fmtInt(matched.length)} de cereri.`
-              : matched
-                ? `${fmtInt(matched.length)} ${plural(matched.length, "cerere", "cereri", "de cereri")}.`
-                : ""}
+            {matched
+              ? `${matched.length > (visible?.length ?? 0) ? `Se văd primele ${fmtInt(visible?.length ?? 0)} din ` : ""}${fmtInt(matched.length)} ${plural(matched.length, "cerere", "cereri", "de cereri")}${
+                  narrowed ? "" : `${cut ? "" : " de la început"}, ${fmtInt(todayCount)} azi`
+                }.`
+              : ""}
             {cut ? ` Ultimele ${SALES_LIMIT} de cereri: căutarea și filtrele lucrează doar pe acestea.` : ""}
           </p>
         </>
@@ -582,8 +592,10 @@ function SaleRow({
       ? song.refused_categories.map(categoryLabel).join(", ")
       : null;
   const by = sale.decision?.by ?? null;
-  const decidedLine =
-    by === "label" || by === "artist" ? sale.decision?.by_label ?? personDecisionText(by, sale.status) : null;
+  // "Aprobată de casa de discuri" under the status; not under a refusal whose reason already says who refused
+  // ("Refuzată de casa de discuri la acord").
+  const reasonNamesWho = refused && /\bde (casa de discuri|artist)\b/i.test(sale.refusal_reason ?? "");
+  const decidedLine = (by === "label" || by === "artist") && !reasonNamesWho ? personDecisionText(by, sale.status) : null;
   const detailId = `cn-detail-${sale.sale_id}`;
   const brand = sale.customer_name ?? DASH;
   const platforms = sale.status === "draft_issued" ? clearanceProgress(sale.clearance) : null;
@@ -602,7 +614,7 @@ function SaleRow({
         onClick={onRowClick}
       >
         <td data-label="Când">
-          <span className="cn-num">{fmtWhen(sale.created_at)}</span>
+          <span className="cn-num cn-plain">{fmtWhen(sale.created_at, undefined, false)}</span>
           {isNew && (
             <span className="cn-new">
               <span className="cn-dot" aria-hidden="true" />
@@ -627,7 +639,7 @@ function SaleRow({
         <td data-label="Preț" className="cn-r">
           {sale.price && !refused && !lead ? (
             <>
-              <span className="cn-num">{fmtMoney(sale.price.amount, sale.price.currency)}</span>
+              <span className="cn-num cn-nowrap">{fmtMoney(sale.price.amount, sale.price.currency)}</span>
               {revoked && <span className="cn-small">draft retras</span>}
             </>
           ) : (
@@ -639,7 +651,7 @@ function SaleRow({
           )}
         </td>
         <td data-label="Împărțire">
-          {refused || lead ? <span className="cn-muted">{DASH}</span> : <SplitCell split={sale.split} price={sale.price} />}
+          {refused || lead ? <span className="cn-muted">{DASH}</span> : <SplitLine split={sale.split} price={sale.price} />}
         </td>
         <td data-label="Stare">
           <StatusChip sale={sale} />
@@ -649,13 +661,20 @@ function SaleRow({
           )}
           {songRules && (
             <span className="cn-small">
-              Regula pentru {title}: fără {songRules}
+              Regula piesei „{title}”: niciodată {songRules}
             </span>
           )}
           {sale.status === "pending_approval" && sale.pending_reason && <span className="cn-small">{sale.pending_reason}</span>}
           {platforms && (
             <span className="cn-small">
-              Platforme: <span className="cn-num">{platforms.done}</span> din <span className="cn-num">{platforms.total}</span> făcute
+              {platforms.noAccount ? (
+                "Brandul nu a dat contul"
+              ) : (
+                <>
+                  Pași pe platforme: <span className="cn-num">{platforms.done}</span> din{" "}
+                  <span className="cn-num">{platforms.total}</span>
+                </>
+              )}
             </span>
           )}
         </td>
@@ -725,16 +744,25 @@ export function CatalogueSection({
     const q = artistKey(query);
     return q ? songs.filter((s) => artistKey(`${s.title ?? s.song_id} ${s.artist ?? ""}`).includes(q)) : songs;
   }, [songs, query]);
-  const visible = matched ? (all ? matched : matched.slice(0, SONGS_FIRST)) : null;
+  // The songs whose rights are still to check come first: they are the ones that need someone.
+  const sorted = useMemo(() => {
+    if (!matched) return null;
+    const toCheck = (s: CatalogueSong) => s.rights !== "clear" && s.rights !== "excluded";
+    return [...matched.filter(toCheck), ...matched.filter((s) => !toCheck(s))];
+  }, [matched]);
+  const visible = sorted ? (all ? sorted : sorted.slice(0, SONGS_FIRST)) : null;
   const n = matched?.length ?? 0;
+  const waiting = songs ? songs.filter((s) => s.rights !== "clear" && s.rights !== "excluded").length : 0;
 
   return (
     <section className="cn-section" aria-labelledby="cn-cat-h">
       <h2 id="cn-cat-h">Drepturile pieselor</h2>
       <p className="cn-sub">
-        {songs && songs.length
-          ? `${fmtInt(verified)} din ${fmtInt(songs.length)} ${plural(songs.length, "piesă are", "piese au", "de piese au")} drepturile verificate${artist ? ` (piesele cu ${artist})` : ""}. Doar acestea sunt oferite clienților.`
-          : "Doar piesele cu drepturile verificate sunt oferite clienților."}
+        {songs && songs.length && waiting > 0
+          ? `${fmtInt(waiting)} ${plural(waiting, "piesă așteaptă", "piese așteaptă", "de piese așteaptă")} verificarea drepturilor; până atunci nu sunt oferite clienților.${artist ? ` Piesele cu ${artist}.` : ""}`
+          : songs && songs.length
+            ? `${fmtInt(verified)} din ${fmtInt(songs.length)} ${plural(songs.length, "piesă are", "piese au", "de piese au")} drepturile verificate${artist ? ` (piesele cu ${artist})` : ""}. Doar acestea sunt oferite clienților.`
+            : "Doar piesele cu drepturile verificate sunt oferite clienților."}
       </p>
       {!songs && !failed && (
         <Notice>
@@ -777,9 +805,6 @@ export function CatalogueSection({
               <th scope="col">Piesa</th>
               <th scope="col">Drepturi</th>
               <th scope="col">Nivel</th>
-              <th scope="col" className="cn-r">
-                Tempo
-              </th>
             </tr>
           </thead>
           <tbody>
@@ -793,9 +818,6 @@ export function CatalogueSection({
                   <RightsDot rights={s.rights} />
                 </td>
                 <td data-label="Nivel">{tierLabel(s.tier)}</td>
-                <td data-label="Tempo" className="cn-r">
-                  <span className="cn-num">{s.tempo_bpm !== null ? `${fmtInt(s.tempo_bpm)} BPM` : DASH}</span>
-                </td>
               </tr>
             ))}
           </tbody>
@@ -951,16 +973,14 @@ export default function Console() {
           </div>
           <div className="cn-head__tools">
             <ArtistPicker artists={artists} value={artist} onChange={setArtist} loading={!catalogue.data && !catalogue.failed} />
-            <p className="cn-live">
-              <span className={`cn-dot${allFailed ? " cn-dot--off" : ""}`} aria-hidden="true" />
-              {mock
-                ? "Date de exemplu, nu de la server"
-                : allFailed
-                  ? "Fără legătură cu serverul"
-                  : lastOk
-                    ? `Live, actualizat la ${fmtTime(lastOk.toISOString())}`
-                    : "Ne conectăm la server"}
-            </p>
+            {/* No "Live" line while all is well (as the artist's console): a line only in test mode or without the
+                server. */}
+            {(mock || allFailed) && (
+              <p className="cn-live">
+                <span className="cn-dot cn-dot--off" aria-hidden="true" />
+                {mock ? "Mod de test: datele nu vin de la server" : "Fără legătură cu serverul. Încercăm din nou."}
+              </p>
+            )}
           </div>
         </header>
       )}

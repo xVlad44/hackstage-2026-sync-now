@@ -15,7 +15,7 @@ import {
   readSales,
   readSummary,
 } from "./data";
-import { fmtDay, fmtTime, fmtWhen, lowerFirst, personDecisionText, plural, refusalText, rightsLabel, secondsLabel, statusText, waitedLabel } from "./words";
+import { categoryLabel, fmtDay, fmtMoney, fmtTime, fmtWhen, lowerFirst, monthsLabel, videosLabel, personDecisionText, plural, refusalText, rightsLabel, secondsLabel, statusText, waitedLabel } from "./words";
 
 const now = new Date().toISOString();
 
@@ -263,14 +263,22 @@ describe("console words", () => {
     const t = new Date(2026, 11, 12, 10, 0, 0);
     const at = t.toISOString();
     expect(waitedLabel(at, t.getTime() + 30_000)).toBe("Așteaptă de mai puțin de un minut");
-    expect(waitedLabel(at, t.getTime() + 12 * 60_000)).toBe("Așteaptă de 12 min");
-    expect(waitedLabel(at, t.getTime() + 125 * 60_000)).toBe("Așteaptă de 2 h 05 min");
-    expect(waitedLabel(at, t.getTime() + 3 * 86_400_000)).toBe("Așteaptă de 3 zile");
+    expect(waitedLabel(at, t.getTime() + 12 * 60_000)).toBe("Așteaptă de 12\u00a0min");
+    expect(waitedLabel(at, t.getTime() + 125 * 60_000)).toBe("Așteaptă de 2\u00a0h 05\u00a0min");
+    expect(waitedLabel(at, t.getTime() + 3 * 86_400_000)).toBe("Așteaptă de 3\u00a0zile");
     expect(waitedLabel(null, t.getTime())).toBeNull();
   });
+  it("holds a number and its unit together", () => {
+    expect(fmtMoney(1720, "EUR")).toBe("1.720\u00a0EUR");
+    expect(fmtMoney(147.5, "EUR")).toBe("147,50\u00a0EUR");
+    expect(monthsLabel(12)).toBe("12\u00a0luni");
+    expect(videosLabel(1)).toBe("1\u00a0clip");
+    expect(categoryLabel("weapons")).toBe("arme");
+    expect(categoryLabel("social_causes")).toBe("cauze sociale și ONG-uri");
+  });
   it("writes durations", () => {
-    expect(secondsLabel(47)).toBe("47 s");
-    expect(secondsLabel(125)).toBe("2 min 05 s");
+    expect(secondsLabel(47)).toBe("47\u00a0s");
+    expect(secondsLabel(125)).toBe("2\u00a0min 05\u00a0s");
     expect(secondsLabel(null)).toBeNull();
   });
 });

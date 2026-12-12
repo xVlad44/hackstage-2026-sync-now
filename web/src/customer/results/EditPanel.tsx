@@ -2,7 +2,7 @@
 // format, a title at the start), and the edits Claude recommends for it. Opens under the songs, like the song
 // search, so the video above stays in view. Nothing here picks songs: the same song is cut and rendered again.
 
-import { useId, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import {
   FORMATS,
   LOOKS,
@@ -37,7 +37,10 @@ export default function EditPanel({
   onAdvice,
   onApply,
   onClose,
+  onDirty,
 }: {
+  /** Told whether the chips hold changes that were not applied (the screen holds "Alege" until then). */
+  onDirty?: (dirty: boolean) => void
   /** The selected song's title. */
   title: string
   /** The style in force for this song's montage. */
@@ -61,6 +64,15 @@ export default function EditPanel({
   const titleId = useId()
   const helpId = useId()
   const same = sameStyle(draft, style)
+  const dirtyRef = useRef(onDirty)
+  useEffect(() => {
+    dirtyRef.current = onDirty
+  })
+  useEffect(() => {
+    dirtyRef.current?.(!same)
+  }, [same])
+  // Closing the panel leaves nothing pending.
+  useEffect(() => () => dirtyRef.current?.(false), [])
   const loading = advice?.state === 'loading'
 
   const apply = (next: EditStyle) => {

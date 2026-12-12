@@ -1,7 +1,7 @@
 // The artist's console: typed, defensive readers and the calls behind it (docs/artist-controls-api.md):
 // GET /api/rules, PUT /api/rules/{song_id}, PUT /api/rules (with "artist"), PUT /api/brands,
 // GET /api/sales?status=pending_approval, POST /api/sales/{sale_id}/decision (with by: "artist") and
-// GET /api/insights/today?artist=<name>. Plus an example source for ?mock=1 with test songs and fictional brands
+// GET /api/insights/today?include_seed=1&artist=<name>. Plus an example source for ?mock=1 with test songs and fictional brands
 // only. Every price is an example; every licence a draft. Fields the engine is still adding (decision.by_label,
 // rule_now, refused_by_decision, issued_total, the artist filter) are read defensively: missing means null.
 
@@ -397,6 +397,10 @@ export interface AdLook {
   warning: string | null;
   note: string | null;
   written_by: string | null;
+  /** Whether what the frames show fits the category the request declares; null when no frame was looked at. */
+  fits_declared: boolean | null;
+  /** The declared category's label (the engine sends {id, label}). */
+  declared_category: string | null;
 }
 
 export function readProposal(raw: unknown, cats: Category[] = []): RulesProposal {
@@ -439,6 +443,8 @@ export function readAdLook(raw: unknown): AdLook {
     warning: str(o.warning),
     note: str(o.note),
     written_by: str(o.written_by),
+    fits_declared: typeof o.fits_declared === "boolean" ? o.fits_declared : null,
+    declared_category: str(o.declared_category) ?? str(obj(o.declared_category)?.label) ?? str(obj(o.declared_category)?.id),
   };
 }
 
@@ -540,7 +546,8 @@ export function readDecided(raw: unknown, saleId: string): Decided {
 export const artistApiSource: ArtistSource = {
   rules: async (artist) => readRules(await call("GET", artist ? `/api/rules?artist=${encodeURIComponent(artist)}` : "/api/rules")),
   pending: async () => readPending(await call("GET", "/api/sales?status=pending_approval")),
-  today: async (artist) => readToday(await call("GET", `/api/insights/today?artist=${encodeURIComponent(artist)}`), artist),
+  // the pre-loaded rows count too (include_seed=1), as in the label console's fetchToday (sections/insightsApi.ts)
+  today: async (artist) => readToday(await call("GET", `/api/insights/today?include_seed=1&artist=${encodeURIComponent(artist)}`), artist),
   setSong: async (songId, change) => {
     await call("PUT", `/api/rules/${encodeURIComponent(songId)}`, change);
   },
@@ -621,8 +628,8 @@ export function mockProposal(text: string, mine: RulesSong[], cats: Category[]):
 }
 
 const MOCK_LOOKS: Record<string, AdLook> = {
-  s_101: { checked: false, summary: null, seen_categories: [], warning: null, note: "În cadre apare o față, așa că niciun cadru nu a fost trimis.", written_by: "example" },
-  s_102: { checked: true, summary: "O sticlă de bere pe o masă de lemn, în lumină caldă.", seen_categories: ["Alcool"], warning: null, note: null, written_by: "example" },
+  s_101: { checked: false, summary: null, seen_categories: [], warning: null, note: "În cadre apare o față, așa că niciun cadru nu a fost trimis.", written_by: "example", fits_declared: null, declared_category: "Tutun și vape" },
+  s_102: { checked: true, summary: "O sticlă de bere pe o masă de lemn, în lumină caldă.", seen_categories: ["Alcool"], warning: null, note: null, written_by: "example", fits_declared: true, declared_category: "Alcool" },
   s_103: {
     checked: true,
     summary: "Un telefon cu o aplicație de pariuri pe ecran, pe o masă.",
@@ -630,6 +637,8 @@ const MOCK_LOOKS: Record<string, AdLook> = {
     warning: "Reclama arată o aplicație de pariuri: piesa ar apărea lângă jocuri de noroc.",
     note: null,
     written_by: "example",
+    fits_declared: true,
+    declared_category: "Pariuri și jocuri de noroc",
   },
 };
 
@@ -843,7 +852,7 @@ export function createArtistMockSource(): ArtistSource {
     lookAtAd: (saleId) =>
       new Promise((r) =>
         setTimeout(
-          () => r(MOCK_LOOKS[saleId] ?? { checked: true, summary: "Un produs pe o masă, fără nimic sensibil.", seen_categories: [], warning: null, note: null, written_by: "example" }),
+          () => r(MOCK_LOOKS[saleId] ?? { checked: true, summary: "Un produs pe o masă, fără nimic sensibil.", seen_categories: [], warning: null, note: null, written_by: "example", fits_declared: null, declared_category: null }),
           1600,
         ),
       ),

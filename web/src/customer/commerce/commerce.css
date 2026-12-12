@@ -554,3 +554,14 @@
   width: auto;
   padding: 0;
 }
+
+/* the chosen use under the price: "12 luni, 2 platforme, 1 clip, România" */
+.cm-use-line {
+  margin: 0;
+}
+
+@media (min-width: 1024px) {
+  .cm-actions > .cm-use-line {
+    flex-basis: 100%;
+  }
+}

@@ -243,13 +243,13 @@ export function marksCaption(m: Marks, mode?: string | null, parts?: number | nu
   const n = m.total
   // Several clips joined into one: their seams are shot changes, moved onto beats like any other.
   if (typeof parts === 'number' && parts > 1) {
-    return `Montaj automat din ${clips(parts)}: schimbările de cadru mutate pe bătăi`
+    return `Montaj automat din ${clips(parts)}: schimbările de cadru mutate pe ritm`
   }
-  if (mode === 'multishot') return 'Montaj automat: schimbările de cadru mutate pe bătăi'
+  if (mode === 'multishot') return 'Montaj automat: schimbările de cadru mutate pe ritm'
   if (m.kind === 'shots') {
-    const cuts = n === 1 ? 'o tăietură pe bătaie' : `${countRo(n, 'tăietură', 'tăieturi')} pe bătăi`
+    const cuts = n === 1 ? 'o tăietură pe ritm' : `${countRo(n, 'tăietură', 'tăieturi')} pe ritm`
     return `Montaj automat: ${cuts}, din cele mai vii momente ale clipului`
   }
   if (m.kind === 'downbeats') return `${countRo(n, 'timp tare', 'timpi tari')} ai piesei în clip`
-  return n === 1 ? 'O bătaie a piesei în clip' : `${countRo(n, 'bătaie', 'bătăi')} ale piesei în clip`
+  return n === 1 ? 'Un timp al piesei în clip' : `${countRo(n, 'timp', 'timpi')} ai piesei în clip`
 }

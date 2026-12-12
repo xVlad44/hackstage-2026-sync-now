@@ -3,13 +3,16 @@
 // zero are drawn, always in the order master, composition, artist, never a fixed three.
 
 import type { Money, Sale, Split, SplitKey } from "../data";
-import { DASH, fmtMoney, fmtPct } from "../words";
+import { DASH, NBSP, fmtAmount, fmtMoney, fmtPct } from "../words";
 
 export const SPLIT_PARTS: { key: SplitKey; name: string }[] = [
   { key: "master", name: "Master (casa de discuri)" },
   { key: "composition", name: "Compoziție (editori și autori)" },
   { key: "artist", name: "Artist" },
 ];
+
+/** The parts' short names, for the one-line split in the list. */
+const SHORT: Record<SplitKey, string> = { master: "Master", composition: "Compoziție", artist: "Artist" };
 
 /** The parts of a split that have a value above zero, in order. */
 export function splitParts(split: Split | null): { key: SplitKey; name: string; share: number }[] {
@@ -37,6 +40,26 @@ export function SplitLegend({ sales }: { sales: Sale[] }) {
   );
 }
 
+/** The split in the list, on one line in the number font: "Master 147,50 · Compoziție 147,50 EUR" (the shares when
+ *  there is no price). A part never breaks inside; on a phone the line may wrap between parts. The full names are in
+ *  the opened request (SplitCell). */
+export function SplitLine({ split, price }: { split: Split | null; price: Money | null }) {
+  const parts = splitParts(split);
+  if (!parts.length) return <span className="cn-muted">{DASH}</span>;
+  const full = parts
+    .map((p) => `${p.name} ${fmtPct(p.share)}${price ? `, ${fmtMoney(price.amount * p.share, price.currency)}` : ""}`)
+    .join("; ");
+  const text =
+    parts.map((p) => `${SHORT[p.key]}${NBSP}${price ? fmtAmount(price.amount * p.share) : fmtPct(p.share)}`).join(" · ") +
+    (price ? `${NBSP}${price.currency}` : "");
+  return (
+    <span className="cn-splitline cn-num" title={full}>
+      <span aria-hidden="true">{text}</span>
+      <span className="cn-sr">Împărțire: {full}</span>
+    </span>
+  );
+}
+
 /** One split: a bar of its parts, each part's share written out, and the amounts for screen readers. */
 export function SplitCell({ split, price }: { split: Split | null; price: Money | null }) {
   const parts = splitParts(split);
@@ -54,7 +77,7 @@ export function SplitCell({ split, price }: { split: Split | null; price: Money 
       <div className="cn-split__vals" aria-hidden="true">
         {parts.map((p) => (
           <span key={p.key}>
-            {p.name} <span className="cn-num">{fmtPct(p.share)}</span>
+            {p.name} <span className="cn-num cn-plain">{fmtPct(p.share)}</span>
           </span>
         ))}
       </div>

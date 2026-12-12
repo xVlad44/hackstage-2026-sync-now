@@ -40,7 +40,7 @@ import {
 } from "./artistData";
 import type { AdLook, ArtistSource, BrandRule, Category, CategoryGroup, Mode, PendingSale, ProposedChange, Rules, RulesProposal, RulesSong, Today } from "./artistData";
 import { creditsInclude } from "./data";
-import { byLabel, fmtInt, fmtMoney, kindLabel, monthsLabel, platformLabel, plural, territoryLabel, videosLabel } from "./words";
+import { byLabel, fmtInt, fmtMoney, kindLabel, lowerFirst, monthsLabel, platformLabel, plural, territoryLabel, videosLabel } from "./words";
 import { ClipPlayer } from "./requests/Clip";
 import { Busy } from "./sections/rulesParts";
 import { Board } from "./artist/Board";
@@ -586,10 +586,15 @@ function useArtist(source: ArtistSource, artist: string | null, example: boolean
           say(e.message);
           return "kept";
         }
-        if (e instanceof ArtistApiError && e.status === 409) {
+        if (e instanceof ArtistApiError && e.status === 409 && e.code === "not_waiting") {
           setPending((all) => (all ?? []).filter((p) => p.sale_id !== sale.sale_id));
           say("Cererea a fost deja decisă.");
           return "gone";
+        }
+        // any other 409 (a brand blocked since the request came in, ...): the card stays and the server says why
+        if (e instanceof ArtistApiError && e.status === 409) {
+          say(e.message);
+          return "kept";
         }
         say(`Decizia nu a ajuns la server: ${errText(e)}`);
         return "kept";
@@ -637,12 +642,12 @@ function Stats({ queue, today }: { queue: PendingSale[] | null; today: Today | n
   const mine = today?.forArtist ? today : null;
   const tiles: { k: string; v: ReactNode }[] = [];
   if (queue) tiles.push({ k: "Așteaptă acum", v: n(queue.length, "cerere", "cereri", "de cereri") });
-  if (mine?.issued != null) tiles.push({ k: "Drafturi emise azi", v: n(mine.issued, "draft", "drafturi", "de drafturi") });
+  if (mine?.issued != null) tiles.push({ k: "Drafturi emise azi", v: <span className="ac-stat-n">{fmtInt(mine.issued)}</span> });
   if (mine?.refused_by_rules != null) tiles.push({ k: "Refuzate de regulile tale azi", v: n(mine.refused_by_rules, "cerere", "cereri", "de cereri") });
-  if (mine?.refused_by_decision != null) tiles.push({ k: "Refuzate la decizie azi", v: n(mine.refused_by_decision, "cerere", "cereri", "de cereri") });
+  if (mine?.refused_by_decision != null) tiles.push({ k: "Refuzate de tine sau de casa de discuri azi", v: n(mine.refused_by_decision, "cerere", "cereri", "de cereri") });
   if (mine?.issued_total)
     tiles.push({
-      k: "Drafturile de azi, total",
+      k: "Valoarea drafturilor de azi",
       v: (
         <>
           <span className="ac-stat-n">{fmtMoney(mine.issued_total.amount, mine.issued_total.currency)}</span>
@@ -689,13 +694,13 @@ function RequestCard({ a, sale, onGone }: { a: Artist; sale: PendingSale; onGone
     <article className="ac-req panel" aria-labelledby={`${id}-who`}>
       <figure className="ac-req-clip">
         {src ? (
-          <ClipPlayer src={src} title="Montajul clientului, cu piesa ta" autoPlay />
+          <ClipPlayer src={src} title="Montajul clientului" autoPlay />
         ) : (
           <div className="ac-req-noclip">
             <p>Fără montaj încă</p>
           </div>
         )}
-        <figcaption className="ac-muted">Montajul clientului, cu piesa ta</figcaption>
+        <figcaption className="ac-muted">Montajul clientului</figcaption>
       </figure>
       <div className="ac-req-body">
         <div>
@@ -731,7 +736,11 @@ function RequestCard({ a, sale, onGone }: { a: Artist; sale: PendingSale; onGone
         </dl>
         <div className="ac-why">
           <p className="ac-why-label">De ce așteaptă</p>
-          <p>{sale.pending_reason ?? "Regula ta cere acordul tău pentru această categorie."}</p>
+          <p>
+            {sale.wait_rule === "approval"
+              ? `Regula ta pentru ${lowerFirst(a.label(sale.category))} este „Doar cu acord”, așa că cererea te așteaptă.`
+              : sale.pending_reason ?? "Regula ta cere acordul tău pentru această categorie."}
+          </p>
         </div>
         {refusedNow && (
           <p className="ac-req-now" id={`${id}-now`}>
@@ -746,7 +755,8 @@ function RequestCard({ a, sale, onGone }: { a: Artist; sale: PendingSale; onGone
             <label htmlFor={`${id}-tick`}>
               Ține minte pentru {sale.customer_name}
               <span className="ac-check-note" id={`${id}-tick-note`}>
-                La toate piesele tale. „Niciodată” rămâne refuz.
+                Dacă aprobi, {sale.customer_name} primește de acum piesele tale fără să te mai întrebe, în toate categoriile pe „Doar cu acord”. Dacă
+                refuzi, nu mai primește nicio piesă a ta. „Niciodată” rămâne refuz.
               </span>
             </label>
           </div>
@@ -766,6 +776,7 @@ function RequestCard({ a, sale, onGone }: { a: Artist; sale: PendingSale; onGone
             {on ? "Refuză și blochează brandul" : "Refuză"}
           </button>
         </div>
+        {!refusedNow && <p className="ac-req-after">„Aprobă” emite pe loc draftul de licență pentru {sale.customer_name ?? "acest client"}.</p>}
       </div>
     </article>
   );
@@ -807,6 +818,10 @@ function AdLookBlock({ a, sale, look }: { a: Artist; sale: PendingSale; look: Lo
       {l.checked ? (
         <>
           {l.summary && <p>{l.summary}</p>}
+          {l.fits_declared === true && <p className="ac-look-fit">Se potrivește cu categoria cerută: {lowerFirst(l.declared_category ?? a.label(sale.category))}.</p>}
+          {l.fits_declared === false && (
+            <p className="ac-look-fit ac-look-fit--off">Nu se potrivește cu categoria cerută. Uită-te la montaj înainte să decizi.</p>
+          )}
           {l.seen_categories.length > 0 && <p>Categorii sensibile văzute: {l.seen_categories.join(", ")}</p>}
           {!l.summary && l.seen_categories.length === 0 && <p>Nicio descriere pentru această reclamă.</p>}
         </>
@@ -818,7 +833,7 @@ function AdLookBlock({ a, sale, look }: { a: Artist; sale: PendingSale; look: Lo
   );
 }
 
-function Waiting({ a, queue, artist }: { a: Artist; queue: PendingSale[] | null; artist: string | null }) {
+function Waiting({ a, queue }: { a: Artist; queue: PendingSale[] | null }) {
   const headRef = useRef<HTMLHeadingElement>(null);
   const first = queue?.[0];
   return (
@@ -836,7 +851,7 @@ function Waiting({ a, queue, artist }: { a: Artist; queue: PendingSale[] | null;
       ) : queue ? (
         <p className="ac-done panel">
           <Mark mode="auto" />
-          {artist ? `Regulile tale decid singure restul cererilor pentru piesele cu ${artist}.` : "Regulile decid singure restul cererilor."}
+          Cererile noi care cer acordul tău apar aici.
         </p>
       ) : null}
     </section>
@@ -1259,6 +1274,7 @@ function AssistRules({ a }: { a: Artist }) {
           className="input ac-assist-text"
           rows={3}
           maxLength={ASSIST_MAX}
+          placeholder="De pildă: Fără pariuri și fără politică. Alcoolul doar cu acordul meu. Cafenelele pot folosi orice."
           value={text}
           aria-describedby={near ? `${id}-ex ${id}-n` : `${id}-ex`}
           onChange={(e) => setText(e.target.value)}
@@ -1271,7 +1287,7 @@ function AssistRules({ a }: { a: Artist }) {
         />
         <div className="ac-assist-row">
           <p className="ac-assist-ex" id={`${id}-ex`}>
-            De pildă: Fără pariuri și fără politică. Alcoolul doar cu acordul meu. Cafenelele pot folosi orice.
+            Se aplică la toate piesele tale. Întâi vezi propunerea; nimic nu se schimbă până nu apeși „Aplică schimbările”.
           </p>
           {near && (
             <p className="ac-assist-count" id={`${id}-n`}>
@@ -1286,7 +1302,7 @@ function AssistRules({ a }: { a: Artist }) {
 
       {busy && (
         <p className="ac-assist-busy" role="status">
-          <Busy /> {a.example ? "Citim regulile tale (exemplu, fără model)" : "Claude citește regulile tale"}
+          <Busy /> {a.example ? "Citim ce ai scris (fără model)" : "Claude citește ce ai scris"}
         </p>
       )}
       {answer && "message" in answer && (
@@ -1447,7 +1463,7 @@ function Songs({ a, rules, artist, mine, selected, onSelect }: { a: Artist; rule
 
             <UndoBar a={a} />
 
-            {song && <CopyAll key={song.song_id} a={a} song={song} mine={mine} cats={cats} />}
+            {song && mine.length > 1 && <CopyAll key={song.song_id} a={a} song={song} mine={mine} cats={cats} />}
           </section>
         </div>
         </>
@@ -1508,7 +1524,7 @@ export default function ArtistConsole() {
 
       <Stats queue={queue} today={a.today} />
 
-      <Waiting a={a} queue={queue} artist={artist} />
+      <Waiting a={a} queue={queue} />
 
       {a.rules && artist ? (
         <Songs

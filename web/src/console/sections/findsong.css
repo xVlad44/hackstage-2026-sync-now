@@ -439,8 +439,8 @@
 }
 
 .fs-t {
-  font: 700 28px/1.15 var(--display);
-  font-variant-numeric: tabular-nums;
+  font: 700 28px/1.15 var(--num);
+  font-variant-numeric: normal;
   letter-spacing: -0.01em;
 }
 
@@ -565,7 +565,8 @@
 }
 
 .fs-amount {
-  font: 700 34px/1.05 var(--display);
+  font: 700 34px/1.05 var(--num);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
 }
 
