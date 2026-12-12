@@ -96,7 +96,7 @@ export default function WorkingScreen({
         <h1>{failed ? 'Nu am putut termina' : 'Lucrăm la clipul tău'}</h1>
         {!failed && (
           <p className="lead">
-            Pornit acum <span className="num">{elapsed} s</span>. Vezi mai jos ce facem în acest moment.
+            Pornit acum <span className="num">{elapsed} s</span>.
           </p>
         )}
       </header>

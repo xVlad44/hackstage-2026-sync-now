@@ -407,7 +407,7 @@ function DraftView({
         <p className="lead">
           {revoked
             ? revokedText(sale)
-            : 'Casa de discuri vede acum cererea ta. Licența semnată vine de la ea; până atunci montajul e doar de probă.'}
+            : 'Licența semnată vine de la casa de discuri; până atunci montajul e de probă.'}
         </p>
         {!revoked && d.byPerson && <p className="cm-line-calm">{decidedText(d, true)}</p>}
         {!revoked && d.customerLine && <p className="cm-line-calm">{d.customerLine}</p>}

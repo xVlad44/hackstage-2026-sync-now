@@ -132,7 +132,6 @@ export default function CategoryBlock({
   }
 
   const notes: string[] = []
-  if (view.who === 'customer') notes.push('Piesele rămân aceleași. Draftul folosește această categorie.')
   if (view.why) notes.push(whyText(view.why))
   if (view.conflictFrom) notes.push(`Ai ales ${view.conflictFrom}, dar clipul arată altceva.`)
 

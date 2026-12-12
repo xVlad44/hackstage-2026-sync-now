@@ -156,8 +156,6 @@ export default function StartScreen({
   const touch = useMemo(hasTouch, [])
   const headId = useId()
   const wordsId = useId()
-  const helpId = useId()
-  const fileHelpId = useId()
   const who = account.account
 
   const picked = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -282,17 +280,6 @@ export default function StartScreen({
           Filmezi produsul. Alegem piesa, o tăiem pe frază și montăm clipul pe ritm. Primești pe loc draftul de licență,
           dacă artistul permite.
         </p>
-        <ol className="how">
-          <li>
-            <span className="how-n num">1</span>Filmezi produsul, până la un minut
-          </li>
-          <li>
-            <span className="how-n num">2</span>Alegem piesa și îți montăm clipul pe ritm
-          </li>
-          <li>
-            <span className="how-n num">3</span>Primești montajul gata de postat și draftul de licență
-          </li>
-        </ol>
       </header>
 
       <div className="pane">
@@ -337,13 +324,8 @@ export default function StartScreen({
             enterKeyHint="done"
             value={words}
             placeholder="ex. cafenea nouă, relaxat"
-            aria-describedby={helpId}
             onChange={(e) => onWords(e.target.value)}
           />
-          <p className="label" id={helpId}>
-            Claude se uită la clip și citește cuvintele tale. Cu cât spui mai clar tonul, cu atât piesele se potrivesc
-            mai bine.
-          </p>
         </div>
 
         <div className="field st-tones" role="group" aria-labelledby={tonesId}>
@@ -437,19 +419,11 @@ export default function StartScreen({
                 type="file"
                 accept="video/*"
                 capture="environment"
-                aria-describedby={touch ? undefined : fileHelpId}
                 disabled={checking !== null}
                 onChange={(e) => void picked(e)}
               />
               {checking === 'one' ? 'Citim clipul' : touch ? 'Filmează clipul' : 'Alege un clip de pe laptop'}
             </label>
-            {touch ? (
-              <p className="label hint">Filmează între 8 și 15 secunde, cu produsul în cadru.</p>
-            ) : (
-              <p className="label hint" id={fileHelpId}>
-                Se deschide lista de fișiere a laptopului.
-              </p>
-            )}
             <label
               className={checking === 'many' ? 'btn btn-quiet file-btn st-many is-waiting' : 'btn btn-quiet file-btn st-many'}
             >

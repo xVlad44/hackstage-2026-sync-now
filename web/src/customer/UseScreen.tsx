@@ -37,7 +37,7 @@ function expectFrom(preview: OutcomePreview | null | undefined, rule: SongRule |
 /** The line under the button promises only what the rules allow; a refusal has none (the button says it). */
 function hintFor(handoff: boolean, expect: Expect, preview: OutcomePreview | null | undefined): string | null {
   if (preview?.line && expect !== 'refused') return preview.line
-  if (handoff) return 'Nu afișăm un preț. Echipa de parteneriate a casei de discuri vede cererea în consolă.'
+  if (handoff) return null
   if (expect === 'refused') return null
   if (expect === 'approval') return 'Cererea așteaptă acordul artistului înainte de draft.'
   if (expect === 'draft') return 'Primești un draft de licență, nu o ofertă.'
@@ -214,7 +214,6 @@ export default function UseScreen({
         <div className="field cm-brand">
           <span className="label">Brandul</span>
           <p className="cm-brand-name">{account.name}</p>
-          <p className="label">Din contul tău. Apare pe draftul de licență.</p>
         </div>
 
         <ChipMulti legend="Platforme" options={options.platforms} values={use.platforms} onChange={(platforms) => set({ platforms })} />

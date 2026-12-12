@@ -62,7 +62,6 @@ export default function EditPanel({
     setDraft(style)
   }
   const titleId = useId()
-  const helpId = useId()
   const same = sameStyle(draft, style)
   const dirtyRef = useRef(onDirty)
   useEffect(() => {
@@ -193,13 +192,9 @@ export default function EditPanel({
           maxLength={MAX_TITLE}
           autoComplete="off"
           enterKeyHint="done"
-          aria-describedby={helpId}
           value={draft.title}
           onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
         />
-        <p className="label" id={helpId}>
-          Cel mult {MAX_TITLE} de caractere. Gol înseamnă fără titlu.
-        </p>
       </div>
 
       <button

@@ -45,8 +45,8 @@ export default function BriefScreen({
         <h1>Alege un clip pregătit</h1>
         <p className="lead">
           {fallback
-            ? 'Montăm piesele pe un clip pregătit de noi. Cuvintele sunt opționale.'
-            : 'Fără cameră, montăm piesele pe un clip pregătit de noi. Dacă vrei, spune în câteva cuvinte ce promovezi.'}
+            ? 'Montăm piesele pe un clip pregătit de noi.'
+            : 'Fără cameră, montăm piesele pe un clip pregătit de noi.'}
         </p>
       </header>
 
@@ -119,7 +119,6 @@ export default function BriefScreen({
             onChange={(e) => setBrief(e.target.value)}
           />
           <p className="label row-between">
-            <span>Aplicația recunoaște singură ce promovezi.</span>
             <span className="num">
               {brief.length} / {MAX_BRIEF}
             </span>

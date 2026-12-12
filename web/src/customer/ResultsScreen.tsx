@@ -88,19 +88,6 @@ function lengthChoices(clipLength: number | null): { value: string; label: strin
   }))
 }
 
-/** The end card's lines as one sentence, or null when the montage has none (no lines, or the job says it has none). */
-function endCardLine(s: SongView | null): string | null {
-  if (!s || s.job?.end_card === false) return null
-  const raw: unknown = s.candidate.end_card_lines
-  if (!Array.isArray(raw)) return null
-  const lines = raw
-    .filter((l): l is string => typeof l === 'string')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .slice(0, 2)
-  return lines.length ? `Montajul se încheie cu un carton: ${lines.join(', ')}` : null
-}
-
 const CATEGORY_HINT = 'Alege mai întâi categoria: regulile artistului țin cont de ea.'
 const MAX_NUDGE = 120
 
@@ -501,8 +488,6 @@ export default function ResultsScreen({
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const cat = readCategory(meta, category, categories)
   const askRef = useRef<HTMLHeadingElement>(null)
-  // A set asked for with "Arată alte 3 piese" is a fresh pick, never the saved run.
-  const pinned = setLabel === null && meta?.pinned === true
 
   // Try to start the first finished render by itself once; any tap on a song starts that song's render.
   const [autoTry, setAutoTry] = useState(0)
@@ -623,7 +608,6 @@ export default function ResultsScreen({
       return (
         <>
           <p className="player-title">Montajul pentru {current.title} a eșuat</p>
-          <p className="label">Alege altă piesă sau încearcă pe un clip pregătit.</p>
           <button type="button" className="btn btn-secondary" onClick={onPreloaded}>
             Alege un clip pregătit
           </button>
@@ -647,7 +631,6 @@ export default function ResultsScreen({
     sets.target !== null && sets.clipLength !== null && sets.target < sets.clipLength - 0.05
       ? `Montaj de ${wholeSecs(sets.target)} din ${filmed ? 'clipul tău' : 'clipul pregătit'} de ${wholeSecs(sets.clipLength)}, din cele mai vii momente`
       : null
-  const endCard = showing === 'song' && songSrc ? endCardLine(current) : null
   // Several clips sent, and an older server that kept the first one only.
   const firstOnly = joined !== null && joined.asked > 1 && joined.parts === null
   const parts = joined && joined.parts !== null && joined.parts > 1 ? joined.parts : null
@@ -673,13 +656,11 @@ export default function ResultsScreen({
         }
       : null
 
-  // What is playing, and how many more songs are below.
-  const others = songs.length - 1
-  const rest = others === 1 ? ' Derulează pentru cealaltă piesă.' : others > 1 ? ` Derulează pentru celelalte ${others} piese.` : ''
+  // What is playing.
   const lead = current
     ? showing === 'original'
-      ? `Se aude ${originalWords.charAt(0).toLocaleLowerCase('ro-RO')}${originalWords.slice(1)}.${rest}`
-      : `Se aude ${current.title}${current.artist ? `, ${current.artist}` : ''}.${rest}`
+      ? `Se aude ${originalWords.charAt(0).toLocaleLowerCase('ro-RO')}${originalWords.slice(1)}.`
+      : `Se aude ${current.title}${current.artist ? `, ${current.artist}` : ''}.`
     : songs.length === 1
       ? 'O piesă pentru clipul tău.'
       : `${songs.length} piese pentru clipul tău.`
@@ -724,7 +705,7 @@ export default function ResultsScreen({
             )}
             {showing === 'original' && <p className="label rs-beats-caption rs-original-note">{originalWords}</p>}
           </div>
-          {(shorter || endCard || editedWords) && (
+          {(shorter || editedWords) && (
             <div className="rs-notes">
               {editedWords && current && (
                 <div className="rs-edited">
@@ -742,7 +723,6 @@ export default function ResultsScreen({
                 </div>
               )}
               {shorter && <p className="label">{shorter}</p>}
-              {endCard && <p className="label">{endCard}</p>}
             </div>
           )}
           {canCompare && (
@@ -772,10 +752,6 @@ export default function ResultsScreen({
           />
         )}
         <div className="explain" aria-live="polite">
-          {!pinned && explain?.status === 'running' && <p className="label">Citim clipul pentru motive mai bune</p>}
-          {!pinned && fromModel(explain) && explain.saw_frames && explain.clip_summary && (
-            <p className="explain-seen">Ce am văzut în clip: {explain.clip_summary}</p>
-          )}
           {picked && <p className="label rs-picked">{picked}</p>}
           {firstOnly && <p className="label">Am folosit doar primul clip</p>}
           {trimmed !== null && <p className="label">Am folosit {firstSeconds(trimmed)} din clip</p>}

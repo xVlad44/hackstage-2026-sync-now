@@ -111,11 +111,6 @@
   display: none;
 }
 
-/* the three steps on the start screen show at desktop only: on the phone the lead already says it */
-.how {
-  display: none;
-}
-
 .intro {
   display: grid;
   gap: calc(var(--space) * 2);
@@ -138,11 +133,6 @@
 .explain {
   display: grid;
   gap: var(--space);
-}
-
-.explain-seen {
-  color: var(--ink);
-  font-size: 15px;
 }
 
 .row-between {
@@ -831,33 +821,7 @@
     max-width: 42ch;
   }
 
-  .how {
-    display: grid;
-    gap: 14px;
-    margin: 20px 0 0;
-    padding: 0;
-    list-style: none;
-  }
 
-  .how li {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    font-size: 15px;
-    font-weight: 500;
-  }
-
-  .how-n {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-    width: 34px;
-    height: 34px;
-    border-radius: 999px;
-    font-weight: 700;
-    color: var(--a);
-  }
 
   .pane {
     padding: 36px;
