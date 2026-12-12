@@ -1,17 +1,19 @@
 // "Regulile artiștilor": per song and category, a draft is issued at once (Automat), waits for agreement (Doar cu
-// acord) or is refused (Niciodată); plus the artist's own example price per song. The label administers these rules
-// here on the artists' behalf; the artist changes them from the artist console. Reads and writes /api/rules
-// (docs/artist-controls-api.md) through the shared feed in rulesApi.ts. A cell or price field that is being used or
-// saved keeps what the person sees until they leave it. Every rule change says what changed, old and new, for 8
-// seconds with "Anulează", which writes the old value back; the bulk change asks first, says how many songs lose a
-// different rule, and its undo restores the snapshot it replaced.
-// With category groups (GET /api/options -> category_groups) the columns are the groups: a closed group is one
-// column whose cell sums up the song's rules in it (a shape and a count per rule), and its header button opens it
-// in place into its category columns, which are compact (the three choices stacked) so that the grid fits 1440
-// with "Categorii sensibile" open. Without groups (an older server) the grid is the flat one, unchanged.
+// acord) or is refused (Niciodată); plus the artist's own price per song. The label administers these rules here on
+// the artists' behalf; the artist changes them from the artist console. Reads and writes /api/rules
+// (docs/artist-controls-api.md) through the shared feed in rulesApi.ts.
+// The grid: songs down, one column per category group (GET /api/options -> category_groups; "Altele" for the
+// categories in none). A cell is one button with the group's state for the song: one rule's tinted pill, or "Mixt"
+// over a bar of the counts. Pressing it opens an editor row under the song: "Tot grupul" sets every category of the
+// group at once, then each category on its own. One editor at a time; the cell again, "Închide" or Escape close it
+// and give the focus back to the cell. An older server without groups gets two columns: the sensitive categories
+// and "Altele". At 760 px and below each song is a card.
+// A control or price field that is being used or saved keeps what the person sees until they leave it. Every rule
+// change says what changed for 8 seconds with "Anulează", which writes the old values back; the bulk change asks
+// first, says how many songs lose a different rule, and its undo restores the snapshot it replaced.
 // ?mock=1 reads and writes the example backend in rulesApi.ts.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent } from 'react'
 import { isMock } from '../../api'
 import { plural } from '../words'
@@ -32,12 +34,12 @@ import {
   useRulesFeed,
 } from './rulesApi'
 import type { Category, Mode, SongRules } from './rulesApi'
-import { Busy, Note, Shape, ShapeRadios, Toast, omit, useFlash } from './rulesParts'
-import type { RadioOption } from './rulesParts'
+import { Busy, Note, Shape, Toast, omit, useFlash } from './rulesParts'
 import './rules.css'
 
 // The categories a label looks at first: betting, alcohol, tobacco, politics (ids from GET /api/rules).
 const SENSITIVE = ['betting', 'alcohol', 'tobacco', 'politics']
+const OTHER_ID = '__altele'
 const FIRST_SONGS = 12
 const UNDO_MS = 8000
 const RESULT_MS = 5000
@@ -45,6 +47,7 @@ const RESULT_MS = 5000
 const nf = new Intl.NumberFormat('ro-RO')
 const songsWord = (n: number) => `${nf.format(n)} ${plural(n, 'piesă', 'piese', 'de piese')}`
 const categoriesWord = (n: number) => `${nf.format(n)} ${plural(n, 'categorie', 'categorii', 'de categorii')}`
+const groupsWord = (n: number) => `${nf.format(n)} ${plural(n, 'grupă', 'grupe', 'de grupe')}`
 const cellKey = (songId: string, cat: string) => `${songId}|${cat}`
 
 const RIGHTS_LINE: Record<string, string> = {
@@ -58,9 +61,13 @@ const MEANING: Record<Mode, string> = {
   refused: 'cererea e refuzată pe loc, cu regula numită',
 }
 
+/** The word on a cell's pill, and the one in a count ("3 automat, 1 cu acord"). */
+const SHORT: Record<Mode, string> = { auto: 'Automat', approval: 'Cu acord', refused: 'Niciodată' }
+const COUNT_WORD: Record<Mode, string> = { auto: 'automat', approval: 'cu acord', refused: 'niciodată' }
+
 type SongRef = Pick<SongRules, 'song_id' | 'title'>
 
-/** A group as the grid shows it: its categories that the rules list carries, in the group's order. */
+/** A column of the grid: a group and its categories that the rules list carries, in the group's order. */
 interface GroupCols {
   id: string
   label: string
@@ -77,10 +84,12 @@ function readMockFail(): boolean {
   }
 }
 
-/** One cell to write back on "Anulează": the song, and the rule it had before. */
+/** One rule to write back on "Anulează": the song, the category, and the rule it had before. */
 interface Restore {
   songId: string
   title: string
+  catId: string
+  catLabel: string
   from: Mode
 }
 
@@ -88,8 +97,9 @@ interface ToastState {
   /** A new change makes a new toast; the result of its undo keeps the same one. */
   id: number
   text: string
-  cat: Category | null
-  /** Cells to write back; empty: nothing to undo. */
+  /** What changed, for the undo's sentence: a category or a group. */
+  what: string
+  /** Rules to write back; empty: nothing to undo. */
   restore: Restore[]
   phase: 'offer' | 'undoing' | 'result'
 }
@@ -106,8 +116,80 @@ function parsePrice(t: string): number | null | 'bad' {
   return n >= PRICE_MIN && n <= PRICE_MAX ? n : 'bad'
 }
 
+/** How a song's rules sit in a group: the count per rule, the one rule they all share, and the counts in words. */
+function summarise(modes: (Mode | null)[]): { n: Record<Mode, number>; none: number; only: Mode | null; words: string } {
+  const n: Record<Mode, number> = { auto: 0, approval: 0, refused: 0 }
+  let none = 0
+  for (const m of modes) {
+    if (m) n[m] += 1
+    else none += 1
+  }
+  const on = MODES.filter((m) => n[m] > 0)
+  const only = on.length === 1 && !none ? on[0] ?? null : null
+  const words = [
+    ...on.map((m) => `${nf.format(n[m])} ${COUNT_WORD[m]}`),
+    ...(none ? [`${nf.format(none)} fără regulă`] : []),
+  ].join(', ')
+  return { n, none, only, words }
+}
+
 /** Ctrl+Z on a Mac is Cmd+Z. */
 const undoKeys = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘Z' : 'Ctrl+Z'
+
+/**
+ * The three rules as native radios (arrow keys, Tab and Space are the browser's), drawn as a pill of segments, each
+ * with its shape in its colour. The chosen one gets a soft tint of its colour and ink words. `fit`: the words hide
+ * below 1100 px and stay as each radio's name and tooltip.
+ */
+function RuleSeg({
+  name,
+  label,
+  value,
+  labels,
+  onChange,
+  words = 'always',
+  busy = false,
+  onFocus,
+  onBlur,
+}: {
+  name: string
+  label: string
+  value: Mode | null
+  labels: Record<Mode, string>
+  onChange: (m: Mode) => void
+  words?: 'always' | 'fit'
+  busy?: boolean
+  onFocus?: () => void
+  onBlur?: (e: FocusEvent<HTMLDivElement>) => void
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      aria-busy={busy || undefined}
+      className={`rg-seg rg-seg--${words}`}
+      onFocus={onFocus}
+      onBlur={onBlur}
+    >
+      {MODES.map((m) => (
+        <label key={m} className={`rg-opt rg-opt--${m}`} title={labels[m]}>
+          <input
+            type="radio"
+            className="rg-opt__input"
+            name={name}
+            value={m}
+            checked={value === m}
+            onChange={() => onChange(m)}
+          />
+          <span className="rg-opt__face">
+            <Shape kind={m} />
+            <span className="rg-opt__word">{labels[m]}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  )
+}
 
 export default function RulesSection({ artist }: SectionProps) {
   // ?mock=1: the example backend answers instead of the server (turned on before the feed's first read).
@@ -122,12 +204,14 @@ export default function RulesSection({ artist }: SectionProps) {
   const uid = useId()
 
   const [query, setQuery] = useState('')
-  const [allCats, setAllCats] = useState(false)
   const [allSongs, setAllSongs] = useState(false)
-  // Cells being saved, and the one cell in use (its value is held while it has focus).
+  // Rules being saved, and the one category control in use (its value is held while it has focus).
   const [pending, setPending] = useState<Record<string, { mode: Mode; token: number }>>({})
   const [held, setHeld] = useState<{ key: string; mode: Mode | null } | null>(null)
   const [cellMsgs, showCellMsg] = useFlash()
+  const [groupMsgs, showGroupMsg] = useFlash()
+  // The one editor open: a song and a group.
+  const [edit, setEdit] = useState<{ songId: string; groupId: string } | null>(null)
   // Price fields being typed in (base: what the field showed when the person started), and being saved.
   const [drafts, setDrafts] = useState<Record<string, { text: string; base: string }>>({})
   const [priceSaving, setPriceSaving] = useState<Record<string, { text: string; token: number }>>({})
@@ -144,68 +228,65 @@ export default function RulesSection({ artist }: SectionProps) {
   const latest = useRef<Record<string, number>>({})
   const confirmRef = useRef<HTMLButtonElement>(null)
   const applyRef = useRef<HTMLButtonElement>(null)
+  const editorHead = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
     if (bulkAsk) confirmRef.current?.focus()
   }, [bulkAsk])
 
+  // An editor that opens takes the focus to its heading, so a screen reader says which group and song.
+  useEffect(() => {
+    if (edit) editorHead.current?.focus()
+  }, [edit])
+
   const modeLabels = data?.modeLabels
   const modeLabel = useCallback((m: Mode | null) => (m ? modeLabels?.[m] ?? MODE_LABEL[m] : 'fără regulă'), [modeLabels])
-  const modeOptions = useMemo<RadioOption<Mode>[]>(
-    () => MODES.map((id) => ({ id, label: modeLabels?.[id] ?? MODE_LABEL[id], shape: id })),
+  const labels = useMemo<Record<Mode, string>>(
+    () => ({
+      auto: modeLabels?.auto ?? MODE_LABEL.auto,
+      approval: modeLabels?.approval ?? MODE_LABEL.approval,
+      refused: modeLabels?.refused ?? MODE_LABEL.refused,
+    }),
     [modeLabels],
   )
 
+  // The columns: every group with at least one category the rules carry, then "Altele" for the categories in no
+  // group. Without groups from the server: the sensitive categories, then "Altele".
   const categories = data?.categories
-  const { first, rest } = useMemo(() => {
+  const layout = useMemo<GroupCols[]>(() => {
     const cats = categories ?? []
+    if (!cats.length) return []
+    if (groupInfo) {
+      const optLabel = new Map(groupInfo.categories.map((c) => [c.id, c.label] as const))
+      const named = (c: Category): Category => {
+        const l = optLabel.get(c.id)
+        return c.label === c.id && l ? { id: c.id, label: l } : c
+      }
+      const byId = new Map(cats.map((c) => [c.id, named(c)] as const))
+      const used = new Set<string>()
+      const groups: GroupCols[] = []
+      for (const g of groupInfo.groups) {
+        const inGroup = g.categoryIds
+          .map((id) => byId.get(id))
+          .filter((c): c is Category => c !== undefined && !used.has(c.id))
+        inGroup.forEach((c) => used.add(c.id))
+        if (inGroup.length) groups.push({ id: g.id, label: g.label, sensitive: g.sensitive, description: g.description, cats: inGroup })
+      }
+      if (groups.length) {
+        const loose = cats.filter((c) => !used.has(c.id)).map(named)
+        if (loose.length) groups.push({ id: OTHER_ID, label: 'Altele', sensitive: false, description: null, cats: loose })
+        return groups
+      }
+    }
     const sensitive = SENSITIVE.map((id) => cats.find((c) => c.id === id)).filter((c): c is Category => c !== undefined)
     const head = sensitive.length ? sensitive : cats.slice(0, 4)
-    return { first: head, rest: cats.filter((c) => !head.includes(c)) }
-  }, [categories])
-  const allCategories = useMemo(() => [...first, ...rest], [first, rest])
-  const columns = allCats ? allCategories : first
-
-  // The grouped layout, when the server sends groups: every group with at least one category the rules carry,
-  // then the categories in no group ("Altele"), each a plain column.
-  const layout = useMemo(() => {
-    if (!groupInfo || !categories?.length) return null
-    const optLabel = new Map(groupInfo.categories.map((c) => [c.id, c.label] as const))
-    const named = (c: Category): Category => {
-      const l = optLabel.get(c.id)
-      return c.label === c.id && l ? { id: c.id, label: l } : c
-    }
-    const byId = new Map(categories.map((c) => [c.id, named(c)] as const))
-    const used = new Set<string>()
-    const groups: GroupCols[] = []
-    for (const g of groupInfo.groups) {
-      const cats = g.categoryIds
-        .map((id) => byId.get(id))
-        .filter((c): c is Category => c !== undefined && !used.has(c.id))
-      cats.forEach((c) => used.add(c.id))
-      if (cats.length) groups.push({ id: g.id, label: g.label, sensitive: g.sensitive, description: g.description, cats })
-    }
-    if (!groups.length) return null
-    return { groups, loose: categories.filter((c) => !used.has(c.id)).map(named) }
+    const rest = cats.filter((c) => !head.includes(c))
+    return [
+      { id: 'sensitive', label: 'Categorii sensibile', sensitive: true, description: null, cats: head },
+      ...(rest.length ? [{ id: OTHER_ID, label: 'Altele', sensitive: false, description: null, cats: rest }] : []),
+    ]
   }, [groupInfo, categories])
-
-  // Open groups: "Categorii sensibile" (every group the server marks sensitive) until the person opens or closes one.
-  const [openGroups, setOpenGroups] = useState<Set<string> | null>(null)
-  const opened = useMemo(
-    () => openGroups ?? new Set((layout?.groups ?? []).filter((g) => g.sensitive).map((g) => g.id)),
-    [openGroups, layout],
-  )
-  const toggleGroup = (id: string) =>
-    setOpenGroups((prev) => {
-      const next = new Set(prev ?? opened)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  const allOpen = !!layout && layout.groups.every((g) => opened.has(g.id))
-  const shownCats = layout
-    ? layout.groups.reduce((n, g) => n + (opened.has(g.id) ? g.cats.length : 0), 0) + layout.loose.length
-    : columns.length
+  const allCategories = useMemo(() => layout.flatMap((g) => g.cats), [layout])
 
   const songs = data?.songs
   const artistKey = textKey(artist ?? '')
@@ -221,7 +302,7 @@ export default function RulesSection({ artist }: SectionProps) {
   const visible = allSongs ? filtered : filtered.slice(0, FIRST_SONGS)
   const hidden = filtered.length - visible.length
   const bulkCategory =
-    allCategories.find((c) => c.id === bulkCat) ?? layout?.groups.find((g) => g.sensitive)?.cats[0] ?? first[0] ?? null
+    allCategories.find((c) => c.id === bulkCat) ?? layout.find((g) => g.sensitive)?.cats[0] ?? allCategories[0] ?? null
 
   // Songs the bulk change would move off a different rule, by the rule they have now.
   const losing = useMemo(() => {
@@ -241,9 +322,9 @@ export default function RulesSection({ artist }: SectionProps) {
 
   // ---------- the toast ----------
 
-  const offer = (text: string, cat: Category | null, restore: Restore[]) => {
+  const offer = (text: string, what: string, restore: Restore[]) => {
     const id = ++toastIds.current
-    setToast({ id, text, cat, restore, phase: restore.length ? 'offer' : 'result' })
+    setToast({ id, text, what, restore, phase: restore.length ? 'offer' : 'result' })
     setAnnounce(restore.length ? `${text} Poți anula în 8 secunde, cu butonul Anulează sau ${undoKeys}.` : text)
   }
 
@@ -254,10 +335,19 @@ export default function RulesSection({ artist }: SectionProps) {
 
   const closeToast = useCallback(() => setToast(null), [])
 
-  // ---------- cells ----------
+  const clearPending = (keys: string[], token: number) =>
+    setPending((p) => {
+      let next = p
+      keys.forEach((k) => {
+        if (next[k]?.token === token) next = omit(next, k)
+      })
+      return next
+    })
 
-  /** Saves one cell. `from` is what the cell showed before; `undoOf` is the toast this write undoes. */
-  const pick = (s: SongRef, c: Category, mode: Mode, from: Mode | null, undoOf: number | null = null) => {
+  // ---------- rules ----------
+
+  /** Saves one category of one song. `from` is what its control showed before. */
+  const pick = (s: SongRef, c: Category, mode: Mode, from: Mode | null) => {
     const k = cellKey(s.song_id, c.id)
     const token = ++tokens.current
     latest.current[k] = token
@@ -266,15 +356,11 @@ export default function RulesSection({ artist }: SectionProps) {
     saveSongRules(s.song_id, { categories: { [c.id]: mode } })
       .then(() => {
         if (latest.current[k] !== token) return
-        if (undoOf !== null) {
-          settle(undoOf, `Anulat: ${s.title}, ${c.label} e din nou ${modeLabel(mode)}.`)
-        } else {
-          offer(
-            `Regulă schimbată: ${s.title}, ${c.label}: ${modeLabel(from)} → ${modeLabel(mode)}.`,
-            c,
-            from ? [{ songId: s.song_id, title: s.title, from }] : [],
-          )
-        }
+        offer(
+          `Regulă schimbată: ${s.title}, ${c.label}: ${modeLabel(from)} → ${modeLabel(mode)}.`,
+          c.label,
+          from ? [{ songId: s.song_id, title: s.title, catId: c.id, catLabel: c.label, from }] : [],
+        )
       })
       .catch((e: unknown) => {
         if (latest.current[k] !== token) return
@@ -282,57 +368,90 @@ export default function RulesSection({ artist }: SectionProps) {
         setHeld((h) => (h && h.key === k ? { key: k, mode: now } : h))
         const back = now ? modeLabel(now) : 'regula de dinainte'
         showCellMsg(k, `Nu s-a salvat: ${errorText(e)} A rămas ${back}.`)
-        if (undoOf !== null) settle(undoOf, `Nu s-a anulat: ${s.title}, ${c.label} a rămas ${back}. ${errorText(e)}`)
-        else setAnnounce(`${c.label} pentru ${s.title} nu s-a salvat. A rămas ${back}.`)
+        setAnnounce(`${c.label} pentru ${s.title} nu s-a salvat. A rămas ${back}.`)
       })
-      .finally(() => setPending((p) => (p[k]?.token === token ? omit(p, k) : p)))
+      .finally(() => clearPending([k], token))
   }
 
-  /** Writes back what the toast's change replaced: one cell, or the snapshot of a bulk change. */
+  /** "Tot grupul": every category of the group on one rule, in one write for the song. */
+  const pickGroup = (s: SongRules, g: GroupCols, mode: Mode) => {
+    const moving = g.cats.map((c) => ({ c, from: shownMode(s, c) })).filter((x) => x.from !== mode)
+    if (!moving.length) return
+    const token = ++tokens.current
+    const keys = moving.map((x) => cellKey(s.song_id, x.c.id))
+    keys.forEach((k) => {
+      latest.current[k] = token
+    })
+    setPending((p) => {
+      const next = { ...p }
+      keys.forEach((k) => {
+        next[k] = { mode, token }
+      })
+      return next
+    })
+    saveSongRules(s.song_id, { categories: Object.fromEntries(moving.map((x) => [x.c.id, mode])) })
+      .then(() => {
+        if (keys.some((k) => latest.current[k] !== token)) return
+        const restore = moving.flatMap((x) =>
+          x.from ? [{ songId: s.song_id, title: s.title, catId: x.c.id, catLabel: x.c.label, from: x.from }] : [],
+        )
+        const changed = `${categoriesWord(moving.length)} ${plural(moving.length, 'schimbată', 'schimbate', 'schimbate')}`
+        offer(`Regulă schimbată: ${s.title}, ${g.label}: toate pe ${modeLabel(mode)} (${changed}).`, g.label, restore)
+      })
+      .catch((e: unknown) => {
+        if (keys.some((k) => latest.current[k] !== token)) return
+        showGroupMsg(`${s.song_id}|${g.id}`, `Nu s-a salvat: ${errorText(e)} Regulile grupei au rămas cum erau.`)
+        setAnnounce(`${g.label} pentru ${s.title} nu s-a salvat. Regulile au rămas cum erau.`)
+      })
+      .finally(() => clearPending(keys, token))
+  }
+
+  /** Writes back what the toast's change replaced: one rule, a group of one song, or a bulk change's snapshot. One
+   *  write per song. */
   const undo = () => {
     const t = toast
-    if (!t || t.phase !== 'offer' || !t.cat || !t.restore.length) return
-    const cat = t.cat
-    const only = t.restore.length === 1 ? t.restore[0] : undefined
-    if (only) {
-      const r = only
-      setToast({ ...t, phase: 'undoing' })
-      const now = currentRules()?.songs.find((x) => x.song_id === r.songId)?.categories[cat.id] ?? null
-      pick({ song_id: r.songId, title: r.title }, cat, r.from, now, t.id)
-      return
-    }
+    if (!t || t.phase !== 'offer' || !t.restore.length) return
     setToast({ ...t, phase: 'undoing' })
     const token = ++tokens.current
-    const keys = t.restore.map((r) => cellKey(r.songId, cat.id))
+    const keys = t.restore.map((r) => cellKey(r.songId, r.catId))
     keys.forEach((k) => {
       latest.current[k] = token
     })
     setPending((p) => {
       const next = { ...p }
       t.restore.forEach((r) => {
-        next[cellKey(r.songId, cat.id)] = { mode: r.from, token }
+        next[cellKey(r.songId, r.catId)] = { mode: r.from, token }
       })
       return next
     })
-    void Promise.allSettled(t.restore.map((r) => saveSongRules(r.songId, { categories: { [cat.id]: r.from } }))).then(
-      (results) => {
-        const failed = results.filter((x): x is PromiseRejectedResult => x.status === 'rejected')
-        const done = results.length - failed.length
-        settle(
-          t.id,
-          failed[0]
-            ? `Anulat doar pentru ${nf.format(done)} din ${songsWord(results.length)}, ${cat.label}. Celelalte au rămas cum le-ai schimbat. ${errorText(failed[0].reason)}`
-            : `Anulat: ${cat.label} are din nou regula de dinainte la ${songsWord(done)}.`,
-        )
-        setPending((p) => {
-          let next = p
-          keys.forEach((k) => {
-            if (next[k]?.token === token) next = omit(next, k)
-          })
-          return next
-        })
-      },
-    )
+    const bySong = new Map<string, { title: string; cats: Record<string, Mode> }>()
+    for (const r of t.restore) {
+      const e = bySong.get(r.songId) ?? { title: r.title, cats: {} }
+      e.cats[r.catId] = r.from
+      bySong.set(r.songId, e)
+    }
+    const entries = [...bySong]
+    const one = t.restore.length === 1 ? t.restore[0] : undefined
+    void Promise.allSettled(entries.map(([id, e]) => saveSongRules(id, { categories: e.cats }))).then((results) => {
+      const failed = results.filter((x): x is PromiseRejectedResult => x.status === 'rejected')
+      const done = results.length - failed.length
+      const title = entries[0]?.[1].title ?? ''
+      let text: string
+      if (failed[0]) {
+        text =
+          entries.length === 1
+            ? `Nu s-a anulat: ${title}, ${t.what}: regulile au rămas cum le-ai schimbat. ${errorText(failed[0].reason)}`
+            : `Anulat doar pentru ${nf.format(done)} din ${songsWord(results.length)}, ${t.what}. Celelalte au rămas cum le-ai schimbat. ${errorText(failed[0].reason)}`
+      } else if (one) {
+        text = `Anulat: ${one.title}, ${one.catLabel} e din nou ${modeLabel(one.from)}.`
+      } else if (entries.length === 1) {
+        text = `Anulat: ${title}, ${t.what} are din nou regulile de dinainte.`
+      } else {
+        text = `Anulat: ${t.what} are din nou regula de dinainte la ${songsWord(done)}.`
+      }
+      settle(t.id, text)
+      clearPending(keys, token)
+    })
   }
 
   const onSectionKey = (e: KeyboardEvent<HTMLElement>) => {
@@ -353,90 +472,180 @@ export default function RulesSection({ artist }: SectionProps) {
     setHeld((h) => (h && h.key === k ? null : h))
   }
 
-  /** The mode a cell shows: the one being saved, the one held while the cell has focus, else the feed's. */
+  /** The rule a category shows: the one being saved, the one held while its control has focus, else the feed's. */
   const shownMode = (s: SongRules, c: Category): Mode | null => {
     const k = cellKey(s.song_id, c.id)
     const p = pending[k]
     return p ? p.mode : held && held.key === k ? held.mode : s.categories[c.id] ?? null
   }
 
-  /** `compact`: the grouped grid's narrow cell (the three choices stacked, the word for screen readers, a failure
-   *  said above the grid). `start`: the first column of a group. */
-  const renderCell = (s: SongRules, c: Category, compact = false, start = false) => {
-    const k = cellKey(s.song_id, c.id)
-    const p = pending[k]
-    const mode = shownMode(s, c)
-    const msg = compact ? undefined : cellMsgs[k]
+  // ---------- cells and the editor ----------
+
+  const cellId = (songId: string, groupId: string) => `${uid}-cell-${songId}-${groupId}`
+  const editorId = `${uid}-editor`
+
+  const toggleEdit = (songId: string, groupId: string) =>
+    setEdit((e) => (e && e.songId === songId && e.groupId === groupId ? null : { songId, groupId }))
+
+  /** Closes the editor and gives the focus back to the cell that opened it. */
+  const closeEdit = () => {
+    const e = edit
+    setEdit(null)
+    if (e) requestAnimationFrame(() => document.getElementById(cellId(e.songId, e.groupId))?.focus())
+  }
+
+  /** A song x group cell: one button with the group's state; it opens the editor under the song. */
+  const renderGroupCell = (s: SongRules, g: GroupCols) => {
+    const sum = summarise(g.cats.map((c) => shownMode(s, c)))
+    const saving = g.cats.some((c) => pending[cellKey(s.song_id, c.id)])
+    const open = !!edit && edit.songId === s.song_id && edit.groupId === g.id
+    const empty = sum.none === g.cats.length
+    const state = sum.only
+      ? g.cats.length === 1
+        ? modeLabel(sum.only)
+        : `toate pe ${modeLabel(sum.only)}, ${categoriesWord(g.cats.length)}`
+      : empty
+        ? 'fără regulă'
+        : `mixt, ${sum.words}`
     return (
-      <td key={c.id} className={`ru-cell${compact ? ' ru-cell--compact' : ''}${start ? ' ru-gstart' : ''}`}>
-        <ShapeRadios
-          name={`${uid}-${k}`}
-          label={`${c.label}, ${s.title}`}
-          options={modeOptions}
-          value={mode}
-          busy={!!p}
-          onChange={(m) => pick(s, c, m, mode)}
-          onFocus={() => cellFocus(k, mode)}
-          onBlur={(e) => cellBlur(k, e)}
-        />
-        <span className="ru-cell__word">
-          {p && <Busy />}
-          <span className={compact ? 'cn-sr' : undefined}>{mode ? modeLabel(mode) : '—'}</span>
-          {p && <span className={compact ? 'cn-sr' : 'ru-cell__note'}>se salvează</span>}
+      <td key={g.id} className="rg-td">
+        <span className="rg-td__name" aria-hidden="true">
+          {g.label}
         </span>
-        {msg && (
-          <span className="ru-msg" role="alert">
-            {msg}
-          </span>
-        )}
+        <button
+          id={cellId(s.song_id, g.id)}
+          type="button"
+          className={`rg-cell${open ? ' is-open' : ''}`}
+          aria-expanded={open}
+          aria-controls={open ? editorId : undefined}
+          aria-label={`${g.label}, ${s.title}: ${state}.${saving ? ' Se salvează.' : ''}`}
+          title={sum.words}
+          onClick={() => toggleEdit(s.song_id, g.id)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && open) {
+              e.preventDefault()
+              setEdit(null)
+            }
+          }}
+        >
+          {sum.only ? (
+            <span className={`rg-pill rg-pill--${sum.only}`}>
+              <Shape kind={sum.only} />
+              <span className="rg-pill__word">{SHORT[sum.only]}</span>
+            </span>
+          ) : empty ? (
+            <span className="rg-pill rg-pill--none">Fără regulă</span>
+          ) : (
+            <span className="rg-mixed">
+              <span className="rg-mixed__word">Mixt</span>
+              <span className="rg-bar">
+                {MODES.filter((m) => sum.n[m] > 0).map((m) => (
+                  <span key={m} className={`rg-bar__${m}`} style={{ flexGrow: sum.n[m] }} />
+                ))}
+                {sum.none > 0 && <span className="rg-bar__none" style={{ flexGrow: sum.none }} />}
+              </span>
+            </span>
+          )}
+          {saving && <Busy />}
+        </button>
       </td>
     )
   }
 
-  /** A closed group's cell: how many of its categories are on each rule, as the shapes with a count; when they all
-   *  share one rule, that shape and "toate". The words are there for screen readers and as a tooltip. */
-  const renderGroupCell = (s: SongRules, g: GroupCols) => {
-    const n: Record<Mode, number> = { auto: 0, approval: 0, refused: 0 }
-    let none = 0
-    let saving = false
-    for (const c of g.cats) {
-      const m = shownMode(s, c)
-      if (m) n[m] += 1
-      else none += 1
-      if (pending[cellKey(s.song_id, c.id)]) saving = true
-    }
-    const on = MODES.filter((m) => n[m] > 0)
-    const only = on.length === 1 && !none ? on[0] : undefined
-    const words = [
-      ...on.map((m) => (only ? `toate ${modeLabel(m)}` : `${nf.format(n[m])} ${modeLabel(m)}`)),
-      ...(none ? [`${nf.format(none)} fără regulă`] : []),
-    ].join(', ')
+  /** The editor row under a song: the group at once, then each category. A tinted band across the table. */
+  const renderEditor = (s: SongRules, g: GroupCols) => {
+    const sum = summarise(g.cats.map((c) => shownMode(s, c)))
+    const groupBusy = g.cats.some((c) => pending[cellKey(s.song_id, c.id)])
+    const msg = groupMsgs[`${s.song_id}|${g.id}`]
+    const headId = `${uid}-editor-h`
     return (
-      <td key={`g-${g.id}`} className="ru-gcell ru-gstart" title={`${g.label}: ${words}`}>
-        <ul className="ru-sum" aria-hidden="true">
-          {only ? (
-            <li>
-              <Shape kind={only} />
-              <span>toate</span>
-            </li>
-          ) : (
-            on.map((m) => (
-              <li key={m}>
-                <Shape kind={m} />
-                <span className="cn-num">{nf.format(n[m])}</span>
-              </li>
-            ))
-          )}
-        </ul>
-        {saving && <Busy />}
-        <span className="cn-sr">
-          {g.label}, {s.title}: {words}.{saving ? ' Se salvează.' : ''}
-        </span>
-      </td>
+      <tr className="rg-editor-row">
+        <td colSpan={2 + layout.length}>
+          <div
+            className="rg-editor"
+            id={editorId}
+            role="group"
+            aria-labelledby={headId}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                closeEdit()
+              }
+            }}
+          >
+            <div className="rg-editor__head">
+              <h3 id={headId} ref={editorHead} tabIndex={-1}>
+                {g.label} pentru {s.title}
+              </h3>
+              <button type="button" className="cn-btn cn-btn--small" onClick={closeEdit}>
+                Închide
+              </button>
+            </div>
+            <div className="rg-editor__all">
+              <span className="cn-label" aria-hidden="true">
+                Tot grupul
+              </span>
+              <div className="rg-editor__allrow">
+                <RuleSeg
+                  name={`${uid}-all-${s.song_id}-${g.id}`}
+                  label={`Tot grupul, ${g.label}, ${s.title}`}
+                  value={sum.only}
+                  labels={labels}
+                  busy={groupBusy}
+                  onChange={(m) => pickGroup(s, g, m)}
+                />
+                <span className="rg-editor__sum">
+                  {groupBusy && <Busy />}
+                  {categoriesWord(g.cats.length)}: {sum.words}
+                </span>
+              </div>
+              {msg && (
+                <span className="ru-msg" role="alert">
+                  {msg}
+                </span>
+              )}
+            </div>
+            <ul className="rg-editor__cats">
+              {g.cats.map((c) => {
+                const k = cellKey(s.song_id, c.id)
+                const p = pending[k]
+                const mode = shownMode(s, c)
+                const cm = cellMsgs[k]
+                return (
+                  <li key={c.id} className="rg-editor__cat">
+                    <span className="rg-editor__label" aria-hidden="true">
+                      {c.label}
+                      {p && <Busy />}
+                    </span>
+                    <RuleSeg
+                      words="fit"
+                      name={`${uid}-${k}`}
+                      label={`${c.label}, ${s.title}`}
+                      value={mode}
+                      labels={labels}
+                      busy={!!p}
+                      onChange={(m) => pick(s, c, m, mode)}
+                      onFocus={() => cellFocus(k, mode)}
+                      onBlur={(e) => cellBlur(k, e)}
+                    />
+                    {cm && (
+                      <span className="ru-msg" role="alert">
+                        {cm}
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        </td>
+      </tr>
     )
   }
 
   // ---------- the artist's price ----------
+
+  const priceHintId = `${uid}-price-hint`
 
   const shownPrice = (s: SongRules) => drafts[s.song_id]?.text ?? priceSaving[s.song_id]?.text ?? priceText(s)
 
@@ -496,48 +705,49 @@ export default function RulesSection({ artist }: SectionProps) {
     }
   }
 
+  /** One field with "EUR" inside it; the grid price is its placeholder. "Gol: prețul din grilă" is said once, in
+   *  the column's header. */
   const renderPrice = (s: SongRules) => {
     const id = s.song_id
     const saving = priceSaving[id]
     const msg = priceMsgs[id]
     const inputId = `${uid}-price-${id}`
-    const hintId = `${inputId}-hint`
+    const msgId = `${inputId}-msg`
     const { base, currency, source } = s.price
     return (
-      <td className="ru-price">
+      <td className="rg-price">
+        <span className="rg-price__label" aria-hidden="true">
+          Preț, gol: prețul din grilă
+        </span>
         <label className="cn-sr" htmlFor={inputId}>
           Preț stabilit de artist pentru {s.title}, în {currency}
         </label>
-        <span className="ru-price__row">
+        <span className="rg-money">
           <input
             id={inputId}
-            className="input ru-input ru-input--price"
+            className="rg-money__input"
             type="text"
             inputMode="numeric"
             autoComplete="off"
-            placeholder="Grila"
+            placeholder={source === 'grid' && base !== null ? String(base) : 'grilă'}
             value={shownPrice(s)}
-            aria-describedby={hintId}
+            aria-describedby={`${priceHintId} ${msgId}`}
             onFocus={() => priceFocus(s)}
             onChange={(e) => priceChange(s, e.target.value)}
             onBlur={() => commitPrice(s)}
             onKeyDown={(e) => priceKey(s, e)}
           />
-          <span className="ru-unit">{currency}</span>
+          <span className="rg-money__unit" aria-hidden="true">
+            {currency}
+          </span>
         </span>
-        <span id={hintId} className={msg && !saving ? 'ru-msg' : 'ru-price__hint'}>
+        <span id={msgId} className={saving ? 'rg-price__busy' : msg ? 'ru-msg' : 'rg-price__msg'}>
           {saving ? (
             <>
               <Busy /> Se salvează
             </>
-          ) : msg ? (
-            msg
-          ) : source === 'artist' ? (
-            'Prețul artistului'
-          ) : base !== null ? (
-            `Gol: grila, ${nf.format(base)} ${currency}`
           ) : (
-            'Gol: prețul grilei'
+            msg ?? ''
           )}
         </span>
       </td>
@@ -558,7 +768,7 @@ export default function RulesSection({ artist }: SectionProps) {
     const snapshot: Restore[] = []
     for (const s of targets) {
       const from = (fresh.get(s.song_id) ?? s).categories[cat.id]
-      if (from && from !== mode) snapshot.push({ songId: s.song_id, title: s.title, from })
+      if (from && from !== mode) snapshot.push({ songId: s.song_id, title: s.title, catId: cat.id, catLabel: cat.label, from })
     }
     const token = ++tokens.current
     const keys = targets.map((s) => cellKey(s.song_id, cat.id))
@@ -600,20 +810,14 @@ export default function RulesSection({ artist }: SectionProps) {
     } catch (e) {
       message = `Nu s-a aplicat: ${errorText(e)} Regulile au rămas cum erau.`
     }
-    setPending((p) => {
-      let next = p
-      keys.forEach((k) => {
-        if (next[k]?.token === token) next = omit(next, k)
-      })
-      return next
-    })
+    clearPending(keys, token)
     setBulkBusy(false)
     setBulkMsg(message)
     if (saved.length) {
       const olds = new Set(saved.map((r) => r.from))
       const one = olds.size === 1 ? [...olds][0] : undefined
       const old = one ? modeLabel(one) : 'reguli diferite'
-      offer(`Regulă schimbată: ${songsWord(saved.length)}, ${cat.label}: ${old} → ${label}.`, cat, saved)
+      offer(`Regulă schimbată: ${songsWord(saved.length)}, ${cat.label}: ${old} → ${label}.`, cat.label, saved)
     } else {
       setAnnounce(message)
     }
@@ -670,35 +874,41 @@ export default function RulesSection({ artist }: SectionProps) {
       </Note>
     )
   } else {
-    const counts = `${nf.format(visible.length)} din ${songsWord(filtered.length)} · ${nf.format(shownCats)} din ${categoriesWord(allCategories.length)}`
-    // A failed save in the grouped grid is said above it (its cells are too narrow for a sentence).
-    const failures = layout
-      ? Object.entries(cellMsgs).map(([k, m]) => {
-          const [songId, catId] = k.split('|')
-          const song = data.songs.find((x) => x.song_id === songId)
-          const cat = allCategories.find((c) => c.id === catId)
-          return { k, text: `${song?.title ?? songId}, ${cat?.label ?? catId}: ${m}` }
-        })
-      : []
+    const counts = `${nf.format(visible.length)} din ${songsWord(filtered.length)} · ${categoriesWord(allCategories.length)} în ${groupsWord(layout.length)}`
+    // A failed save is also said above the grid: a closed cell has no room for a sentence.
+    const songTitle = (id: string | undefined) => data.songs.find((x) => x.song_id === id)?.title ?? id ?? ''
+    const failures = [
+      ...Object.entries(cellMsgs).map(([k, m]) => {
+        const [songId, catId] = k.split('|')
+        const cat = allCategories.find((c) => c.id === catId)
+        return { k, text: `${songTitle(songId)}, ${cat?.label ?? catId}: ${m}` }
+      }),
+      ...Object.entries(groupMsgs).map(([k, m]) => {
+        const [songId, groupId] = k.split('|')
+        const g = layout.find((x) => x.id === groupId)
+        return { k: `g|${k}`, text: `${songTitle(songId)}, ${g?.label ?? groupId}: ${m}` }
+      }),
+    ]
     body = (
       <>
+        <ul className="rg-legend" aria-label="Ce înseamnă fiecare regulă">
+          {MODES.map((m) => (
+            <li key={m}>
+              <span className={`rg-pill rg-pill--${m}`}>
+                <Shape kind={m} />
+                <span>{labels[m]}</span>
+              </span>
+              <span className="rg-legend__what">{MEANING[m]}</span>
+            </li>
+          ))}
+        </ul>
+
         {feed.error && (
           <Note action={retry}>
             <p>Regulile nu s-au actualizat la ultima încercare. Arătăm ultimele primite.</p>
             <p className="cn-small">{feed.error}</p>
           </Note>
         )}
-
-        <ul className="ru-legend" aria-label="Ce înseamnă fiecare regulă">
-          {modeOptions.map((o) => (
-            <li key={o.id}>
-              <Shape kind={o.shape} />
-              <span>
-                <span className="cn-strong">{o.label}:</span> <span className="ru-legend__what">{MEANING[o.id]}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
 
         <div className="ru-tools">
           <label className="ru-field ru-search">
@@ -712,27 +922,6 @@ export default function RulesSection({ artist }: SectionProps) {
               autoComplete="off"
             />
           </label>
-          {layout ? (
-            <button
-              type="button"
-              className="cn-btn"
-              aria-controls={`${uid}-grid`}
-              onClick={() => setOpenGroups(allOpen ? null : new Set(layout.groups.map((g) => g.id)))}
-            >
-              {allOpen ? 'Doar categoriile sensibile' : `Toate categoriile (${nf.format(allCategories.length)})`}
-            </button>
-          ) : (
-            rest.length > 0 && (
-              <button
-                type="button"
-                className="cn-btn"
-                aria-controls={`${uid}-grid`}
-                onClick={() => setAllCats((v) => !v)}
-              >
-                {allCats ? 'Doar categoriile sensibile' : `Toate categoriile (${nf.format(allCategories.length)})`}
-              </button>
-            )
-          )}
           <p className="ru-count">{counts}</p>
         </div>
 
@@ -759,47 +948,15 @@ export default function RulesSection({ artist }: SectionProps) {
                     setBulkAsk(false)
                   }}
                 >
-                  {layout ? (
-                    <>
-                      {layout.groups.map((g) => (
-                        <optgroup key={g.id} label={g.label}>
-                          {g.cats.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.label}
-                            </option>
-                          ))}
-                        </optgroup>
+                  {layout.map((g) => (
+                    <optgroup key={g.id} label={g.label}>
+                      {g.cats.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
                       ))}
-                      {layout.loose.length > 0 && (
-                        <optgroup label="Fără grupă">
-                          {layout.loose.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <optgroup label="Sensibile">
-                        {first.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                      {rest.length > 0 && (
-                        <optgroup label="Celelalte">
-                          {rest.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </>
-                  )}
+                    </optgroup>
+                  ))}
                 </select>
               </span>
             </label>
@@ -807,12 +964,11 @@ export default function RulesSection({ artist }: SectionProps) {
               <span className="cn-label" aria-hidden="true">
                 Regula
               </span>
-              <ShapeRadios
-                words
+              <RuleSeg
                 name={`${uid}-bulk-mode`}
                 label="Regula pentru categoria aleasă"
-                options={modeOptions}
                 value={bulkMode}
+                labels={labels}
                 onChange={(m) => {
                   setBulkMode(m)
                   setBulkAsk(false)
@@ -887,121 +1043,34 @@ export default function RulesSection({ artist }: SectionProps) {
                 ))}
               </div>
             )}
-            {layout ? (
-              <div className="ru-scroll" role="region" aria-labelledby={`${uid}-cap`} tabIndex={0}>
-                <table id={`${uid}-grid`} className="ru-grid ru-grid--groups">
-                  <caption id={`${uid}-cap`} className="cn-sr">
-                    Regulile pe piese și grupe de categorii, {counts}. Butonul din capul unei grupe o deschide în
-                    categoriile ei.
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col" rowSpan={2} className="ru-song">
-                        Piesa
-                      </th>
-                      <th scope="col" rowSpan={2} className="ru-price">
-                        Preț stabilit de artist
-                        <span className="ru-th-sub">Gol: prețul grilei</span>
-                      </th>
-                      {layout.groups.map((g) => {
-                        const open = opened.has(g.id)
-                        return (
-                          <th
-                            key={`g-${g.id}`}
-                            scope="col"
-                            colSpan={open ? g.cats.length : 1}
-                            rowSpan={open ? 1 : 2}
-                            className={`ru-ghead ru-gstart${open ? ' is-open' : ''}`}
-                          >
-                            <button
-                              type="button"
-                              className="ru-gbtn"
-                              aria-expanded={open}
-                              aria-controls={`${uid}-grid`}
-                              title={g.description ?? undefined}
-                              onClick={() => toggleGroup(g.id)}
-                            >
-                              <span className="ru-gbtn__label">{g.label}</span>
-                              <span className="ru-gbtn__n">
-                                {open ? (
-                                  categoriesWord(g.cats.length)
-                                ) : (
-                                  <>
-                                    <span className="cn-num" aria-hidden="true">
-                                      {nf.format(g.cats.length)}
-                                    </span>
-                                    <span className="cn-sr">{categoriesWord(g.cats.length)}</span>
-                                  </>
-                                )}
-                              </span>
-                              <span className="ru-gbtn__chev" aria-hidden="true" />
-                            </button>
-                          </th>
-                        )
-                      })}
-                      {layout.loose.map((c, i) => (
-                        <th key={c.id} scope="col" rowSpan={2} className={`ru-cat ru-vert${i === 0 ? ' ru-gstart' : ''}`}>
-                          <span className="ru-vert__text">{c.label}</span>
-                        </th>
-                      ))}
-                    </tr>
-                    <tr>
-                      {layout.groups
-                        .filter((g) => opened.has(g.id))
-                        .flatMap((g) =>
-                          g.cats.map((c, i) => (
-                            <th key={c.id} scope="col" className={`ru-cat ru-vert${i === 0 ? ' ru-gstart' : ''}`}>
-                              <span className="ru-vert__text">{c.label}</span>
-                            </th>
-                          )),
-                        )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visible.map((s) => {
-                      const rights = s.rights ? RIGHTS_LINE[s.rights] : undefined
-                      return (
-                        <tr key={s.song_id}>
-                          <th scope="row" className="ru-song">
-                            <span className="ru-song__title">{s.title}</span>
-                            <span className="cn-small">{s.artist || 'Artist nenumit'}</span>
-                            {rights && <span className="ru-song__rights">{rights}</span>}
-                          </th>
-                          {renderPrice(s)}
-                          {layout.groups.map((g) =>
-                            opened.has(g.id)
-                              ? g.cats.map((c, i) => renderCell(s, c, true, i === 0))
-                              : renderGroupCell(s, g),
-                          )}
-                          {layout.loose.map((c, i) => renderCell(s, c, true, i === 0))}
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-            <div className="ru-scroll" role="region" aria-labelledby={`${uid}-cap`} tabIndex={0}>
-              <table id={`${uid}-grid`} className={`ru-grid${allCats ? ' ru-grid--wide' : ''}`}>
-                <caption id={`${uid}-cap`} className="cn-sr">
-                  Regulile pe piese și categorii, {counts}
+            <div className="rg-wrap">
+              <table className="rg-table">
+                <caption className="cn-sr">
+                  Regulile pe piese și grupe de categorii, {counts}. Butonul unei grupe deschide sub piesă categoriile
+                  ei.
                 </caption>
+                <colgroup>
+                  <col className="rg-col-song" />
+                  <col className="rg-col-price" />
+                  {layout.map((g) => (
+                    <col key={g.id} />
+                  ))}
+                </colgroup>
                 <thead>
                   <tr>
-                    <th scope="col" className="ru-song">
+                    <th scope="col" className="rg-song">
                       Piesa
                     </th>
-                    <th scope="col" className="ru-price">
-                      Preț stabilit de artist
-                      <span className="ru-th-sub">Gol: prețul grilei</span>
+                    <th scope="col" className="rg-price">
+                      Preț
+                      <span id={priceHintId} className="rg-th__n">
+                        Gol: prețul din grilă
+                      </span>
                     </th>
-                    {columns.map((c, i) => (
-                      <th
-                        key={c.id}
-                        scope="col"
-                        className={`ru-cat${allCats && i === first.length ? ' ru-cat--rest' : ''}`}
-                      >
-                        {c.label}
+                    {layout.map((g) => (
+                      <th key={g.id} scope="col" className="rg-gh" title={g.description ?? g.label}>
+                        <span className="rg-th__name">{g.label}</span>
+                        <span className="rg-th__n">{categoriesWord(g.cats.length)}</span>
                       </th>
                     ))}
                   </tr>
@@ -1009,22 +1078,32 @@ export default function RulesSection({ artist }: SectionProps) {
                 <tbody>
                   {visible.map((s) => {
                     const rights = s.rights ? RIGHTS_LINE[s.rights] : undefined
+                    const openGroup =
+                      edit && edit.songId === s.song_id ? layout.find((g) => g.id === edit.groupId) : undefined
                     return (
-                      <tr key={s.song_id}>
-                        <th scope="row" className="ru-song">
-                          <span className="ru-song__title">{s.title}</span>
-                          <span className="cn-small">{s.artist || 'Artist nenumit'}</span>
-                          {rights && <span className="ru-song__rights">{rights}</span>}
-                        </th>
-                        {renderPrice(s)}
-                        {columns.map((c) => renderCell(s, c))}
-                      </tr>
+                      <Fragment key={s.song_id}>
+                        <tr className={`rg-row${openGroup ? ' has-editor' : ''}`}>
+                          <th scope="row" className="rg-song">
+                            <span className="rg-song__title" title={s.title}>
+                              {s.title}
+                            </span>
+                            <span className="rg-song__sub">
+                              <span className="rg-song__artist" title={s.artist || undefined}>
+                                {s.artist || 'Artist nenumit'}
+                              </span>
+                              {rights && <span className="rg-song__rights">{rights}</span>}
+                            </span>
+                          </th>
+                          {renderPrice(s)}
+                          {layout.map((g) => renderGroupCell(s, g))}
+                        </tr>
+                        {openGroup && renderEditor(s, openGroup)}
+                      </Fragment>
                     )
                   })}
                 </tbody>
               </table>
             </div>
-            )}
             {filtered.length > FIRST_SONGS && (
               <button type="button" className="cn-btn ru-more" onClick={() => setAllSongs((v) => !v)}>
                 {allSongs ? `Arată doar primele ${FIRST_SONGS}` : `Arată toate cele ${songsWord(filtered.length)}`}

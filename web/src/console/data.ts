@@ -895,7 +895,7 @@ const CLEAR_STEP: Record<MockClear["platform"], { label: string; kind: string; t
     what: "Canalul brandului intră pe lista albă a celui care ține Content ID pentru catalog, ca clipurile lui să nu fie revendicate automat.",
     who: "Casa de discuri sau distribuitorul ei",
     caution: "Lista ține de canal, nu de piesă: canalul se scoate de pe listă la sfârșitul perioadei.",
-    source: "Exemplu pentru demo",
+    source: "support.google.com/youtube/answer/6070344",
   },
   instagram: {
     label: "Instagram",
@@ -904,7 +904,7 @@ const CLEAR_STEP: Record<MockClear["platform"], { label: string; kind: string; t
     what: "Contul brandului intră pe lista albă a deținătorului de drepturi, ca sunetul să nu fie oprit automat.",
     who: "Deținătorul de drepturi, de obicei prin distribuitor",
     caution: "De confirmat cu distribuitorul dacă lista acoperă și postările promovate.",
-    source: "Exemplu pentru demo",
+    source: "facebook.com/government-nonprofits/blog/music-for-videos-on-facebook-and-instagram",
   },
   facebook: {
     label: "Facebook",
@@ -913,7 +913,7 @@ const CLEAR_STEP: Record<MockClear["platform"], { label: string; kind: string; t
     what: "Pagina brandului intră pe lista albă a deținătorului de drepturi, ca sunetul să nu fie oprit automat.",
     who: "Deținătorul de drepturi, de obicei prin distribuitor",
     caution: "De confirmat cu distribuitorul dacă lista acoperă și postările promovate.",
-    source: "Exemplu pentru demo",
+    source: "facebook.com/government-nonprofits/blog/music-for-videos-on-facebook-and-instagram",
   },
   tiktok: {
     label: "TikTok",
@@ -922,7 +922,7 @@ const CLEAR_STEP: Record<MockClear["platform"], { label: string; kind: string; t
     what: "TikTok nu are o listă albă publică: brandul urcă clipul cu sunetul inclus și păstrează draftul ca dovadă.",
     who: "Brandul, cu draftul de la casa de discuri",
     caution: "TikTok poate opri sunetul dacă socotește folosirea neautorizată.",
-    source: "Exemplu pentru demo",
+    source: "ads.tiktok.com/help/article/ad-serving-policy",
   },
 };
 const CLEAR_STATUS: Record<MockClear["status"], string> = {
@@ -930,7 +930,7 @@ const CLEAR_STATUS: Record<MockClear["status"], string> = {
   prepared: "Pregătit, de făcut",
   done: "Marcat ca făcut de casa de discuri",
 };
-const CLEAR_NOTE = "Pași pregătiți pentru casa de discuri și distribuitorul ei. Nimic nu a fost trimis. (exemplu)";
+const CLEAR_NOTE = "Pași pregătiți pentru casa de discuri și distribuitorul ei. Nimic nu a fost trimis.";
 
 function mockClearItem(c: MockClear, at: Date): Obj {
   const step = CLEAR_STEP[c.platform];
