@@ -75,12 +75,15 @@ def child_env() -> dict[str, str]:
 
 
 def command(exe: str, model: str, system: str) -> list[str]:
+    # --effort (the CLI's own flag): low keeps hidden reasoning short, which is where most of the wait went.
+    effort = (os.environ.get("SYNC_NOW_CLI_EFFORT") or "low").strip()
     return [
         exe, "-p",
         "--input-format", "stream-json",
         "--output-format", "stream-json",
         "--verbose",
         "--model", model,
+        "--effort", effort,
         "--tools", "",
         "--strict-mcp-config",
         "--setting-sources", "",

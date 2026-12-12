@@ -276,7 +276,7 @@ PICK_SYSTEM_PROMPT = (
     "setting, the light, the camera movement. When no frames are attached, an empty string. Never describe, "
     "guess at or mention people.\n"
     "For each pick: the song_id exactly as given, a fit from 0 to 1 (how well it suits this brief, category and "
-    "clip) and one concrete sentence of at most 25 words that names what in the brief, the category or the clip "
+    "clip) and one concrete sentence of at most 16 words that names what in the brief, the category or the clip "
     "the song answers and how (its tempo, energy or a mood). When a song is only a partial fit, say so plainly "
     "in its reason (for example \"se potrivește doar parțial: ...\").\n"
     "The brand reads this on a phone: plain Romanian only. Say moods in Romanian words (energic, cald, luminos, "
