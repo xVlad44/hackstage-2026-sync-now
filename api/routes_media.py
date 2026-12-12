@@ -991,8 +991,8 @@ class MatchBody(BaseModel):
 
     # The montage's length: 15 or 30 seconds; null or missing: the whole clip (up to the limit in force).
     target_length_s: Any = None
-    # The account the customer acts for (GET /api/accounts): its name and the song's credit close each montage
-    # (end_card_lines), unless `end_card` is false.
+    # The account the customer acts for (GET /api/accounts). With `end_card: true` its name and the song's credit
+    # close each montage (end_card_lines); without it there is no closing card.
     account_id: str | None = None
     end_card: bool | None = None
 
@@ -1115,8 +1115,9 @@ def end_card_lines(name: str, song_id: str | None) -> list[str]:
 
 def add_end_cards(result: dict, account_id: str | None, wanted: bool | None) -> None:
     """Every candidate gets "end_card_lines": the lines of its montage's closing card, or None (no account, an
-    unknown one, or `end_card: false`)."""
-    name = account_name(account_id) if wanted is not False else None
+    unknown one, or no `end_card: true` in the request: the closing card is off by default)."""
+    # Off unless asked for (Vlad, 12 Dec 19:35: "remove the last cover on the clip ... we dont need that").
+    name = account_name(account_id) if wanted is True else None
     for cand in result.get("candidates") or []:
         if isinstance(cand, dict):
             cand["end_card_lines"] = end_card_lines(name, cand.get("song_id")) if name else None

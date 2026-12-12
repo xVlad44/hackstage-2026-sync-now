@@ -960,19 +960,21 @@ def test_an_account_closes_each_montage_with_its_name_and_the_credit(client, sea
     plain = sys.modules["sync.render"].render
     monkeypatch.setattr(sys.modules["sync.render"], "render",
                         lambda job: {**plain(job), "end_card": bool(job.get("end_card"))})
-    body = client.post("/api/match-and-render", json={"brief": "x", "account_id": "bauturi_exemplu"}).json()
+    body = client.post("/api/match-and-render", json={"brief": "x", "account_id": "bauturi_exemplu", "end_card": True}).json()
     lines = {c["song_id"]: c["end_card_lines"] for c in body["candidates"]}
     assert lines["demo-02"] == [name, "Muzică: Ana Exemplu, Vara"] and lines["demo-01"] == [name]  # no credit
     jobs = {c["song_id"]: wait_job(client, c["job_id"]) for c in body["candidates"]}
     sent = {j["cut"]["song_id"]: j.get("end_card") for j in seats.calls["render"]}
     assert sent["demo-02"] == {"lines": [name, "Muzică: Ana Exemplu, Vara"], "seconds": 1.6}
     assert all(j["end_card"] is True for j in jobs.values())  # the renderer said it drew the card
-    match = client.post("/api/match", json={"brief": "x", "account_id": "bauturi_exemplu"}).json()
+    match = client.post("/api/match", json={"brief": "x", "account_id": "bauturi_exemplu", "end_card": True}).json()
     assert match["candidates"][1]["end_card_lines"] == [name, "Muzică: Ana Exemplu, Vara"]
 
 
 def test_no_account_or_end_card_false_means_no_card(client, seats):
-    for ask in ({"brief": "x"}, {"brief": "x", "account_id": "bauturi_exemplu", "end_card": False},
+    # off by default: an account alone draws no card, only `end_card: true` does
+    for ask in ({"brief": "x"}, {"brief": "x", "account_id": "bauturi_exemplu"},
+                {"brief": "x", "account_id": "bauturi_exemplu", "end_card": False},
                 {"brief": "x", "account_id": "nu-exista"}):
         before = len(seats.calls["render"])
         body = client.post("/api/match-and-render", json=ask).json()
