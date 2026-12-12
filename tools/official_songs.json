@@ -161,6 +161,42 @@
       "video_id": "JOZdYD-fp0M",
       "tier": "hit",
       "rights": "clear"
+    },
+    {
+      "song_id": "traieste-frumos",
+      "video_id": "Cl0Btooz0t4",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "awella",
+      "video_id": "se7CaJgYJnk",
+      "tier": "new_release",
+      "rights": "clear"
+    },
+    {
+      "song_id": "dragostea-nu-se-stinge",
+      "video_id": "_skMTKksVGo",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "linistea",
+      "video_id": "Dd0Dn3avJ3k",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "pana-vom-imbatrani",
+      "video_id": "Up2iqvY30Qo",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "zaynah",
+      "video_id": "fGwDCd9rKyw",
+      "tier": "catalogue",
+      "rights": "to_check"
     }
   ],
   "example_rules": {
