@@ -124,6 +124,26 @@ def test_unreadable_file(lib, tmp_path):
     assert err.value.code == "unreadable"
 
 
+@pytest.mark.parametrize("step", ["probe", "decode"])
+def test_a_hung_ffprobe_or_ffmpeg_is_unreadable(lib, tmp_path, monkeypatch, step):
+    """subprocess.TimeoutExpired never escapes: it is DetectError("unreadable") with a Romanian message."""
+    clip = S.to_mp4(excerpt("synth-1", 3.0, 6.0), tmp_path / "lent.mp4")
+    real = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        if (cmd[0] == "ffprobe") == (step == "probe"):
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(F.subprocess, "run", run)
+    with pytest.raises(F.DetectError) as err:
+        F.match_file(clip)
+    assert err.value.code == "unreadable"
+    assert "la timp" in err.value.message and "!" not in err.value.message
+    with pytest.raises(F.DetectError):
+        F.has_audio_stream(clip) if step == "probe" else F.decode(clip)
+
+
 def test_status_reads_the_manifest(lib):
     st = F.status()
     assert st["songs_indexed"] == 4 and st["songs_available"] == 4

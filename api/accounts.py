@@ -7,7 +7,8 @@ that file exists; a file that cannot be used falls back to the defaults and the 
 Scenes are the runs the team rehearses, listed on a page only the team opens. The defaults are replaced by
 data/scenes.json the same way. A scene is "pinned" when a saved rehearsal run exists for exactly its input
 (api/pins.py, looked up read-only; this module never writes or deletes a pin), and "ready" when its account and its
-pre-loaded clip exist.
+pre-loaded clip exist, its "use" passes the pricing rules, and (for a scene that needs it) the label has validated the
+account's brand in the console.
 """
 from __future__ import annotations
 
@@ -47,20 +48,31 @@ DEFAULT_ACCOUNTS: list[tuple[str, str, str, str]] = [
 ]
 DEFAULT_ACCOUNT_ID = "bauturi_exemplu"
 
+# "use": a partial sale use (the fields of `use` in POST /api/quote and /api/sales) the phone pre-fills on the use
+# screen; null for none. It is never part of "request" (that is the match-and-render body).
+# "needs_validated_brand": the scene only works once the label has validated the account's brand in the console.
 DEFAULT_SCENES: list[dict[str, Any]] = [
     {"scene_id": "doza_de_suc", "label": "Doza de suc", "account_id": "bauturi_exemplu",
-     "preloaded_clip": "doza_de_suc.mp4", "brief": None, "category": None,
+     "preloaded_clip": "doza_de_suc.mp4", "brief": None, "category": None, "use": None,
+     "needs_validated_brand": False,
      "expect": "Clipul e recunoscut ca băutură răcoritoare și draftul se emite pe loc."},
     {"scene_id": "casa_de_pariuri", "label": "Casă de pariuri", "account_id": "cote_exemplu",
      "preloaded_clip": STAND_IN, "brief": "Pariuri sportive pentru derby, cote live", "category": None,
+     "use": None, "needs_validated_brand": False,
      "expect": "Cererea așteaptă acordul artistului."},
     {"scene_id": "brand_validat", "label": "Brand validat", "account_id": "pariuri_exemplu",
      "preloaded_clip": STAND_IN, "brief": "Pariuri sportive pentru derby, cote live", "category": None,
+     "use": None, "needs_validated_brand": True,
      "expect": "Cererea trece singură, pentru că casa de discuri a validat acest brand."},
     {"scene_id": "campanie_mare", "label": "Campanie mare", "account_id": "agentia_exemplu",
      "preloaded_clip": "doza_de_suc.mp4", "brief": "Campanie plătită, internațională", "category": None,
+     "use": {"paid": True, "territory": "worldwide"}, "needs_validated_brand": False,
      "expect": "Fără preț pe loc: cererea e pregătită pentru echipa de parteneriate a casei de discuri."},
 ]
+
+# The fields of a sale's use and the JSON type each must have in a scene (pricing.normalise_use checks the values).
+USE_FIELDS: dict[str, type] = {"platforms": list, "paid": bool, "territory": str, "videos": int, "months": int,
+                               "mode": str, "artist_appears": bool}
 
 
 class FileProblem(ValueError):
@@ -186,12 +198,66 @@ def _scene_input(raw: Any, i: int) -> dict:
     where = f"scena {i}"
     if not isinstance(raw, dict):
         raise FileProblem(f"{where} nu e un obiect")
+    use = raw.get("use")
+    if use is not None and not isinstance(use, dict):
+        raise FileProblem(f"{where}: „use” trebuie să fie un obiect sau null")
+    needs = raw.get("needs_validated_brand", False)
+    if not isinstance(needs, bool):
+        raise FileProblem(f"{where}: „needs_validated_brand” trebuie să fie true sau false")
     return {"scene_id": _ident(raw, "scene_id", where), "label": _text(raw, "label", where),
             "account_id": _ident(raw, "account_id", where),
             "preloaded_clip": _text(raw, "preloaded_clip", where, required=False),
             "brief": _text(raw, "brief", where, required=False),
             "category": _text(raw, "category", where, required=False),
+            "use": dict(use) if use else None, "needs_validated_brand": needs,
             "expect": _text(raw, "expect", where)}
+
+
+def check_use(use: dict | None) -> tuple[dict | None, str | None]:
+    """A scene's partial use, checked against the rules pricing applies to a sale's use: (the use as given, None)
+    or (None, a Romanian line for the team). No use is (None, None)."""
+    if not use:
+        return None, None
+    unknown = [k for k in use if k not in USE_FIELDS]
+    if unknown:
+        return None, f"„use” are câmpuri necunoscute: {_short(', '.join(map(str, unknown)))}."
+    for field, kind in USE_FIELDS.items():
+        if field not in use:
+            continue
+        value = use[field]
+        wrong = (isinstance(value, bool) or not isinstance(value, int)) if kind is int else not isinstance(value, kind)
+        if field == "platforms" and not wrong:
+            wrong = not all(isinstance(p, str) for p in value)
+        if wrong:
+            return None, f"„use.{field}” are un tip greșit."
+    try:
+        from api.commerce import pricing  # lazy: the commerce half is edited by others
+    except Exception:  # noqa: BLE001
+        return None, "„use” nu a putut fi verificat: prețurile nu sunt disponibile."
+    try:
+        pricing.normalise_use(use)
+    except pricing.QuoteError as exc:
+        return None, f"„use” nu e valid. {exc}"
+    return dict(use), None
+
+
+def brand_problem(name: str) -> str | None:
+    """None when the label has validated this brand in the console (approved for every song or for one, and not
+    blocked for every song); else one Romanian line. Read-only: with no sales.db nothing was validated."""
+    missing = f"Brandul „{_short(name)}” nu e validat în consola casei de discuri."
+    try:
+        from api.commerce import controls, store  # lazy, see _customer_kinds
+        if not store.db_path().is_file():
+            return missing
+        key = controls.brand_key(name)
+        mine = [b for b in controls.list_brands() if controls.brand_key(b["brand"]) == key]
+    except Exception:  # noqa: BLE001  a scene list must still answer
+        return "Brandurile validate nu au putut fi citite."
+    if any(b["status"] == controls.BLOCKED and b["scope"] == controls.SCOPE_ALL for b in mine):
+        return f"Brandul „{_short(name)}” e blocat în consola casei de discuri."
+    if not any(b["status"] == controls.APPROVED for b in mine):
+        return missing
+    return None
 
 
 def _scenes_from(data: Any) -> list[dict]:
@@ -244,6 +310,16 @@ def build_scene(raw: dict, accounts: dict[str, dict], clips: list[Path], stand_i
     if category_raw and category is None:
         problems.append(f"Domeniul „{_short(category_raw)}” nu există.")
 
+    use, use_problem = check_use(raw.get("use"))
+    if use_problem:
+        problems.append(use_problem)
+
+    needs_brand = bool(raw.get("needs_validated_brand"))
+    if needs_brand and account is not None:
+        problem = brand_problem(account["name"])
+        if problem:
+            problems.append(problem)
+
     pin = None
     clip_ok = clip is not None or not clip_name
     if clip_ok:
@@ -261,7 +337,8 @@ def build_scene(raw: dict, accounts: dict[str, dict], clips: list[Path], stand_i
             "brand_name": account["name"] if account else None,
             "customer_kind": account["customer_kind"] if account else None,
             "preloaded_clip": clip.name if clip is not None else clip_name if clip_name != STAND_IN else None,
-            "brief": brief, "category": category_raw, "expect": raw["expect"],
+            "brief": brief, "category": category_raw, "use": use, "needs_validated_brand": needs_brand,
+            "expect": raw["expect"],
             "pinned": pin is not None, "pin_key": pin.get("key") if pin else None,
             "ready": not problems, "problems": problems, "request": request}
 

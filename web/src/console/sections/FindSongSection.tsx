@@ -748,7 +748,11 @@ function Found({
               ? 'Nicio licență draft pentru această piesă'
               : 'Nu am putut verifica dacă există o licență draft pentru această piesă'}
           </p>
-          {offerOpen ? (
+          {!result.offerable ? (
+            <p className="cn-small">
+              Piesa nu e în ofertă acum{result.rightsLabel ? `: ${result.rightsLabel.toLocaleLowerCase('ro')}` : ''}. Nu se pregătește o ofertă.
+            </p>
+          ) : offerOpen ? (
             <Offer song={song} offer={result.offer} headRef={offerHead} />
           ) : (
             <button type="button" className="btn btn-primary fs-primary" onClick={onOffer}>

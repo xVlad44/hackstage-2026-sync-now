@@ -210,7 +210,7 @@ function LeadView({ sale, title, onRestart }: ViewProps) {
   return (
     <>
       <header className="intro">
-        <h1>Cererea ta e pregătită pentru echipa de parteneriate a casei de discuri</h1>
+        <h1>Cererea ta e pregătită pentru echipa de parteneriate</h1>
         <p className="lead">
           Campania trece de limita pentru o licență directă, așa că nu primești un draft pe loc. Cererea rămâne
           pregătită, iar limita este un exemplu.

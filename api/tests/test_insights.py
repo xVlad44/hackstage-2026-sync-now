@@ -141,11 +141,16 @@ def test_demand_empty(client):
 
 def test_today_counters(client):
     today = NOW - timedelta(hours=2)
-    # measured three ways: the sale's own value, issued_at - flow_started_at, issued_at - created_at
-    put(created_at=z(today), seconds_to_draft=30)
+    # measured only from the phone's flow_started_at: the sale's own value, or issued_at - flow_started_at
+    put(created_at=z(today), flow_started_at=z(today - timedelta(seconds=30)), issued_at=z(today),
+        seconds_to_draft=30)
     put(created_at=z(today), flow_started_at=z(today - timedelta(seconds=100)), issued_at=z(today))
-    put(created_at=z(today), issued_at=z(today + timedelta(seconds=50)))
-    put(created_at=z(today))  # issued, not measured
+    put(created_at=z(today), flow_started_at=z(today), issued_at=z(today + timedelta(seconds=50)))
+    # an automatic draft without flow_started_at: issued_at == created_at, an old row stored 0. Not a measurement
+    put(created_at=z(today), issued_at=z(today), seconds_to_draft=0)
+    # approved by hand in the console: its time includes the label's wait, so it stays out of the median
+    put(created_at=z(today), flow_started_at=z(today - timedelta(seconds=20)), issued_at=z(today + timedelta(
+        seconds=600)), decision={"by": "label", "rule": "approval", "at": z(today + timedelta(seconds=600))})
     put(created_at=z(today), status="pending_approval")
     put(created_at=z(today), status="refused", decision={"by": "rules", "rule": "refused", "at": None})
     put(created_at=z(today), status="refused", decision={"by": "label", "rule": "approval", "at": None})
@@ -158,7 +163,8 @@ def test_today_counters(client):
         use={"mode": "promo"})
     put(created_at=z(today), song_id="t-hit", use={"mode": "promo"})
     put(created_at=z(today), status="pending_approval", use={"mode": "promo"})  # not a draft
-    put(created_at=z(today), seed=True, seconds_to_draft=1)  # example row
+    put(created_at=z(today), seed=True, flow_started_at=z(today - timedelta(seconds=1)), issued_at=z(today),
+        seconds_to_draft=1)  # example row
     # yesterday in local time (23:30 on 11 Dec at UTC+2): left out
     put(created_at=z(datetime(2026, 12, 11, 23, 30, tzinfo=LOCAL)))
 
@@ -166,36 +172,60 @@ def test_today_counters(client):
     no_forbidden(body)
     assert body["date"] == "2026-12-12"
     assert body["since"] == "2026-12-12T00:00:00+02:00"
-    assert body["requests"] == 14
-    assert body["issued"] == 7
+    assert body["requests"] == 15
+    assert body["issued"] == 8
     assert body["waiting"] == 2
     assert body["refused_by_rules"] == 2
     assert body["revoked"] == 1
     assert body["leads"] == 1
     assert body["measured_drafts"] == 3
     assert body["median_seconds_to_draft"] == 50
+    assert body["approved_by_label"] == {"median_seconds_to_draft": 620, "measured_drafts": 1}
     assert body["launch_offer_drafts"] == [{"song_id": "t-new", "title": "Piesa de test 1", "count": 2},
                                            {"song_id": "t-hit", "title": "Piesa de test 0", "count": 1}]
     assert body["last_request_at"] == z(today + timedelta(minutes=5))
 
     seeded = client.get("/api/insights/today?include_seed=1").json()
-    assert seeded["requests"] == 15 and seeded["measured_drafts"] == 4
+    assert seeded["requests"] == 16 and seeded["measured_drafts"] == 4
 
 
 def test_today_empty_and_unmeasured(client):
     body = client.get("/api/insights/today").json()
     assert body["requests"] == 0
     assert body["median_seconds_to_draft"] is None and body["measured_drafts"] == 0
+    assert body["approved_by_label"] == {"median_seconds_to_draft": None, "measured_drafts": 0}
     assert body["launch_offer_drafts"] == [] and body["last_request_at"] is None
     # seconds_to_draft present but null: the view computes it, and a bad or negative difference is no measurement
-    put(created_at=z(NOW - timedelta(minutes=1)), issued_at="not a date", seconds_to_draft=None)
-    put(created_at=z(NOW - timedelta(minutes=1)), issued_at=z(NOW - timedelta(minutes=2)), seconds_to_draft=None)
+    start = z(NOW - timedelta(minutes=1))
+    put(created_at=start, flow_started_at=start, issued_at="not a date", seconds_to_draft=None)
+    put(created_at=start, flow_started_at=start, issued_at=z(NOW - timedelta(minutes=2)), seconds_to_draft=None)
     body = client.get("/api/insights/today").json()
     assert body["requests"] == 2 and body["median_seconds_to_draft"] is None and body["measured_drafts"] == 0
-    # the sale's own value wins over the times
-    put(created_at=z(NOW - timedelta(minutes=1)), issued_at=z(NOW), seconds_to_draft=12)
+    # without flow_started_at nothing is measured, whatever the row stored
+    put(created_at=start, issued_at=z(NOW), seconds_to_draft=12)
+    body = client.get("/api/insights/today").json()
+    assert body["median_seconds_to_draft"] is None and body["measured_drafts"] == 0
+    # with it, the sale's own value wins over the times
+    put(created_at=start, flow_started_at=start, issued_at=z(NOW), seconds_to_draft=12)
     body = client.get("/api/insights/today").json()
     assert body["median_seconds_to_draft"] == 12 and body["measured_drafts"] == 1
+
+
+def test_today_automatic_drafts_from_the_store(client):
+    """Through store.create_sale: an automatic draft without flow_started_at is not measured (it used to read 0 s and
+    pull the median to 0); with it, it is."""
+    from api.commerce import catalogue, store
+    song = catalogue.get_song("t-new")
+    made = z(NOW - timedelta(minutes=3))
+    plain = store.create_sale(customer_kind="local_brand", customer_name="Cote Exemplu", category="coffee",
+                              song=song, use={}, created_at=made)
+    assert plain["status"] == "draft_issued" and plain["seconds_to_draft"] is None
+    timed = store.create_sale(customer_kind="local_brand", customer_name="Cote Exemplu", category="coffee",
+                              song=song, use={}, created_at=made,
+                              flow_started_at=z(NOW - timedelta(minutes=3, seconds=45)))
+    assert timed["seconds_to_draft"] == 45
+    body = client.get("/api/insights/today").json()
+    assert body["issued"] == 2 and body["measured_drafts"] == 1 and body["median_seconds_to_draft"] == 45
 
 
 def test_today_since(client):

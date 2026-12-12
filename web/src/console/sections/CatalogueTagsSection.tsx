@@ -3,6 +3,7 @@
 // automatically and nobody has checked them, so the note says so and the lyric notes stay neutral: one plain chip,
 // the words behind it only on request.
 
+import { creditsInclude } from '../data'
 import { useId, useMemo, useState } from 'react'
 import type { SectionProps } from './types'
 import { fetchTaggedCatalogue } from './insightsApi'
@@ -249,8 +250,8 @@ export default function CatalogueTagsSection({ artist }: SectionProps) {
   const mine = useMemo(() => {
     const songs = cat?.songs ?? []
     if (!artist) return songs
-    const want = fold(artist)
-    return songs.filter((s) => s.artist !== null && fold(s.artist) === want)
+    // Same matching as the console's artist view: a credit like "A feat. B" counts for both artists.
+    return songs.filter((s) => creditsInclude(s.artist, artist))
   }, [cat, artist])
 
   const langs = useMemo(() => countBy(mine, (t) => t.language), [mine])

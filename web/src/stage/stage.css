@@ -100,7 +100,7 @@
 /* fixed cells: the value never shifts sideways while it ticks, whatever the font's own figures do */
 .st-time__d {
   display: inline-block;
-  width: 0.72em;
+  width: 0.66em;
   text-align: center;
 }
 

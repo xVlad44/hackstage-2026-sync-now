@@ -56,6 +56,8 @@ MAX_BUCKET = 2000          # a landmark shared by more song positions than this 
 MIN_SECONDS = 3.0          # shortest sound a file may have
 MAX_SECONDS = 600.0        # only the first 10 minutes of a file are compared
 SILENT_RMS = 1e-4          # -80 dBFS: no sound at all
+PROBE_TIMEOUT_S = 30       # ffprobe on one file
+DECODE_TIMEOUT_S = 300     # ffmpeg decoding one file
 
 # found: see docs/api-notes/detect.md for the measurements behind these
 MIN_HITS = 20              # landmarks agreeing on one offset
@@ -83,24 +85,33 @@ def _sec(value: float) -> str:
 
 
 def has_audio_stream(path: Path) -> bool:
-    """True when ffprobe finds an audio stream. DetectError("unreadable") when ffprobe cannot read the file."""
-    proc = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0",
-         str(path)],
-        capture_output=True, text=True, timeout=30, check=False,
-    )
+    """True when ffprobe finds an audio stream. DetectError("unreadable") when ffprobe cannot read the file or
+    takes longer than PROBE_TIMEOUT_S."""
+    try:
+        proc = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0",
+             str(path)],
+            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise DetectError("unreadable", "Fișierul nu a putut fi citit la timp. Încearcă un fișier mai mic.") from None
     if proc.returncode != 0:
         raise DetectError("unreadable", "Fișierul nu poate fi citit ca video sau audio.")
     return bool(proc.stdout.strip())
 
 
 def decode(path: str | os.PathLike, max_seconds: float | None = MAX_SECONDS) -> np.ndarray:
-    """Mono float32 samples at SR from any file ffmpeg reads (video or audio)."""
+    """Mono float32 samples at SR from any file ffmpeg reads (video or audio). DetectError("unreadable") when
+    ffmpeg fails or takes longer than DECODE_TIMEOUT_S."""
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(path)]
     if max_seconds:
         cmd += ["-t", str(max_seconds)]
     cmd += ["-vn", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]
-    proc = subprocess.run(cmd, capture_output=True, timeout=300, check=False)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=DECODE_TIMEOUT_S, check=False)
+    except subprocess.TimeoutExpired:
+        raise DetectError("unreadable", "Sunetul din fișier nu a putut fi decodat la timp. Încearcă un fișier mai "
+                                        "scurt.") from None
     if proc.returncode != 0:
         raise DetectError("unreadable", "Sunetul din fișier nu poate fi decodat.")
     return np.frombuffer(proc.stdout, dtype=np.float32).copy()

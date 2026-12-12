@@ -114,24 +114,35 @@ def list_brands() -> list[dict]:
                 for r in rows]
 
 
-def set_brand(brand: str, status: str, scope: str = SCOPE_ALL) -> None:
-    """approved / blocked upserts the entry for (brand, scope); none removes it."""
+def _checked_brand(brand: str, status: str) -> tuple[str, str]:
     name = clean_name(brand)
     key = brand_key(name)
     if not key:
         raise ControlError("Scrie numele brandului.")
     if status not in BRAND_STATUSES:
         raise ControlError(f"Stare necunoscută pentru brand: {status}. Stări: approved, blocked, none.")
+    return name, key
+
+
+def write_brand(conn, brand: str, status: str, scope: str = SCOPE_ALL) -> None:
+    """set_brand inside a write transaction the caller already holds (store.decide_sale)."""
+    name, key = _checked_brand(brand, status)
+    if status == NONE:
+        conn.execute("DELETE FROM brands WHERE brand_key = ? AND scope = ?", (key, scope))
+        return
+    conn.execute(
+        "INSERT INTO brands (brand_key, scope, brand, status, updated_at) VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT (brand_key, scope) DO UPDATE SET brand = excluded.brand, status = excluded.status, "
+        "updated_at = excluded.updated_at",
+        (key, scope, name, status, store._now()),
+    )
+
+
+def set_brand(brand: str, status: str, scope: str = SCOPE_ALL) -> None:
+    """approved / blocked upserts the entry for (brand, scope); none removes it."""
+    _checked_brand(brand, status)  # a bad name or status raises before anything is opened for writing
     with store._connect(write=True) as conn:
-        if status == NONE:
-            conn.execute("DELETE FROM brands WHERE brand_key = ? AND scope = ?", (key, scope))
-            return
-        conn.execute(
-            "INSERT INTO brands (brand_key, scope, brand, status, updated_at) VALUES (?, ?, ?, ?, ?) "
-            "ON CONFLICT (brand_key, scope) DO UPDATE SET brand = excluded.brand, status = excluded.status, "
-            "updated_at = excluded.updated_at",
-            (key, scope, name, status, store._now()),
-        )
+        write_brand(conn, brand, status, scope)
 
 
 def brand_status(brand: str, song_id: str) -> str | None:

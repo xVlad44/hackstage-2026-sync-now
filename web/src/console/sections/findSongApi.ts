@@ -39,6 +39,10 @@ export interface DetectResult {
   /** False when the server could not read the sales, so "no draft" is not known. */
   draftsChecked: boolean
   offer: DetectOffer | null
+  /** False when the song is not on offer (rights not clear, or not in the catalogue): no offer is prepared. */
+  offerable: boolean
+  /** The song's rights state in words, as the server labels it. */
+  rightsLabel: string | null
   clipSeconds: number | null
   songsIndexed: number | null
 }
@@ -144,6 +148,8 @@ export function readDetect(raw: unknown): DetectResult {
     hasDraft: drafts.length > 0,
     draftsChecked: o.drafts_checked !== false,
     offer: found ? readOffer(o.offer) : null,
+    offerable: found && o.offerable !== false,
+    rightsLabel: str(o.rights_label),
     clipSeconds: num(o.clip_seconds),
     songsIndexed: num(o.songs_indexed),
   }

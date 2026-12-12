@@ -90,6 +90,7 @@ GET /api/insights/today?since=2026-12-12T15:00:00%2B02:00
   "leads": 1,
   "median_seconds_to_draft": 50.0,
   "measured_drafts": 3,
+  "approved_by_label": {"median_seconds_to_draft": 620.0, "measured_drafts": 1},
   "launch_offer_drafts": [
     {"song_id": "piesa-exemplu", "title": "Piesa Exemplu", "count": 2},
     {"song_id": "alta-piesa", "title": "Altă Piesă Exemplu", "count": 1}
@@ -109,15 +110,18 @@ GET /api/insights/today?since=2026-12-12T15:00:00%2B02:00
 | `refused_by_rules` | Requests refused at once by the artist's rules (`decision.by == "rules"`, or no decision on an old row). Refusals by the label at approval are not in it |
 | `revoked` | Requests now `revoked` |
 | `leads` | Requests now `lead` |
-| `median_seconds_to_draft` | Median seconds from the start of the flow to the draft, one decimal; `null` when nothing was measured |
+| `median_seconds_to_draft` | Median seconds from the start of the flow on the phone to the draft, for drafts the rules issued at once, one decimal; `null` when nothing was measured |
 | `measured_drafts` | How many requests the median rests on. Show the median only with this number |
+| `approved_by_label` | `{"median_seconds_to_draft", "measured_drafts"}`, the same two numbers for drafts the label approved by hand in the console. Kept out of the main median: their time includes a person's wait |
 | `launch_offer_drafts` | Drafts now `draft_issued` that were taken with the launch offer ("Ofertă de lansare", `use.mode == "promo"`), per song, most first. `title` is the song title stored on the sale |
 | `last_request_at` | Newest `created_at` in the window (UTC), `null` when none |
 | `generated_at` | When the view was built, UTC |
 
-How a request is measured: the sale's own `seconds_to_draft` when it is a number; else `issued_at` minus
-`flow_started_at` (or minus `created_at` when there is no `flow_started_at`) when those exist; else it is not
-measured. A negative difference is not a measurement.
+How a request is measured: only when the phone sent `flow_started_at` (the moment the camera opened). Then the
+sale's own `seconds_to_draft` when it is a number, else `issued_at` minus `flow_started_at`; a negative difference is
+not a measurement. A request without `flow_started_at` is never measured and is not in `measured_drafts`: its
+`created_at` is the moment of an automatic draft, so it would always read 0 s. A request the label approved by hand
+(`decision.by == "label"`) is counted in `approved_by_label`, not in the main median.
 
 Errors:
 

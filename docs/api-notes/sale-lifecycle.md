@@ -12,11 +12,11 @@ Brand names below are fictional. Every amount is an example and every licence is
 |---|---|
 | `POST /api/sales` | Accepts optional `flow_started_at`. Response gains the lifecycle fields and `events`. A request above the hand-off threshold comes back with `status: "lead"` |
 | `GET /api/sales/{sale_id}` | Gains the lifecycle fields and `events` (the decision trail, oldest first) |
-| `POST /api/sales/{sale_id}/decision` | Response gains the lifecycle fields and `events` (same shape as the GET) |
+| `POST /api/sales/{sale_id}/decision` | Response gains the lifecycle fields and `events` (same shape as the GET). `remember_brand` on a refusal adds a `brand_blocked` step |
 | `POST /api/sales/{sale_id}/revoke` | New. Withdraws an issued draft |
 | `GET /api/licences/{licence_id}/status` | New. `active`, `revoked` or `expired` |
 | `GET /licence/{licence_id}` | One status line near the top; it refreshes itself every 3 s |
-| `POST /api/quote` | Gains `handoff`; `use` gains `artist_appears`; `videos` may go up to 50 |
+| `POST /api/quote` | Gains `handoff` and `priced`; above the hand-off threshold `label` is the hand-off text; `use` gains `artist_appears`; `videos` may go up to 50 |
 | `GET /api/sales`, `?status=` | Rows gain the lifecycle fields but no `events` (lists stay light). `status` also accepts `revoked` and `lead` |
 | `GET /api/summary` | `counts` gains `revoked` and `lead`; new top-level `revoked_count`, `lead_count`. Neither adds money |
 | `GET /api/options` | `defaults` gains `"artist_appears": false` |
@@ -43,7 +43,7 @@ ready draft. A `lead` needs its own screen (see the end of this file).
 | `decided_at` | ISO string or null | When the request got its final yes or no: creation time for a draft or refusal by the rules, the label's decision time otherwise. Null while waiting and for a lead |
 | `revoked_at` | ISO string or null | When the draft was withdrawn |
 | `revoked_by` | `"label"` or `"artist"` | Only on withdrawn drafts |
-| `seconds_to_draft` | integer or null | `issued_at` minus `flow_started_at` (minus `created_at` when there is none), whole seconds, never negative. Null when no draft was issued |
+| `seconds_to_draft` | integer or null | `issued_at` minus `flow_started_at`, whole seconds, never negative. Null when no draft was issued or the phone sent no usable `flow_started_at` (never measured from `created_at`: for an automatic draft that is always 0) |
 | `seed` | boolean | `true` on rows written by `python -m api.commerce.seed` (the console's example rows). Rows stored before this flag are recognised by the seed's fictional names |
 | `lead_reasons` | list of strings | Why the request went to the label's team; `[]` for every other sale |
 
@@ -72,6 +72,7 @@ withdrawal can also say `artist`).
 | `approved` | Aprobată | The label approved | `rule`, `remember_brand`, `text` |
 | `refused` | Refuzată | Refused by the rules or by the label | `reason`, `text` (the `refusal_reason`); from the label also `rule`, `remember_brand` |
 | `brand_validated` | Brand validat | Issued because the brand is validated, or approved with `remember_brand: true` | `brand`, `text`; from the label also `scope` (the song) |
+| `brand_blocked` | Brand blocat pentru această piesă | Refused with `remember_brand: true` | `brand`, `scope` (the song), `text` |
 | `draft_issued` | Draft emis | A draft got its number | `licence_id`, `amount`, `currency`, `example: true`, `text` |
 | `revoked` | Draft retras | The draft was withdrawn | `licence_id`, `text` |
 | `lead_prepared` | Pregătită pentru echipa de parteneriate | The request is above the hand-off threshold | `reasons`, `team`, `note` (`"prag exemplu"`), `text` |
@@ -81,8 +82,12 @@ Typical trails:
 - automatic: `requested`, `rule_applied`, `draft_issued`
 - validated brand: `requested`, `rule_applied`, `brand_validated`, `draft_issued`
 - waiting, then approved: `requested`, `rule_applied`, `waiting`, `approved` (`brand_validated`), `draft_issued`
-- waiting, then refused: `requested`, `rule_applied`, `waiting`, `refused`
+- waiting, then refused: `requested`, `rule_applied`, `waiting`, `refused` (`brand_blocked`)
 - refused by the rules: `requested`, `rule_applied`, `refused`
+
+With `remember_brand: true` the brand is validated (approve) or blocked (refuse) for that song in the same
+transaction as the decision, and `brand_validated` / `brand_blocked` is written only with it: the trail never shows a
+brand step that was not stored. A brand name that cannot be stored is a 422 and nothing changes.
 - hand-off: `requested`, `rule_applied`, `lead_prepared`
 - withdrawn: any issued trail, then `revoked`
 
@@ -124,8 +129,10 @@ reaches the server, or is more than 6 hours before it. Response (abridged):
 ```
 
 When the label approves a waiting request, `issued_at`, `decided_at` and `seconds_to_draft` are set at that
-moment, so `seconds_to_draft` includes the wait. A seeded row has no `flow_started_at`; show its
-`seconds_to_draft` only if you want, it is measured from `created_at`.
+moment, so `seconds_to_draft` includes the wait (the stage counters keep those apart: `approved_by_label` in
+`GET /api/insights/today`). Without `flow_started_at` (a seeded row, a phone that did not send it, a value out of
+range) `seconds_to_draft` is `null`: there is no start to measure from. Rows stored earlier with a 0 measured from
+`created_at` read as `null` too.
 
 ## 3. Withdrawing a draft
 
@@ -219,13 +226,17 @@ Every field the quote had is still there (`amount`, `price`, `label`, `breakdown
 ```json
 {"use": {"platforms": ["tiktok", "instagram"], "paid": true, "territory": "worldwide", "videos": 1,
          "months": 12, "mode": "standard", "artist_appears": true},
- "amount": 1920, "label": "1.920 EUR, exemplu",
+ "amount": 1920, "label": "Fără preț pe loc: cerere pentru echipa de parteneriate", "priced": false,
  "handoff": {"required": true,
              "reasons": ["Promovare plătită la nivel global", "Artistul apare în campanie"],
              "note": "prag exemplu", "team": "echipa de parteneriate a casei de discuri"}}
 ```
 
-Below the threshold: `"handoff": {"required": false, "reasons": [], "note": "prag exemplu", "team": "…"}`.
+Above the threshold the numeric fields stay (`amount`, `price`, `standard_amount`, `breakdown`), but there is no
+instant price: `label` is the hand-off text and `priced` is `false`. Show `label`, not the amount.
+
+Below the threshold: `"priced": true`, `label` is the example price (`"1.280 EUR, exemplu"`) and
+`"handoff": {"required": false, "reasons": [], "note": "prag exemplu", "team": "…"}`.
 The reason for videos reads `"8 clipuri, peste maximul de 5 pentru o cerere directă"`.
 
 ### Sale
@@ -281,7 +292,8 @@ every amount.
 - Phone, outcome screen: a `lead` today falls into the "Licența draft e gata" branch with "în așteptare" as the
   number and 0 EUR. It needs its own state: show `status_label` and `lead_reasons`, no price, no QR, and say the
   request is prepared for the label's partnerships team (never "trimisă").
-- Phone, use screen: the quote's `handoff.required` can warn before the request is made (same reasons).
+- Phone, use screen: the quote's `handoff.required` can warn before the request is made (same reasons). When
+  `priced` is `false`, show the quote's `label` (no amount).
 - Phone: send `flow_started_at` (the moment the camera opened) with `POST /api/sales`.
 - Console: a "Retrage draftul" action on `draft_issued` rows (`POST /api/sales/{id}/revoke`), the trail in a
   sale's detail view (`GET /api/sales/{id}` -> `events`), the `revoked` and `lead` statuses in the list and the

@@ -25,6 +25,7 @@ VIDEOS_REQUEST_MAX = 50         # a request may ask for more than VIDEOS_MAX; it
 HANDOFF_TEAM_LABEL = "echipa de parteneriate a casei de discuri"
 HANDOFF_NOTE = "prag exemplu"
 HANDOFF_PAID_TERRITORIES = ("worldwide",)  # paid promotion in these territories is above the threshold
+HANDOFF_QUOTE_LABEL = "Fără preț pe loc: cerere pentru echipa de parteneriate"  # a quote's label above it
 
 # Promo: a release-window offer. Free for an organic post of a new release, heavily discounted otherwise.
 # The post must carry a credit line to the artist.
@@ -198,6 +199,15 @@ def quote(customer_kind: str, song: dict, use: dict | None) -> dict:
         if "multiplier" in s:
             s["detail"] = f"× {_num(s['multiplier'])}"
 
+    # Above the self-service threshold there is no instant price: the numbers stay (the phone reads them), the
+    # label says the request is for the label's team, and `priced` is false.
+    hand = handoff(u)
+    priced = not hand["required"]
+    if not priced:
+        label = HANDOFF_QUOTE_LABEL
+    else:
+        label = f"{eur(amount)}, exemplu" if amount else "Gratuit, exemplu"
+
     return {
         "example": True,
         "customer_kind": customer_kind,
@@ -207,13 +217,14 @@ def quote(customer_kind: str, song: dict, use: dict | None) -> dict:
         "currency": CURRENCY,
         "price": {"amount": amount, "currency": CURRENCY, "example": True},
         "standard_amount": standard,
-        "label": f"{eur(amount)}, exemplu" if amount else "Gratuit, exemplu",
+        "label": label,
+        "priced": priced,
         "breakdown": steps,
         "mode": u["mode"],
         "credit_required": credit is not None,
         "credit_text": credit,
         "price_source": "artist" if artist else "grid",
-        "handoff": handoff(u),
+        "handoff": hand,
         "note": ("Preț de exemplu, pornind de la prețul stabilit de artist." if artist
                  else "Preț de exemplu, calculat dintr-o grilă de demonstrație."),
     }

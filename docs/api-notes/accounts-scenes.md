@@ -77,6 +77,7 @@ GET /api/scenes
     {"scene_id": "doza_de_suc", "label": "Doza de suc", "account_id": "bauturi_exemplu",
      "brand_name": "Băuturi Exemplu", "customer_kind": "local_brand",
      "preloaded_clip": "doza_de_suc.mp4", "brief": null, "category": null,
+     "use": null, "needs_validated_brand": false,
      "expect": "Clipul e recunoscut ca băutură răcoritoare și draftul se emite pe loc.",
      "pinned": true, "pin_key": "0a1b2c3d4e5f6a7b", "ready": true, "problems": [],
      "request": {"customer_kind": "local_brand", "preloaded": "doza_de_suc.mp4", "brief": null, "category": null}},
@@ -89,10 +90,13 @@ GET /api/scenes
                  "brief": "Pariuri sportive pentru derby, cote live", "category": null}},
     {"scene_id": "brand_validat", "label": "Brand validat", "account_id": "pariuri_exemplu",
      "brand_name": "Pariuri Exemplu", ...same clip and brief as casa_de_pariuri...,
-     "expect": "Cererea trece singură, pentru că casa de discuri a validat acest brand.", ...},
+     "use": null, "needs_validated_brand": true,
+     "expect": "Cererea trece singură, pentru că casa de discuri a validat acest brand.",
+     "ready": false, "problems": ["Brandul „Pariuri Exemplu” nu e validat în consola casei de discuri."], ...},
     {"scene_id": "campanie_mare", "label": "Campanie mare", "account_id": "agentia_exemplu",
      "brand_name": "Agenția Exemplu", "customer_kind": "agency",
      "preloaded_clip": "doza_de_suc.mp4", "brief": "Campanie plătită, internațională", "category": null,
+     "use": {"paid": true, "territory": "worldwide"}, "needs_validated_brand": false,
      "expect": "Fără preț pe loc: cererea e pregătită pentru echipa de parteneriate a casei de discuri.", ...}
   ],
   "note": "O scenă fixată redă o rulare salvată din repetiție.",
@@ -114,15 +118,30 @@ Fields:
   saved run. On screen, a pinned scene may say "Rulare salvată din repetiție" or the `note` above; no text may say
   the result is computed now. `pins_on` is false when the server runs with `SYNC_NOW_PINS=off`, and then no scene
   is pinned.
+- `use`: the scene's sale use, or `null`. A partial use: only some fields of `use` in `POST /api/quote` and
+  `POST /api/sales` (`platforms`, `paid`, `territory`, `videos`, `months`, `mode`, `artist_appears`). **The phone
+  pre-fills the use screen from it** when it runs the scene, and sends the use with the quote and the sale as usual;
+  fields the scene does not set keep the phone's defaults. It is checked with the same rules pricing applies to a
+  sale's use (`pricing.normalise_use`); a use that fails makes the scene `ready: false` with the reason in
+  `problems`, and `use` is then `null`. It is never part of `request` (that is the match-and-render body).
+  `campanie_mare` has `{"paid": true, "territory": "worldwide"}`: paid promotion worldwide is above the hand-off
+  threshold (`pricing.handoff_reasons`), which is what makes its sale a lead with no instant price. Without the use
+  the same scene would get a price.
+- `needs_validated_brand`: the scene only works once the label has validated the account's brand in the console
+  (`PUT /api/brands`, or approving a request with `remember_brand: true`). Only `brand_validat` has it.
 - `ready`: false when something is missing; `problems` then lists why, in Romanian, for example
   `"Clipul „doza_de_suc.mp4” nu e în data/clips/preloaded."`, `"Nu e niciun clip de rezervă în data/clips/preloaded."`,
-  `"Contul „nimeni” nu există."`, `"Domeniul „pirati” nu există."`, `"Scena nu are nici clip, nici brief."`.
+  `"Contul „nimeni” nu există."`, `"Domeniul „pirati” nu există."`, `"Scena nu are nici clip, nici brief."`,
+  `"„use” nu e valid. Teritoriu necunoscut: marte."`, `"„use” are câmpuri necunoscute: pret."`,
+  `"„use.paid” are un tip greșit."`, and for a scene with `needs_validated_brand`
+  `"Brandul „Pariuri Exemplu” nu e validat în consola casei de discuri."` (no approved entry for that name, for every
+  song or for one) or `"Brandul „Pariuri Exemplu” e blocat în consola casei de discuri."` (blocked for every song).
 - `request`: the body to send to run the scene, unchanged, as `POST /api/match-and-render`. Send the clip as
   `preloaded` (its file name), never as `clip_path`: with a stand-in clip, `preloaded` is what keeps the clip out of
   the pin key, so the scene finds its pin.
 - `brand_validat` and `casa_de_pariuri` send the same input, so they share one pin (the account is not part of the
   key). What differs is the outcome on the commerce side: the label must have validated the brand "Pariuri Exemplu"
-  in the console for `brand_validat` to pass by itself.
+  in the console for `brand_validat` to pass by itself, and until it has, the scene is `ready: false`.
 
 Top level: `source` is `"file"` when `data/scenes.json` was used; `problems` holds file-level lines for both
 `data/scenes.json` and `data/accounts.json` (a bad scenes file falls back to the default scenes and says so here).
@@ -154,8 +173,11 @@ makes the whole file fall back to the defaults, with the reason in `problems`.
  ]}
 ```
 
-`scene_id`, `label`, `account_id` and `expect` are required; `preloaded_clip`, `brief` and `category` are optional.
-`"preloaded_clip": "@stand_in"` means the first stand-in clip in the folder. A scene whose account or clip is missing
-stays in the list with `ready: false`; a malformed file falls back to the default scenes.
+`scene_id`, `label`, `account_id` and `expect` are required; `preloaded_clip`, `brief`, `category`, `use` (an object
+or `null`, for example `{"paid": true, "territory": "worldwide"}`) and `needs_validated_brand` (`true`/`false`) are
+optional. `"preloaded_clip": "@stand_in"` means the first stand-in clip in the folder. A scene whose account or clip
+is missing, or whose `use` fails the pricing rules, stays in the list with `ready: false`; a malformed file (for
+example a `use` that is not an object) falls back to the default scenes.
 
-Nothing here writes to `data/`: pins are only looked up, never written or removed.
+Nothing here writes to `data/`: pins are only looked up, never written or removed, and the validated brands are
+only read (with no `data/sales.db` yet, no brand is validated and the file is not created).

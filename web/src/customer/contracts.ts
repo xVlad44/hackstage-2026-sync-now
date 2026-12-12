@@ -130,6 +130,8 @@ export interface Scene {
   problems: string[]
   /** The exact body for POST /api/match-and-render, as the engine built it; null on older answers. */
   request: Record<string, unknown> | null
+  /** Part of the use (paid, territory, videos…) the scene sets on the price screen; null when it sets none. */
+  use: Record<string, unknown> | null
 }
 
 async function getJson(path: string, signal?: AbortSignal): Promise<unknown> {
@@ -181,6 +183,7 @@ export async function fetchScenes(signal?: AbortSignal): Promise<Scene[]> {
         ready: s.ready !== false,
         problems: Array.isArray(s.problems) ? s.problems.filter((p): p is string => typeof p === 'string') : [],
         request: isObj(s.request) ? s.request : null,
+        use: isObj(s.use) ? s.use : null,
       }
     })
     .filter((s): s is Scene => s !== null)

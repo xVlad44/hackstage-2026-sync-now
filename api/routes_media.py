@@ -559,6 +559,10 @@ def health(request: Request) -> dict:
             seats[f"{module}.{attr}"] = {"ok": False, "error": exc.detail}
     commerce = getattr(request.app.state, "commerce", {"ok": False, "error": "not loaded"})
     seats["api.routes_commerce.router"] = commerce
+    # The routers api/main.py adds when they import (accounts, insights, detect): name -> {ok, error}. Reported
+    # only; they do not change "ok".
+    extras = {name: {"ok": bool(v.get("ok")), "error": v.get("error")}
+              for name, v in (getattr(request.app.state, "extras", None) or {}).items()}
     songs_dir = data_dir() / "songs"
     songs = len(list(songs_dir.glob("*/analysis.json"))) if songs_dir.is_dir() else 0
     clips = [p for p in clips_dir().iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS]
@@ -566,6 +570,7 @@ def health(request: Request) -> dict:
     return {
         "ok": all(s["ok"] for s in seats.values()) and bool(shutil.which("ffmpeg")),
         "seats": seats,
+        "extras": extras,
         "ffmpeg": bool(shutil.which("ffmpeg")),
         "ffprobe": bool(shutil.which("ffprobe")),
         "songs": songs,

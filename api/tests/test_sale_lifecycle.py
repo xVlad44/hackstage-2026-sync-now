@@ -131,6 +131,47 @@ def test_trail_wait_then_refuse(client):
     assert out["events"][-1]["detail"]["reason"] == "Refuzat de artist la aprobare"
 
 
+def test_refuse_with_remember_brand_blocks_it_and_says_so(client):
+    from api.commerce import controls
+    p = sale(client, name="Tutun Blocat Exemplu", category="tobacco")
+    out = decide(client, p["sale_id"], "refuse", remember=True)
+    assert kinds(out) == ["requested", "rule_applied", "waiting", "refused", "brand_blocked"]
+    blocked = out["events"][-1]
+    assert blocked["label"] == "Brand blocat pentru această piesă" and blocked["by"] == "label"
+    assert blocked["detail"]["brand"] == "Tutun Blocat Exemplu" and blocked["detail"]["scope"] == "t-new"
+    assert blocked["detail"]["text"] == "Brandul Tutun Blocat Exemplu este blocat pentru această piesă."
+    no_forbidden(json.dumps(blocked, ensure_ascii=False))
+    assert controls.brand_status("Tutun Blocat Exemplu", "t-new") == controls.BLOCKED
+    assert client.get(f"/api/sales/{p['sale_id']}").json() == out
+    # the block holds: the next request from that brand for that song is refused by the rules
+    assert sale(client, name="Tutun Blocat Exemplu", category="tobacco")["status"] == "refused"
+
+
+def test_remember_brand_is_stored_with_the_decision(client, monkeypatch):
+    """The brand and its trail step are written in the decision's own transaction: when the brand cannot be stored,
+    nothing is (no decision, no event, no licence number)."""
+    from api.commerce import controls, store
+    p = sale(client, name="Crama Atomică Exemplu", category="alcohol")
+    before = client.get(f"/api/sales/{p['sale_id']}").json()
+
+    def broken(conn, brand, status, scope=controls.SCOPE_ALL):
+        raise controls.ControlError("Scrie numele brandului.")
+
+    real = controls.write_brand
+    monkeypatch.setattr(controls, "write_brand", broken)
+    r = client.post(f"/api/sales/{p['sale_id']}/decision", json={"decision": "approve", "remember_brand": True})
+    assert r.status_code == 422 and r.json()["detail"]["error"] == "bad_request"
+    assert client.get(f"/api/sales/{p['sale_id']}").json() == before
+    assert controls.brand_status("Crama Atomică Exemplu", "t-new") is None
+    # put it back by hand: monkeypatch.undo() would also drop the fixture's SYNC_NOW_DATA (the temporary folder)
+    monkeypatch.setattr(controls, "write_brand", real)
+    out = decide(client, p["sale_id"], "approve", remember=True)
+    assert out["licence_id"].endswith("-0001")
+    assert controls.brand_status("Crama Atomică Exemplu", "t-new") == controls.APPROVED
+    assert [b["brand"] for b in controls.list_brands()] == ["Crama Atomică Exemplu"]
+    assert store.get_sale(p["sale_id"])["status"] == "draft_issued"
+
+
 def test_trail_refused_by_rules_and_validated_brand(client):
     r = sale(client, category="politics")
     assert kinds(r) == ["requested", "rule_applied", "refused"]
@@ -158,7 +199,8 @@ def test_old_rows_get_a_short_trail(client, data):
     assert kinds(got) == ["requested", "draft_issued"]
     assert all(e["detail"]["derived"] is True for e in got["events"])
     assert got["issued_at"] == auto["created_at"] and got["decided_at"] == auto["created_at"]
-    assert got["seconds_to_draft"] == 0 and got["seed"] is False and got["revoked_at"] is None
+    assert got["seconds_to_draft"] is None  # no flow_started_at: nothing to measure from
+    assert got["seed"] is False and got["revoked_at"] is None
     assert got["flow_started_at"] is None and got["lead_reasons"] == []
     w = client.get(f"/api/sales/{waiting['sale_id']}").json()
     assert kinds(w) == ["requested", "rule_applied", "waiting"]
@@ -197,7 +239,19 @@ def test_flow_started_at_ignored(client, value):
         value = iso(now - timedelta(hours=6, minutes=1))
     s = sale(client, flow_started_at=value)
     assert s["flow_started_at"] is None
-    assert s["seconds_to_draft"] == 0  # from created_at
+    assert s["issued_at"] == s["created_at"]
+    assert s["seconds_to_draft"] is None  # never measured from created_at: an automatic draft would read 0
+
+
+def test_old_row_with_a_zero_from_created_at_reads_null(client, data):
+    """Rows stored before the fix kept seconds_to_draft 0 without flow_started_at; they read as not measured."""
+    s = sale(client)
+    with sqlite3.connect(data / "sales.db") as conn:
+        stored = {k: v for k, v in s.items() if k != "events"}
+        conn.execute("UPDATE sales SET data = ? WHERE sale_id = ?",
+                     (json.dumps({**stored, "seconds_to_draft": 0}), s["sale_id"]))
+    assert client.get(f"/api/sales/{s['sale_id']}").json()["seconds_to_draft"] is None
+    assert client.get("/api/sales").json()[0]["seconds_to_draft"] is None
 
 
 def test_flow_started_at_small_clock_skew(client):
@@ -351,6 +405,11 @@ def test_quote_handoff(client):
                 "label", "breakdown", "mode", "credit_required", "credit_text", "price_source", "note"]:
         assert key in big
     assert big["amount"] > small["amount"] and big["price"]["example"] is True
+    # above the threshold: the numbers stay, the label is the hand-off text, priced is false
+    assert big["priced"] is False and big["label"] == "Fără preț pe loc: cerere pentru echipa de parteneriate"
+    assert "EUR" not in big["label"] and isinstance(big["amount"], int) and big["price"]["amount"] == big["amount"]
+    assert small["priced"] is True and small["label"].endswith(", exemplu") and "EUR" in small["label"]
+    assert quote(videos=8)["priced"] is False and quote(videos=5)["priced"] is True
     assert quote(artist_appears=True)["handoff"]["required"] is True
     assert quote(artist_appears=True)["use"]["artist_appears"] is True
     assert small["use"]["artist_appears"] is False

@@ -88,6 +88,7 @@ EVENT_KINDS: dict[str, str] = {
     "approved": "Aprobată",
     "refused": "Refuzată",
     "brand_validated": "Brand validat",
+    "brand_blocked": "Brand blocat pentru această piesă",
     "draft_issued": "Draft emis",
     "revoked": "Draft retras",
     "lead_prepared": "Pregătită pentru echipa de parteneriate",

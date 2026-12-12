@@ -228,6 +228,15 @@ parteneriate", nothing is sent to anyone). A Sale also carries `flow_started_at`
 (the decision trail). `POST /api/quote` returns `handoff: {required, reasons, note}`. `GET /api/catalogue` songs
 carry automatic `tags`. `use.videos` goes up to 50 (6 or more is a lead).
 
+After the review of 12 Dec (all additive): `seconds_to_draft` is null unless the phone sent `flow_started_at`, and
+`GET /api/insights/today` keeps drafts the label approved by hand out of the median (they are under
+`approved_by_label: {median_seconds_to_draft, measured_drafts}`). `POST /api/quote` has `priced` (false above the
+threshold: show `label`, not the amount). `POST /api/detect` has `offerable`, `rights`, `rights_label`, gives
+`offer: null` unless the song's rights are `clear`, counts only active drafts, and answers 411 without a
+Content-Length. A scene in `GET /api/scenes` has `use` (part of a SaleUse the phone sets on the price screen, or
+null) and `needs_validated_brand`. The trail has a `brand_blocked` event. `GET /api/health` reports the three
+optional routers under `extras` (name to `{ok, error}`).
+
 ## 8. Python entry points (the API calls the seats in-process)
 
 All paths go through `common/paths.py` (`data_dir()`, `to_abs()`, `to_rel()`). Functions take and return the JSON

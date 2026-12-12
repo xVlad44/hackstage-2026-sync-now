@@ -106,17 +106,30 @@ def _category_label(sale: dict) -> str:
 
 
 def seconds_to_draft(sale: dict) -> float | None:
-    """The sale's own seconds_to_draft when present; else issued_at minus flow_started_at (or created_at) when
-    both exist; else None (not measured). A negative difference is not a measurement."""
+    """Seconds from the start of the flow on the phone to the draft. Only a sale with flow_started_at is measured:
+    created_at is the moment of an automatic draft, so measuring from it would always read 0. The sale's own
+    seconds_to_draft when it is a number; else issued_at minus flow_started_at; else None (not measured). A
+    negative difference is not a measurement."""
+    start = _parse(sale.get("flow_started_at"))
+    if start is None:
+        return None
     value = sale.get("seconds_to_draft")
     if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
         return float(value)
     issued = _parse(sale.get("issued_at"))
-    start = _parse(sale.get("flow_started_at")) or _parse(sale.get("created_at"))
-    if issued is None or start is None:
+    if issued is None:
         return None
     seconds = (issued - start).total_seconds()
     return seconds if seconds >= 0 else None
+
+
+def approved_by_label(sale: dict) -> bool:
+    """The label approved it by hand in the console: its time to draft includes a person's wait."""
+    return (sale.get("decision") or {}).get("by") == "label"
+
+
+def _median(values: list[float]) -> float | None:
+    return round(statistics.median(values), 1) if values else None
 
 
 def _now_iso() -> str:
@@ -152,7 +165,8 @@ def today(include_seed: bool = False, since: datetime | None = None) -> dict:
 
     counts = {k: 0 for k in COUNTERS}
     refused_by_rules = 0
-    measured: list[float] = []
+    measured: list[float] = []   # drafts issued by the rules, from the phone's flow start
+    by_label: list[float] = []   # drafts the label approved by hand: kept out of the median
     promo: dict[str, dict] = {}
     for s in rows:
         b = _bucket(s)
@@ -162,13 +176,12 @@ def today(include_seed: bool = False, since: datetime | None = None) -> dict:
             refused_by_rules += 1
         took = seconds_to_draft(s)
         if took is not None:
-            measured.append(took)
+            (by_label if approved_by_label(s) else measured).append(took)
         if s.get("status") == "draft_issued" and (s.get("use") or {}).get("mode") == "promo":
             sid = s.get("song_id") or ""
             entry = promo.setdefault(sid, {"song_id": sid, "title": s.get("song_title") or sid, "count": 0})
             entry["count"] += 1
 
-    median = round(statistics.median(measured), 1) if measured else None
     return {
         "date": start.astimezone(now.tzinfo).date().isoformat(),
         "since": start.isoformat(),
@@ -179,8 +192,9 @@ def today(include_seed: bool = False, since: datetime | None = None) -> dict:
         "refused_by_rules": refused_by_rules,
         "revoked": counts["revoked"],
         "leads": counts["lead"],
-        "median_seconds_to_draft": median,
+        "median_seconds_to_draft": _median(measured),
         "measured_drafts": len(measured),
+        "approved_by_label": {"median_seconds_to_draft": _median(by_label), "measured_drafts": len(by_label)},
         "launch_offer_drafts": sorted(promo.values(), key=lambda e: (-e["count"], e["song_id"])),
         "last_request_at": max((s.get("created_at") for s in rows if s.get("created_at")), default=None),
         "generated_at": _now_iso(),

@@ -573,6 +573,15 @@ def test_health(client, seats):
     assert h["web_dist"] is False
 
 
+def test_health_reports_the_extra_routers(client, monkeypatch):
+    h = client.get("/api/health").json()
+    assert set(h["extras"]) == {"routes_account", "routes_insights", "routes_detect"}
+    assert all(v == {"ok": True, "error": None} for v in h["extras"].values())
+    monkeypatch.setitem(app.state.extras, "routes_detect", {"ok": False, "error": "ImportError: scipy"})
+    h = client.get("/api/health").json()
+    assert h["extras"]["routes_detect"] == {"ok": False, "error": "ImportError: scipy"}
+
+
 def test_health_reports_missing_seat(client, monkeypatch):
     monkeypatch.setitem(sys.modules, "sync.render", None)
     h = client.get("/api/health").json()

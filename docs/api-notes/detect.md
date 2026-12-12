@@ -1,8 +1,9 @@
 # Detect: which of our songs is in this file
 
 The label drops a video or audio file into its console. The laptop compares the file's sound with the songs under
-`data/songs` and answers which song it is, which seconds of the song, and whether a draft licence exists for that
-song. When there is none, the console can offer the song at the example price.
+`data/songs` and answers which song it is, which seconds of the song, and whether an active draft licence exists for
+that song. When there is none and the song is on offer (in the catalogue, rights verified), the console can offer it
+at the example price; otherwise `rights_label` says why not.
 
 Only the uploaded file is checked. It is saved under `data/detect/` while it is compared and deleted right after.
 Nothing leaves the laptop. Every response carries `"note": "Verificăm doar fișierul încărcat."`: show it next to
@@ -11,11 +12,15 @@ the result.
 Code: `api/routes_detect.py` (router `router`, mounted by the lead in `api/main.py`), `songbrain/fingerprint.py`,
 `tools/build_fingerprints.py`. Tests: `songbrain/tests/test_fingerprint.py`, `api/tests/test_routes_detect.py`.
 
+`GET /api/health` reports whether this router loaded, with the other routers `api/main.py` adds:
+`"extras": {"routes_account": {"ok": true, "error": null}, "routes_insights": {...}, "routes_detect": {...}}`. A
+router that failed to import shows `"ok": false` and the error; it does not change the top-level `ok`.
+
 ## Endpoints
 
 | Method and path | What it does |
 |---|---|
-| `POST /api/detect` | One file in the multipart field `file` (video or audio, up to 200 MB). Answers in well under a second once the index is in memory |
+| `POST /api/detect` | One file in the multipart field `file` (video or audio, up to 200 MB, with a `Content-Length`: a browser's `fetch` with `FormData` always sends one). Answers in well under a second once the index is in memory |
 | `GET /api/detect/status` | How many songs are indexed, when, and whether a build is running. Never builds |
 | `POST /api/detect/rebuild` | Refresh the index. Starts in the background and answers at once; poll the status. `?wait=true` waits for it, `?force=true` redoes every song |
 
@@ -60,6 +65,9 @@ curl -F "file=@reclama.mp4" http://127.0.0.1:8000/api/detect
   "drafts_checked": true,
   "offer": {"song_id": "piesa-doi", "customer_kind": "local_brand", "total": 170, "currency": "EUR",
             "example": true, "label": "170 EUR, exemplu"},
+  "offerable": true,
+  "rights": "clear",
+  "rights_label": "Drepturi verificate",
   "note": "Verificăm doar fișierul încărcat.",
   "clip_seconds": 12.03,
   "songs_indexed": 3,
@@ -69,8 +77,24 @@ curl -F "file=@reclama.mp4" http://127.0.0.1:8000/api/detect
 
 ### Found, no draft yet (200)
 
-Same shape, with `"drafts": []`, `"has_draft": false`. `offer` is filled: the console can offer the song at that
-example price.
+Same shape, with `"drafts": []`, `"has_draft": false`. When `offerable` is true, `offer` is filled: the console can
+offer the song at that example price.
+
+### Found, but not on offer (200)
+
+Same shape, with `"offer": null`, `"offerable": false`, and `rights` / `rights_label` saying why:
+
+```json
+{"offer": null, "offerable": false, "rights": "to_check", "rights_label": "Drepturi de verificat"}
+```
+
+| `rights` | `rights_label` | Meaning |
+|---|---|---|
+| `clear` | Drepturi verificate | On offer (`offerable: true`) |
+| `to_check` | Drepturi de verificat | The label still has to check the song's rights |
+| `excluded` | Exclusă din ofertă | The label keeps the song out of the offer |
+| `not_in_catalogue` | Nu este în catalogul casei de discuri | The song is indexed (its master is under `data/songs`) but not in `catalogue.json` |
+| `unknown` | Drepturi neverificate: catalogul nu a putut fi citit | The catalogue could not be read; say the rights could not be checked |
 
 ### Not one of our songs (200)
 
@@ -87,6 +111,9 @@ example price.
   "has_draft": false,
   "drafts_checked": true,
   "offer": null,
+  "offerable": false,
+  "rights": null,
+  "rights_label": null,
   "note": "Verificăm doar fișierul încărcat.",
   "clip_seconds": 12.03,
   "songs_indexed": 3,
@@ -108,10 +135,13 @@ example price.
 | `offset_s` | The second of the song that plays at second 0 of the file (can be negative when the music starts later) |
 | `hits` | Landmarks of the file that agree with this song at this offset |
 | `confidence` | 0..1. `found` is true exactly when the best song's confidence is 0.5 or more |
-| `drafts` | Issued drafts (status `draft_issued`) for the found song, newest first |
+| `drafts` | Active drafts for the found song, newest first: status `draft_issued` and term not over (the licence status `active`, as `GET /api/licences/{id}/status` says). Withdrawn and expired drafts are left out |
 | `has_draft` | `drafts` is not empty |
 | `drafts_checked` | `false` when the sales could not be read: then do not say "no draft", say the drafts could not be checked |
-| `offer` | Example price for a local brand on the default use, or `null` when not found or when pricing failed. `total` is whole EUR; always show it with "exemplu" (`label` already says it) |
+| `offer` | Example price for a local brand on the default use, or `null` when not found, when the song is not on offer (`offerable: false`), or when pricing failed. `total` is whole EUR; always show it with "exemplu" (`label` already says it) |
+| `offerable` | The found song is in the catalogue and its rights are `clear`. `false` when nothing was found |
+| `rights` | The found song's rights state (table above); `null` when nothing was found |
+| `rights_label` | Romanian label for `rights`, ready to show next to "no offer"; `null` when nothing was found |
 | `note` | Show it with every result |
 | `clip_seconds` | Length of the file's sound that was compared (only the first 10 minutes of a file are compared) |
 | `elapsed_s` | Seconds the comparison took |
@@ -126,10 +156,16 @@ Every error body is `{"detail": <Romanian text for the console>, "code": <stable
 | 422 | `silent` | În fișier nu se aude nimic: pista de sunet este liniște. |
 | 422 | `too_short` | Sunetul din fișier are 2,0 secunde. Avem nevoie de cel puțin 3 secunde. |
 | 422 | `unreadable` | Fișierul nu poate fi citit ca video sau audio. |
+| 422 | `unreadable` | Fișierul nu a putut fi citit la timp. Încearcă un fișier mai mic. (ffprobe took over 30 s) |
+| 422 | `unreadable` | Sunetul din fișier nu a putut fi decodat la timp. Încearcă un fișier mai scurt. (ffmpeg took over 300 s) |
 | 422 | `empty` | Fișierul încărcat este gol. |
 | 422 | `no_file` | Trimite fișierul în câmpul „file”. |
+| 411 | `length_required` | Cererea nu spune cât de mare este fișierul (lipsește Content-Length). Trimite fișierul dintr-un formular obișnuit. |
 | 413 | `too_large` | Fișierul este mai mare de 200 MB. |
 | 503 | `no_ffmpeg` | Lipsește ffmpeg pe acest calculator. |
+
+The 411 and the 413 by length are answered before the body is read: a request without a `Content-Length` (or with
+one that is not a whole number) is refused, so the 200 MB cap never needs the whole body first.
 
 Example:
 

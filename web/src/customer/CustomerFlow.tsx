@@ -367,7 +367,10 @@ export default function CustomerFlow() {
       }
       const sc = scene
       const who = list.find((a) => a.account_id === sc.account_id) ?? accountFromScene(sc) ?? usual
-      chooseAccount(who, true)
+      // A scene's account is for that run only: the next start goes back to the account the presenter chose.
+      chooseAccount(who, false)
+      // A scene may set part of the use (a paid, worldwide campaign): the price screen opens with it.
+      if (sc.use) setUse((u) => ({ ...u, ...(sc.use as Partial<SaleUse>) }))
       setSceneLoading(false)
       void start(sceneSource(sc, who), who)
     })()

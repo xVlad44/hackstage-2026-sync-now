@@ -3,7 +3,7 @@ and its QR. `main.py` includes `router` (no prefix)."""
 from __future__ import annotations
 
 import io
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -150,6 +150,7 @@ def decide_sale(sale_id: str, body: DecisionIn) -> dict:
                                          "message": f"Decizie necunoscută: {body.decision}. Decizii: approve, refuse."})
     approve = body.decision == "approve"
     try:
+        # With remember_brand the brand is stored in the same transaction as the decision and its trail step.
         sale = store.decide_sale(sale_id, approve, remember_brand=body.remember_brand)
     except store.SaleNotFound:
         raise HTTPException(404, detail={"error": "unknown_sale",
@@ -158,9 +159,8 @@ def decide_sale(sale_id: str, body: DecisionIn) -> dict:
         raise HTTPException(409, detail={"error": "not_waiting",
                                          "message": f"Cererea {sale_id} nu așteaptă o decizie "
                                                     f"(stare: {labels.STATUSES.get(str(err), str(err))})."}) from None
-    if body.remember_brand:
-        controls.set_brand(sale["customer_name"], controls.APPROVED if approve else controls.BLOCKED,
-                           scope=sale["song_id"])
+    except controls.ControlError as err:
+        raise _bad(err) from None
     return store.with_events(sale)
 
 
@@ -256,17 +256,6 @@ def _date_ro(d: datetime) -> str:
     return f"{d.day} {labels.MONTHS_RO[d.month - 1]} {d.year}"
 
 
-def _add_months(d: datetime, months: int) -> datetime:
-    y, m = divmod(d.month - 1 + months, 12)
-    year, month = d.year + y, m + 1
-    for day in (d.day, 30, 29, 28):
-        try:
-            return d.replace(year=year, month=month, day=day)
-        except ValueError:
-            continue
-    return d + timedelta(days=30 * months)
-
-
 def _pct(share: float) -> str:
     text = f"{share * 100:.1f}".rstrip("0").rstrip(".")
     return text.replace(".", ",") + "%"
@@ -286,29 +275,9 @@ def _how_issued(sale: dict, category_label: str) -> str:
     return f"Cum a fost emis: automat, categoria {category_label.lower()} este pe „Automat” la această piesă."
 
 
-def _term(sale: dict) -> tuple[datetime, datetime]:
-    """The draft's term: from its issue (the label's approval, else the request) for the months of the use."""
-    issued_at = sale.get("issued_at")
-    if not issued_at:
-        decision = sale.get("decision") or {}
-        issued_at = decision["at"] if decision.get("by") == "label" and decision.get("at") else sale["created_at"]
-    start = datetime.fromisoformat(issued_at.replace("Z", "+00:00"))
-    return start, _add_months(start, int(sale["use"]["months"]))
-
-
-def _licence_status(sale: dict, now: datetime | None = None) -> dict:
-    """{licence_id, status: active | revoked | expired, label, term_start, term_end, checked_at}."""
-    now = now or datetime.now(timezone.utc)
-    start, end = _term(sale)
-    if sale["status"] == "revoked":
-        status = "revoked"
-        label = (labels.LICENCE_REVOKED_BY_ARTIST if sale.get("revoked_by") == "artist"
-                 else labels.LICENCE_STATUSES["revoked"])
-    else:
-        status = "expired" if now > end else "active"
-        label = labels.LICENCE_STATUSES[status]
-    return {"licence_id": sale["licence_id"], "status": status, "label": label, "term_start": store._iso(start),
-            "term_end": store._iso(end), "checked_at": store._iso(now)}
+# The draft's term and status live in the store, so /api/detect can tell an active draft from an expired one.
+_term = store.licence_term
+_licence_status = store.licence_status
 
 
 def _licence_context(sale: dict, request: Request) -> dict[str, Any]:

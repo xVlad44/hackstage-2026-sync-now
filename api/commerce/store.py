@@ -6,7 +6,7 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from common.paths import data_dir
@@ -145,11 +145,50 @@ def _seconds_between(start: str | None, end: str | None) -> int | None:
 
 
 def seconds_to_draft(sale: dict) -> int | None:
-    """issued_at minus flow_started_at (or created_at when the phone sent none), whole seconds; None when no draft
-    was issued."""
-    if not sale.get("issued_at"):
+    """issued_at minus flow_started_at, whole seconds, never negative. None when no draft was issued or the phone
+    sent no usable flow_started_at: created_at is the moment of an automatic draft, so measuring from it would
+    always read 0."""
+    if not sale.get("issued_at") or not sale.get("flow_started_at"):
         return None
-    return _seconds_between(sale.get("flow_started_at") or sale.get("created_at"), sale["issued_at"])
+    return _seconds_between(sale["flow_started_at"], sale["issued_at"])
+
+
+# ---------- the draft's term and status ----------
+
+def add_months(d: datetime, months: int) -> datetime:
+    y, m = divmod(d.month - 1 + months, 12)
+    year, month = d.year + y, m + 1
+    for day in (d.day, 30, 29, 28):
+        try:
+            return d.replace(year=year, month=month, day=day)
+        except ValueError:
+            continue
+    return d + timedelta(days=30 * months)
+
+
+def licence_term(sale: dict) -> tuple[datetime, datetime]:
+    """The draft's term: from its issue (the label's approval, else the request) for the months of the use."""
+    issued_at = sale.get("issued_at")
+    if not issued_at:
+        decision = sale.get("decision") or {}
+        issued_at = decision["at"] if decision.get("by") == "label" and decision.get("at") else sale["created_at"]
+    start = datetime.fromisoformat(issued_at.replace("Z", "+00:00"))
+    return start, add_months(start, int(sale["use"]["months"]))
+
+
+def licence_status(sale: dict, now: datetime | None = None) -> dict:
+    """{licence_id, status: active | revoked | expired, label, term_start, term_end, checked_at}."""
+    now = now or datetime.now(timezone.utc)
+    start, end = licence_term(sale)
+    if sale["status"] == "revoked":
+        status = "revoked"
+        label = (labels.LICENCE_REVOKED_BY_ARTIST if sale.get("revoked_by") == "artist"
+                 else labels.LICENCE_STATUSES["revoked"])
+    else:
+        status = "expired" if now > end else "active"
+        label = labels.LICENCE_STATUSES[status]
+    return {"licence_id": sale["licence_id"], "status": status, "label": label, "term_start": _iso(start),
+            "term_end": _iso(end), "checked_at": _iso(now)}
 
 
 # ---------- the decision trail ----------
@@ -409,7 +448,8 @@ def _load(data: str) -> dict:
             sale["decided_at"] = d.get("at") or sale["created_at"]
         else:
             sale["decided_at"] = None
-    if "seconds_to_draft" not in sale:
+    if "seconds_to_draft" not in sale or not sale.get("flow_started_at"):
+        # Rows stored before 12 Dec 17:00 without flow_started_at kept a 0 measured from created_at: not a time.
         sale["seconds_to_draft"] = seconds_to_draft(sale)
     return sale
 
@@ -438,8 +478,10 @@ def get_by_licence(licence_id: str) -> dict | None:
 
 def decide_sale(sale_id: str, approve: bool, remember_brand: bool = False) -> dict:
     """The console's decision on a waiting sale. Approving issues the next draft number; refusing stores the
-    reason. `remember_brand` only adds the brand step to the trail (the route stores the brand). Raises
-    SaleNotFound or NotWaiting."""
+    reason. With `remember_brand` the brand is validated (approve) or blocked (refuse) for this song in the same
+    transaction, and its step joins the trail only once the brand is stored. Raises SaleNotFound, NotWaiting or
+    controls.ControlError (a brand name that cannot be stored; nothing is written then)."""
+    from . import controls  # controls imports this module
     now = _now()
     with _connect(write=True) as conn:
         row = conn.execute("SELECT data FROM sales WHERE sale_id = ?", (sale_id,)).fetchone()
@@ -471,6 +513,9 @@ def decide_sale(sale_id: str, approve: bool, remember_brand: bool = False) -> di
         sale["seconds_to_draft"] = seconds_to_draft(sale)
         conn.execute("UPDATE sales SET licence_id = ?, status = ?, data = ? WHERE sale_id = ?",
                      (licence_id, status, json.dumps(sale, ensure_ascii=False), sale_id))
+        if remember_brand:  # stored before its event is written; a failure rolls the whole decision back
+            controls.write_brand(conn, sale["customer_name"], controls.APPROVED if approve else controls.BLOCKED,
+                                 scope=sale["song_id"])
         if approve:
             events = [_event("approved", now, "label", rule=rule, remember_brand=remember_brand,
                              text="Aprobată în consola casei de discuri.")]
@@ -482,6 +527,10 @@ def decide_sale(sale_id: str, approve: bool, remember_brand: bool = False) -> di
         else:
             events = [_event("refused", now, "label", rule=rule, reason=reason, remember_brand=remember_brand,
                              text=reason)]
+            if remember_brand:
+                events.append(_event("brand_blocked", now, "label", brand=sale["customer_name"],
+                                     scope=sale["song_id"],
+                                     text=f"Brandul {sale['customer_name']} este blocat pentru această piesă."))
         _write_events(conn, sale_id, events)
     return sale
 
