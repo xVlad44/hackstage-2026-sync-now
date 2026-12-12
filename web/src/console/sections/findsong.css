@@ -1,0 +1,615 @@
+/* "Ce piesă e în acest clip?" Only DESIGN.md tokens. The section is the one glass surface (cn-section in glass.css);
+   nothing inside it is a glass card, only glass pills (cn-btn, cn-tag). Motion: transform and opacity only, and
+   theme.css stops all of it under prefers-reduced-motion. Rules that override a shared class start with .fs. */
+
+/* ---------- layout: drop zone left, answer right; stacked when the section is narrow ---------- */
+
+.fs-wrap {
+  container-type: inline-size;
+  container-name: fs;
+  min-width: 0;
+}
+
+.fs-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.fs-in {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fs-out {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+@container fs (min-width: 760px) {
+  .fs-body {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: 32px;
+  }
+
+  .fs-out {
+    padding-top: 0;
+    padding-left: 32px;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+}
+
+/* ---------- the drop zone: a button you can also drop a file on ---------- */
+
+.fs-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 220px;
+  margin: 0;
+  padding: 28px 20px;
+  border: 1.5px dashed var(--muted);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: center;
+  transition: transform 0.55s var(--spring);
+}
+
+.fs-drop:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--a);
+}
+
+.fs-drop:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.fs-drop:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.fs-drop.is-over {
+  border-style: solid;
+  border-color: var(--a);
+  background: var(--panel);
+  transform: scale(1.01);
+}
+
+.fs-drop:disabled {
+  color: var(--muted);
+}
+
+.fs-drop__icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  background: var(--panel);
+  color: var(--a);
+  transition: transform 0.55s var(--spring);
+}
+
+.fs-drop:hover:not(:disabled) .fs-drop__icon,
+.fs-drop.is-over .fs-drop__icon {
+  transform: translateY(-3px);
+}
+
+.fs-drop:disabled .fs-drop__icon {
+  color: var(--muted);
+}
+
+.fs-drop__title {
+  max-width: 34ch;
+  font: 600 18px/1.3 var(--body);
+  overflow-wrap: anywhere;
+}
+
+.fs-drop:disabled .fs-drop__title {
+  color: var(--ink);
+}
+
+.fs-drop__sub {
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.fs-drop__limits {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.fs-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.fs-mock,
+.fs-index {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.fs-mock {
+  font-size: 14px;
+}
+
+/* ---------- the index line and its quiet action ---------- */
+
+.fs-index {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.fs-index__text {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.fs .fs-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+/* ---------- a busy dot that sends out a ring (transform and opacity) ---------- */
+
+.fs-busy {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--a);
+}
+
+.fs-busy::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--a);
+  border-radius: inherit;
+  opacity: 0;
+  animation: fs-ring 1.4s var(--ease-out) infinite;
+}
+
+.fs-drop__icon .fs-busy {
+  width: 10px;
+  height: 10px;
+}
+
+/* ---------- the answer column: things pop in one after another ---------- */
+
+.fs-pop > * {
+  animation: sn-pop 0.6s var(--spring) backwards;
+}
+
+.fs-pop > :nth-child(2) {
+  animation-delay: 0.06s;
+}
+.fs-pop > :nth-child(3) {
+  animation-delay: 0.12s;
+}
+.fs-pop > :nth-child(4) {
+  animation-delay: 0.18s;
+}
+.fs-pop > :nth-child(5) {
+  animation-delay: 0.24s;
+}
+.fs-pop > :nth-child(n + 6) {
+  animation-delay: 0.3s;
+}
+
+.fs-empty,
+.fs-work,
+.fs-found,
+.fs-none,
+.fs-err,
+.fs-na {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fs-found > *,
+.fs-empty > * {
+  align-self: stretch;
+}
+
+.fs-file {
+  font-size: 14px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* idle: what you will learn */
+
+.fs .fs-empty .cn-label {
+  margin: 0;
+}
+
+.fs-expect {
+  display: grid;
+  margin: 0;
+}
+
+.fs-expect > div {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.fs-expect > div:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.fs-expect dt {
+  font-weight: 600;
+}
+
+.fs-expect dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* working */
+
+.fs-work__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font: 600 18px/1.3 var(--body);
+}
+
+.fs .fs-bar {
+  position: relative;
+  align-self: stretch;
+  height: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+}
+
+.fs .fs-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+/* comparing: a segment runs along the bar; still and centred when motion is off */
+.fs .fs-bar.fs-bar--busy > span {
+  width: 40%;
+  transform: translateX(75%);
+  animation: fs-slide 1.6s ease-in-out infinite;
+}
+
+/* found */
+
+.fs-found__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.fs .fs-found__top .cn-label {
+  margin: 0;
+}
+
+.fs .fs-sure {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fs .fs-sure--high .cn-dot {
+  background: var(--ok);
+}
+
+.fs .fs-sure--mid .cn-dot {
+  background: transparent;
+  border: 2px solid var(--ink);
+}
+
+.fs .fs-sure--low .cn-dot {
+  background: transparent;
+  border: 2px solid var(--muted);
+}
+
+.fs-song {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fs .fs-title {
+  margin: 0;
+  font: 700 30px/1.1 var(--display);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.fs-artist {
+  font-size: 17px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.fs-other {
+  padding: 8px 0 8px 12px;
+  border-left: 2px solid var(--a);
+  font-size: 14px;
+}
+
+.fs-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px 24px;
+  margin: 4px 0 0;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.fs-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fs-fact dt {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.fs-fact dd {
+  margin: 0;
+}
+
+.fs-span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+
+.fs-w {
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.fs-t {
+  font: 700 28px/1.15 var(--display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.fs-fact:not(.fs-fact--main) .fs-t {
+  font-size: 20px;
+}
+
+/* drafts, or none and the offer */
+
+.fs-drafts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fs .fs-h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font: 600 16px/1.35 var(--body);
+}
+
+.fs-nodraft,
+.fs-none__title,
+.fs-err__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.fs-none__title,
+.fs-err__title {
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.fs .fs-dot--open {
+  background: transparent;
+  border: 2px solid var(--muted);
+}
+
+.fs .fs-dot--draft {
+  background: var(--ink);
+}
+
+.fs .fs-dot--err {
+  background: var(--a);
+}
+
+.fs-draftlist {
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fs-draft {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 16px;
+  padding: 2px 0;
+  border-top: 1px solid var(--line);
+}
+
+.fs-draft:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.fs-draft__who {
+  overflow-wrap: anywhere;
+}
+
+.fs-draft__id {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+  overflow-wrap: anywhere;
+}
+
+.fs-draft__when {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.fs .fs-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: auto;
+  min-height: var(--touch);
+  padding: 0 22px;
+  border: 1px solid transparent;
+  font: 600 15px/1.2 var(--body);
+}
+
+.fs-offer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: stretch;
+  gap: 8px;
+  padding: 18px 20px;
+  border: 1px solid var(--a);
+  border-radius: var(--radius);
+  animation: sn-pop 0.6s var(--spring) backwards;
+}
+
+.fs-offer .fs-h4:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+}
+
+.fs-offer__song {
+  overflow-wrap: anywhere;
+}
+
+.fs-offer__price {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.fs-amount {
+  font: 700 34px/1.05 var(--display);
+  letter-spacing: -0.01em;
+}
+
+.fs .fs-linkbtn {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 4px;
+  text-decoration: none;
+}
+
+/* ---------- narrow: the phone at 390 ---------- */
+
+@container fs (max-width: 520px) {
+  .fs-drop {
+    min-height: 176px;
+    padding: 22px 16px;
+  }
+
+  .fs .fs-title {
+    font-size: 24px;
+  }
+
+  .fs-t {
+    font-size: 24px;
+  }
+
+  .fs-amount {
+    font-size: 30px;
+  }
+
+  .fs-expect > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fs-draft {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 8px 0 0;
+  }
+
+  .fs-draft__who {
+    grid-column: 1 / -1;
+  }
+
+  .fs .fs-primary {
+    width: 100%;
+  }
+}
+
+/* ---------- keyframes ---------- */
+
+@keyframes fs-ring {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(3);
+  }
+}
+
+@keyframes fs-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}

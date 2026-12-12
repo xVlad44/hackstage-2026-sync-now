@@ -46,18 +46,22 @@ const PRELOADED = [
 
 const OPTIONS = {
   customer_kinds: [
+    { value: 'local_brand', label: 'Brand local' },
     { value: 'festival_sponsor', label: 'Sponsor de festival' },
-    { value: 'creator_brand_deal', label: 'Creator cu o marcă' },
+    { value: 'creator_brand_deal', label: 'Creator cu un brand' },
     { value: 'agency', label: 'Agenție' },
   ],
   categories: [
     { value: 'coffee', label: 'Cafea' },
     { value: 'food', label: 'Mâncare și restaurante' },
+    { value: 'soft_drinks', label: 'Băuturi răcoritoare' },
+    { value: 'energy_drinks', label: 'Băuturi energizante' },
     { value: 'fashion', label: 'Modă' },
     { value: 'beauty', label: 'Cosmetice' },
     { value: 'tech', label: 'Tehnologie' },
     { value: 'alcohol', label: 'Alcool' },
     { value: 'betting', label: 'Pariuri și jocuri de noroc' },
+    { value: 'other', label: 'Alt domeniu' },
   ],
   platforms: [
     { value: 'tiktok', label: 'TikTok' },
@@ -71,6 +75,55 @@ const OPTIONS = {
   ],
   months: [1, 3, 6, 12],
   defaults: { platforms: ['tiktok', 'instagram'], paid: false, territory: 'RO', videos: 1, months: 12 },
+}
+
+/** The industry the mock "detects": from the words first, else from the pre-loaded clip, else an unsure guess for a
+ *  filmed clip (so the results screen has to ask). Shapes as in CONTRACTS.md section 4. */
+const DETECT_WORDS: { words: RegExp; id: string; label: string }[] = [
+  { words: /cafe|espresso/i, id: 'coffee', label: 'Cafea' },
+  { words: /suc|doz[ăa]|răcoritoare|racoritoare|limonad/i, id: 'soft_drinks', label: 'Băuturi răcoritoare' },
+  { words: /pariu|cote|derby/i, id: 'betting', label: 'Pariuri și jocuri de noroc' },
+  { words: /pantof|haine|rochi|mod[ăa]/i, id: 'fashion', label: 'Modă' },
+]
+
+const DETECT_CLIP: Record<string, { id: string; label: string; why: string }> = {
+  'pre-cana': { id: 'coffee', label: 'Cafea', why: 'o cană albă pe o masă de lemn' },
+  'pre-sticla': { id: 'soft_drinks', label: 'Băuturi răcoritoare', why: 'o sticlă de suc pe un raft' },
+  'pre-pantof': { id: 'fashion', label: 'Modă', why: 'un pantof sport filmat de aproape' },
+}
+
+function mockDetect(brief: string, preloaded: string | null | undefined, sent: string | null | undefined) {
+  const fromWords = brief ? DETECT_WORDS.find((d) => d.words.test(brief)) : undefined
+  const fromClip = preloaded ? DETECT_CLIP[preloaded] : undefined
+  const detected = fromWords
+    ? { id: fromWords.id, label: fromWords.label, source: 'words', confidence: 0.7, why: `brief-ul spune „${brief.slice(0, 40)}”` }
+    : fromClip
+      ? { id: fromClip.id, label: fromClip.label, source: 'model', confidence: 0.82, why: fromClip.why }
+      : !preloaded
+        ? { id: 'soft_drinks', label: 'Băuturi răcoritoare', source: 'model', confidence: 0.45, why: 'un obiect pe masă, greu de recunoscut' }
+        : { id: null, label: null, source: null, confidence: null, why: null }
+  // docs/api-notes/match-category.md: category_used is never null ("other" as the last resort); suggestions only
+  // when the customer is asked, the detected industry first.
+  const needed = !sent && (detected.id === null || (detected.confidence ?? 0) < 0.6)
+  const others = [
+    { id: 'soft_drinks', label: 'Băuturi răcoritoare' },
+    { id: 'energy_drinks', label: 'Băuturi energizante' },
+    { id: 'food', label: 'Mâncare și restaurante' },
+  ]
+  const first = detected.id && detected.label ? [{ id: detected.id, label: detected.label }] : []
+  return {
+    detected_category: detected,
+    category_used: sent || detected.id || 'other',
+    category_conflict: null,
+    category_confirm: {
+      needed,
+      reason: needed ? (detected.id === null ? 'no_signal' : 'low_confidence') : null,
+      suggestions: needed ? [...first, ...others.filter((o) => o.id !== detected.id)].slice(0, 3) : [],
+    },
+    picked_by: 'model',
+    picked_by_label: 'Ales de model',
+    pinned: false,
+  }
 }
 
 /** Timings in ms. Tests shrink them through `setMockSpeed`. */
@@ -264,6 +317,7 @@ export async function mockFetch(input: string, init?: RequestInit): Promise<Resp
       songIds: candidates.map((c) => c.song_id),
     })
     return json({
+      ...mockDetect(brief, req.preloaded, req.category),
       explain_id,
       candidates: candidates.map((c, i) => {
         jobSeq++
@@ -355,7 +409,14 @@ export async function mockFetch(input: string, init?: RequestInit): Promise<Resp
     const refused = song.rules.refused_categories.includes(req.category)
     const q = quoteFor(req.customer_kind, req.use)
     saleSeq++
+    const now = new Date()
+    const started = typeof req.flow_started_at === 'string' ? Date.parse(req.flow_started_at) : NaN
+    const from = Number.isFinite(started) && started <= now.getTime() ? started : now.getTime()
     const sale: Sale = {
+      flow_started_at: Number.isFinite(started) ? new Date(started).toISOString() : null,
+      issued_at: refused ? null : now.toISOString(),
+      seconds_to_draft: refused ? null : Math.round((now.getTime() - from) / 1000),
+      status_label: refused ? 'Refuzat' : 'Draft emis',
       sale_id: `s_${String(saleSeq).padStart(3, '0')}`,
       licence_id: refused ? null : `SN-2026-${String(saleSeq).padStart(4, '0')}`,
       created_at: new Date().toISOString(),

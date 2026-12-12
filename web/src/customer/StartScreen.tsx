@@ -1,35 +1,44 @@
-import { useState, type ChangeEvent, type MouseEvent } from 'react'
-import type { Options } from '../api'
-import { MAX_UPLOAD_BYTES } from './model'
-import { ChipChoice, Notice } from './ui'
+// The first screen: the demo account the phone opens as, an optional line about the product, and the camera.
+// Who the customer is comes from the account; what they promote is worked out by the engine from the clip and the
+// words, so the screen asks for neither.
+
+import { useId, useRef, useState, type ChangeEvent } from 'react'
+import type { Account } from './contracts'
+import { MAX_UPLOAD_BYTES, initialsOf, type AccountsState } from './model'
+import { CheckIcon, Notice } from './ui'
+
+const MAX_WORDS = 140
 
 export default function StartScreen({
-  options,
-  kind,
-  category,
-  onKind,
-  onCategory,
+  account,
+  accounts,
+  onAccount,
+  onRetryAccounts,
+  words,
+  onWords,
+  notice,
   onFile,
-  onBrief,
+  onPreloaded,
 }: {
-  options: Options
-  kind: string | null
-  category: string | null
-  onKind: (v: string) => void
-  onCategory: (v: string) => void
+  /** The account in force; null only while the first answer is on its way. */
+  account: Account | null
+  accounts: AccountsState
+  onAccount: (a: Account) => void
+  onRetryAccounts: () => void
+  words: string
+  onWords: (v: string) => void
+  /** A short line from the flow, e.g. a scene that could not start. */
+  notice: string | null
   onFile: (file: File) => void
-  onBrief: () => void
+  onPreloaded: () => void
 }) {
   const [error, setError] = useState<string | null>(null)
-  const ready = Boolean(kind && category)
-  const missing = !kind && !category ? 'cine ești și ce promovezi' : !kind ? 'cine ești' : 'ce promovezi'
-
-  const guard = (e: MouseEvent) => {
-    if (!ready) {
-      e.preventDefault()
-      setError(`Alege mai întâi ${missing}.`)
-    }
-  }
+  const [switching, setSwitching] = useState(false)
+  const switchRef = useRef<HTMLButtonElement>(null)
+  const headId = useId()
+  const listId = useId()
+  const wordsId = useId()
+  const helpId = useId()
 
   const picked = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -51,6 +60,12 @@ export default function StartScreen({
     onFile(file)
   }
 
+  const choose = (a: Account) => {
+    onAccount(a)
+    setSwitching(false)
+    switchRef.current?.focus({ preventScroll: true })
+  }
+
   return (
     <main className="screen">
       <header className="intro">
@@ -61,10 +76,10 @@ export default function StartScreen({
         </p>
         <ol className="how">
           <li>
-            <span className="how-n num">1</span>Filmezi 10 secunde sau scrii un brief
+            <span className="how-n num">1</span>Filmezi 10 secunde, cu câteva cuvinte dacă vrei
           </li>
           <li>
-            <span className="how-n num">2</span>Alegem piesa din catalog și o tăiem pe frază
+            <span className="how-n num">2</span>Recunoaștem ce promovezi și alegem piesa din catalog
           </li>
           <li>
             <span className="how-n num">3</span>Primești montajul pe bătăi și licența draft
@@ -73,55 +88,124 @@ export default function StartScreen({
       </header>
 
       <div className="pane">
-        <ChipChoice
-          legend="Cine ești"
-          name="kind"
-          options={options.customer_kinds}
-          value={kind}
-          onChange={(v) => {
-            onKind(v)
-            setError(null)
-          }}
-        />
-        <ChipChoice
-          legend="Ce promovezi"
-          name="category"
-          options={options.categories}
-          value={category}
-          onChange={(v) => {
-            onCategory(v)
-            setError(null)
-          }}
-        />
+        {notice && <Notice tone="accent" title={notice} />}
+
+        <section className="panel account" aria-labelledby={headId} aria-busy={account === null}>
+          <div className="account-head">
+            <p className="label" id={headId}>
+              Contul tău
+            </p>
+            <button
+              ref={switchRef}
+              type="button"
+              className="btn btn-quiet account-switch"
+              aria-expanded={switching}
+              aria-controls={switching ? listId : undefined}
+              onClick={() => setSwitching((v) => !v)}
+            >
+              {switching ? 'Închide lista' : 'Schimbă contul'}
+            </button>
+          </div>
+          {account ? (
+            <div className="account-who">
+              <span className="account-mark" aria-hidden="true">
+                {initialsOf(account.name)}
+              </span>
+              <span className="account-text">
+                <span className="account-name">{account.name}</span>
+                <span className="label">
+                  {account.kind_label} · Cont demonstrativ
+                </span>
+              </span>
+            </div>
+          ) : (
+            <p className="label" role="status">
+              Deschidem contul demonstrativ
+            </p>
+          )}
+        </section>
+
+        {switching && (
+          <fieldset className="field" id={listId}>
+            <legend className="label">Alege contul</legend>
+            <p className="label">Conturi demonstrative, fără parolă.</p>
+            {accounts.state === 'loading' && (
+              <p className="label" role="status">
+                Încărcăm conturile demonstrative
+              </p>
+            )}
+            {accounts.state === 'error' && (
+              <Notice tone="accent" title="Nu am putut încărca toate conturile.">
+                <p className="label">
+                  Lucrăm cu contul de rezervă.{accounts.error ? ` ${accounts.error}` : ''}
+                </p>
+                <button type="button" className="btn btn-quiet account-retry" onClick={onRetryAccounts}>
+                  Încearcă din nou
+                </button>
+              </Notice>
+            )}
+            {accounts.list.length > 0 && (
+              <div className="list" role="radiogroup" aria-label="Conturi demonstrative">
+                {accounts.list.map((a) => {
+                  const on = a.account_id === account?.account_id
+                  return (
+                    <button
+                      key={a.account_id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      className={on ? 'option account-option is-on' : 'option account-option'}
+                      onClick={() => choose(a)}
+                    >
+                      <span className="account-option-text">
+                        <span className="option-title">
+                          {on && <CheckIcon />}
+                          {a.name}
+                        </span>
+                        <span className="label">
+                          {a.kind_label}
+                          {a.about && a.about !== 'Cont demonstrativ' ? `. ${a.about}` : ''}
+                        </span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </fieldset>
+        )}
+
+        <div className="field">
+          <label className="label" htmlFor={wordsId}>
+            Câteva cuvinte despre ce promovezi, opțional
+          </label>
+          <input
+            id={wordsId}
+            className="input"
+            type="text"
+            maxLength={MAX_WORDS}
+            autoComplete="off"
+            enterKeyHint="done"
+            value={words}
+            placeholder="ex. suc de mere la doză, rece, vara"
+            aria-describedby={helpId}
+            onChange={(e) => onWords(e.target.value)}
+          />
+          <p className="label" id={helpId}>
+            Aplicația recunoaște singură ce promovezi, din clip și din cuvintele tale.
+          </p>
+        </div>
 
         {error && <Notice tone="accent" title={error} />}
 
         <div className="actions">
-          <label className={ready ? 'btn btn-primary file-btn' : 'btn btn-primary file-btn is-waiting'}>
-            <input
-              className="visually-hidden"
-              type="file"
-              accept="video/*"
-              capture="environment"
-              onClick={guard}
-              onChange={picked}
-            />
+          <label className="btn btn-primary file-btn">
+            <input className="visually-hidden" type="file" accept="video/*" capture="environment" onChange={picked} />
             Filmează 10 secunde
           </label>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              if (!ready) {
-                setError(`Alege mai întâi ${missing}.`)
-                return
-              }
-              onBrief()
-            }}
-          >
-            Scrie un brief
+          <button type="button" className="btn btn-secondary" onClick={onPreloaded}>
+            Alege un clip pregătit
           </button>
-          {!ready && !error && <p className="label hint">Alege {missing}, apoi filmează.</p>}
         </div>
       </div>
     </main>

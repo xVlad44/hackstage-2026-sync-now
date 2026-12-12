@@ -12,6 +12,7 @@ import {
   type RenderResult,
   type SaleUse,
 } from './api'
+import { readMatchMeta } from './customer/contracts'
 import { mockFetch, setMockSpeed } from './mock'
 
 const use: SaleUse = { platforms: ['tiktok', 'instagram'], paid: false, territory: 'RO', videos: 1, months: 12 }
@@ -61,6 +62,15 @@ describe('api client against the mock', () => {
     expect(videoUrlOf(first)).toBeTruthy()
   })
 
+  it('sends no category and reads the detected one from the answer', async () => {
+    const res = await api.matchAndRender({ preloaded: 'pre-cana', brief: null, customer_kind: 'local_brand', category: null })
+    const meta = readMatchMeta(res)
+    expect(meta.categoryUsed).toBe('coffee')
+    expect(meta.detected?.source).toBe('model')
+    expect(meta.confirm.needed).toBe(false)
+    expect(meta.pinned).toBe(false)
+  })
+
   it('reports a failed render with its error', async () => {
     const res = await api.matchAndRender({ preloaded: 'pre-cana', brief: 'test eșec', customer_kind: 'agency' })
     const second = await waitForJob(res.candidates[1]!.job_id)
@@ -70,7 +80,8 @@ describe('api client against the mock', () => {
 
   it('returns options, preloaded clips and the catalogue in the documented shapes', async () => {
     const opts = await api.options()
-    expect(opts.customer_kinds.map((k) => k.value)).toEqual(['festival_sponsor', 'creator_brand_deal', 'agency'])
+    expect(opts.customer_kinds.map((k) => k.value)).toEqual(['local_brand', 'festival_sponsor', 'creator_brand_deal', 'agency'])
+    expect(opts.categories.map((c) => c.value)).toContain('other')
     expect(opts.platforms.length).toBeGreaterThan(0)
     const clips = await api.preloadedClips()
     expect(clips.length).toBeGreaterThan(0)
@@ -88,10 +99,19 @@ describe('api client against the mock', () => {
   })
 
   it('issues a draft licence, and refuses by the artist rule', async () => {
-    const ok = await api.createSale({ customer_kind: 'festival_sponsor', customer_name: 'Cafea Exemplu', category: 'coffee', song_id: 'demo-01', use })
+    const startedAt = new Date(Date.now() - 30_000).toISOString()
+    const ok = await api.createSale({
+      customer_kind: 'festival_sponsor',
+      customer_name: 'Cafea Exemplu',
+      category: 'coffee',
+      song_id: 'demo-01',
+      use,
+      flow_started_at: startedAt,
+    })
     expect(ok.status).toBe('draft_issued')
     expect(ok.licence_id).toMatch(/^SN-2026-\d{4}$/)
     expect(ok.price.example).toBe(true)
+    expect(ok.seconds_to_draft).toBeGreaterThanOrEqual(30)
 
     const no = await api.createSale({ customer_kind: 'agency', customer_name: '', category: 'betting', song_id: 'demo-01', use })
     expect(no.status).toBe('refused')

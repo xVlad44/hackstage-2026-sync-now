@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { deriveSummary, mergeSummary, readCatalogue, readSales, readSummary } from "./data";
-import { plural, refusalText } from "./words";
+import {
+  catalogueArtists,
+  creditsInclude,
+  deriveSummary,
+  eventsFromSale,
+  mergeSummary,
+  readCatalogue,
+  readEvents,
+  readSaleDetail,
+  readSales,
+  readSummary,
+} from "./data";
+import { plural, refusalText, secondsLabel, statusText } from "./words";
 
 const now = new Date().toISOString();
 
@@ -61,6 +72,62 @@ describe("console data readers", () => {
     const c = readCatalogue({ songs: [{ song_id: "demo-01", rights: "clear", tier: "hit", rules: { refused_categories: ["betting"], artist_share: 0.2 } }] });
     expect(c[0]).toMatchObject({ song_id: "demo-01", title: null, tempo_bpm: null, refused_categories: ["betting"], artist_share: 0.2 });
   });
+
+  it("reads the lifecycle fields of a sale", () => {
+    const [s] = readSales([
+      { ...sale, status: "lead", lead_reasons: ["Promovare plătită la nivel global", 3, null], seed: true, video_path: "renders/r_001.mp4",
+        decision: { by: "rules", rule: "handoff", at: now }, seconds_to_draft: "47" },
+    ]);
+    expect(s?.lead_reasons).toEqual(["Promovare plătită la nivel global", "3"]);
+    expect(s?.seed).toBe(true);
+    expect(s?.video_path).toBe("renders/r_001.mp4");
+    expect(s?.decision).toEqual({ by: "rules", rule: "handoff", at: now });
+    expect(s?.seconds_to_draft).toBe(47);
+    const [old] = readSales([sale]);
+    expect(old?.lead_reasons).toEqual([]);
+    expect(old?.pending_reason).toBeNull();
+    expect(old?.decision).toBeNull();
+  });
+
+  it("orders the trail oldest first and keeps the order within a second", () => {
+    const ev = readEvents([
+      { at: "2026-12-12T12:57:05Z", kind: "draft_issued", label: "Draft emis", by: "label" },
+      { at: "2026-12-12T12:57:04Z", kind: "requested", label: "Cerere primită", by: "brand", detail: { text: "Cafea Exemplu cere piesa." } },
+      { at: "2026-12-12T12:57:04Z", kind: "rule_applied", by: "rules" },
+      { at: "2026-12-12T12:57:04Z", kind: null },
+    ]);
+    expect(ev.map((e) => e.kind)).toEqual(["requested", "rule_applied", "draft_issued"]);
+    expect(ev[0]?.text).toBe("Cafea Exemplu cere piesa.");
+    const d = readSaleDetail({ ...sale, events: ev.length ? [{ at: now, kind: "requested" }] : [] });
+    expect(d.sale?.sale_id).toBe("s_001");
+    expect(d.events).toHaveLength(1);
+    expect(readSaleDetail(null)).toEqual({ sale: null, events: [] });
+  });
+
+  it("builds a short trail from the row when the server sends none", () => {
+    const [s] = readSales([
+      { ...sale, decision: { by: "label", rule: "approval", at: "2026-12-12T13:00:00Z" }, issued_at: "2026-12-12T13:00:00Z",
+        created_at: "2026-12-12T12:58:00Z" },
+    ]);
+    expect(s && eventsFromSale(s).map((e) => e.kind)).toEqual(["requested", "waiting", "approved", "draft_issued"]);
+  });
+
+  it("lists each artist once and matches credits", () => {
+    const songs = readCatalogue({
+      songs: [
+        { song_id: "a", artist: "INNA" },
+        { song_id: "b", artist: "Morandi feat. INNA" },
+        { song_id: "c", artist: "Inna" },
+        { song_id: "d", artist: "Carla's Dreams x INNA x Irina Rimes" },
+        { song_id: "e", artist: "" },
+      ],
+    });
+    expect(catalogueArtists(songs)).toEqual(["Carla's Dreams", "INNA", "Irina Rimes", "Morandi"]);
+    expect(creditsInclude("Vanotek feat. Eneli", "eneli")).toBe(true);
+    expect(creditsInclude("Vanotek", "Eneli")).toBe(false);
+    expect(creditsInclude(null, null)).toBe(true);
+    expect(creditsInclude(null, "INNA")).toBe(false);
+  });
 });
 
 describe("console words", () => {
@@ -74,5 +141,14 @@ describe("console words", () => {
   it("names the rule in a refusal once", () => {
     expect(refusalText("artistul nu acceptă pariuri")).toBe("Refuzat: artistul nu acceptă pariuri");
     expect(refusalText("Refuzat: artistul nu acceptă pariuri")).toBe("Refuzat: artistul nu acceptă pariuri");
+  });
+  it("names the two new statuses", () => {
+    expect(statusText("revoked")).toBe("Draft retras");
+    expect(statusText("lead")).toBe("Pregătită pentru parteneriate");
+  });
+  it("writes durations", () => {
+    expect(secondsLabel(47)).toBe("47 s");
+    expect(secondsLabel(125)).toBe("2 min 05 s");
+    expect(secondsLabel(null)).toBeNull();
   });
 });

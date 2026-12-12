@@ -927,6 +927,84 @@
   }
 }
 
+/* ---- the demo account on the start screen ----
+   A glass card (one layer; two on desktop, inside the glass pane), so nothing in it is glass: the switch is a quiet
+   text button and the mark is a flat cobalt disc. The list of accounts opens below the card, not inside it. */
+
+.account {
+  gap: calc(var(--space) * 3);
+}
+
+.account-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: calc(var(--space) * 3);
+  margin-top: calc(var(--space) * -2.5);
+}
+
+.btn.account-switch,
+.btn.account-retry {
+  width: auto;
+  min-height: var(--touch);
+  padding: 0 calc(var(--space) * 1);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.btn.account-switch {
+  margin-right: calc(var(--space) * -1);
+}
+
+.btn.account-retry {
+  justify-self: start;
+  margin-left: calc(var(--space) * -1);
+}
+
+.account-who {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--space) * 3);
+  min-width: 0;
+}
+
+.account-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch);
+  height: var(--touch);
+  border-radius: var(--radius-chip);
+  background: var(--a);
+  color: var(--btn-ink);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.02em;
+}
+
+.account-text,
+.account-option-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.account-name {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.account-option {
+  justify-content: flex-start;
+}
+
 /* Segmented buttons never break a word in two ("Români / a"); a long label wraps between words. */
 .seg {
   flex: 0 0 auto;

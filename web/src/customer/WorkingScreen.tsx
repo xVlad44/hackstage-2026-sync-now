@@ -40,9 +40,15 @@ export default function WorkingScreen({
   // chooses each cut; the render jobs do the montage.
   const matched = run.phase === 'rendering'
   const matching = run.phase === 'matching'
+  const pinned = run.meta?.pinned === true
+  const detected = matched ? (run.meta?.detected?.label ?? null) : null
   const stages: { label: string; state: StepState; detail?: string }[] = [
-    { label: 'Citim clipul', state: matched ? 'done' : matching ? 'now' : 'next' },
-    { label: 'Alegem piesele', state: matched ? 'done' : matching ? 'now' : 'next', detail: matched ? `${total} ${total === 1 ? 'piesă' : 'piese'}` : undefined },
+    { label: 'Citim clipul', state: matched ? 'done' : matching ? 'now' : 'next', detail: detected ?? undefined },
+    {
+      label: pinned ? 'Piesele din repetiție' : 'Alegem piesele',
+      state: matched ? 'done' : matching ? 'now' : 'next',
+      detail: matched ? `${total} ${total === 1 ? 'piesă' : 'piese'}` : undefined,
+    },
     { label: 'Tăiem pe frază', state: matched ? 'done' : 'next', detail: matched ? `${total} ${total === 1 ? 'tăietură' : 'tăieturi'}` : undefined },
     {
       label: 'Montăm pe bătăi',
@@ -104,6 +110,10 @@ export default function WorkingScreen({
             </li>
           ))}
         </ol>
+
+        {pinned && matched && (
+          <p className="label">Rulare salvată din repetiție: piesele și motivele vin dintr-o rulare de dinainte.</p>
+        )}
 
         {failed && (
           <Notice tone="accent" title="Ce nu a mers">

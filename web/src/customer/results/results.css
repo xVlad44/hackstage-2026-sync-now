@@ -1,0 +1,251 @@
+/* Results screen additions: the industry in force, who picked, the song map, the beat dots and the before/after
+   switch. Tokens only. Glass comes from the shared classes (panel, chip, seg, btn-secondary): at most a glass card
+   holding glass pills. Rules that adjust a shared class (.btn, .seg, .player) carry a second class so they win
+   over flow.css whatever the load order; glass.css and interact.css set only look and motion on those. Motion
+   here is transform and opacity only, and theme.css stops it under prefers-reduced-motion. */
+
+/* ---------- the industry in force ---------- */
+
+.rs-cat {
+  display: grid;
+  gap: calc(var(--space) * 1.5);
+}
+
+.rs-cat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--space) * 3);
+}
+
+.rs-cat-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rs-cat-key {
+  color: var(--muted);
+}
+
+.rs-cat-value {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.rs-cat .rs-cat-change {
+  flex: none;
+  width: auto;
+  min-height: var(--touch);
+  padding: 0 calc(var(--space) * 4.5);
+  font-size: 15px;
+}
+
+.rs-cat-list {
+  padding-top: calc(var(--space) * 2);
+}
+
+.rs-cat-list[hidden] {
+  display: none;
+}
+
+/* the question when the engine is not sure: a glass card holding chips (two layers, no more) */
+.panel.rs-ask {
+  gap: calc(var(--space) * 3);
+}
+
+.rs-ask-title {
+  font-size: 22px;
+  letter-spacing: -0.01em;
+}
+
+.rs-ask .rs-more {
+  justify-self: start;
+  width: auto;
+  min-height: var(--touch);
+  padding: 0 calc(var(--space) * 1);
+}
+
+.rs-picked {
+  max-width: 60ch;
+}
+
+/* ---------- the stage: before/after switch, the player, the beat dots ---------- */
+
+.rs-stage {
+  width: 100%;
+  display: grid;
+  justify-items: center;
+  gap: calc(var(--space) * 3);
+}
+
+.rs-stage .rs-sound {
+  justify-content: center;
+}
+
+.rs-sound .seg {
+  font-size: 15px;
+  padding-inline: calc(var(--space) * 4);
+}
+
+/* the player and the dots share one width, so a dot sits under the moment it marks */
+.rs-frame {
+  width: min(100%, calc(62dvh * 9 / 16));
+  min-width: 200px;
+  display: grid;
+  gap: calc(var(--space) * 2.5);
+}
+
+.showcase .rs-frame .player {
+  width: 100%;
+  min-width: 0;
+}
+
+.rs-beats {
+  display: grid;
+  gap: calc(var(--space) * 1.5);
+}
+
+/* full width of the player, so a dot lines up with the same moment on the player's progress line */
+.rs-beats-track {
+  position: relative;
+  height: 20px;
+}
+
+.rs-beats-track::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--line);
+}
+
+/* still to come: a ring; passed: filled ink; the current one: filled cobalt and larger, with a ring that pulses
+   out once as the edit cuts there */
+.rs-dot {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+  background: var(--bg);
+  transition: transform 0.35s var(--spring);
+}
+
+.rs-dot.is-past {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+
+.rs-dot.is-now {
+  border-color: var(--a);
+  background: var(--a);
+  transform: scale(1.6);
+}
+
+.rs-dot.is-now::after {
+  content: '';
+  position: absolute;
+  inset: -2.5px;
+  border-radius: 50%;
+  border: 1.5px solid var(--a);
+  opacity: 0;
+  pointer-events: none;
+  animation: rs-ping 0.7s var(--ease-out);
+}
+
+.rs-beats-caption {
+  text-align: center;
+}
+
+/* same height as the dots and their caption, so switching sound does not move what is below */
+.rs-original-note {
+  min-height: 44px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+/* ---------- the song map, inside the chosen song card ---------- */
+
+.rs-map {
+  display: grid;
+  gap: calc(var(--space) * 1.5);
+  padding-top: var(--space);
+}
+
+.rs-map-track {
+  position: relative;
+  display: block;
+  height: 8px;
+  border-radius: var(--radius-chip);
+  background: var(--line);
+  overflow: hidden;
+}
+
+.rs-map-cut {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: block;
+  min-width: 4px;
+  border-radius: var(--radius-chip);
+  background: var(--a);
+}
+
+.rs-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space) calc(var(--space) * 3);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.rs-map-where {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 calc(var(--space) * 2);
+}
+
+.rs-map-section {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rs-map-times,
+.rs-map-total {
+  font-family: var(--num);
+  font-variant-numeric: proportional-nums;
+}
+
+.rs-map-times {
+  color: var(--ink);
+}
+
+/* ---------- desktop: the stage shares the sticky showcase, so the player gives up the room the switch and the
+   dots take ---------- */
+
+@media (min-width: 1024px) {
+  .showcase .rs-frame {
+    width: min(100%, calc((100dvh - 360px) * 9 / 16));
+    min-width: 220px;
+  }
+}
+
+@keyframes rs-ping {
+  from {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}

@@ -9,6 +9,8 @@ import { installPointer } from './pointer'
 
 const Console = lazy(() => import('./console/Console'))
 const ArtistConsole = lazy(() => import('./console/ArtistConsole'))
+const StagePage = lazy(() => import('./stage/StagePage'))
+const LauncherPage = lazy(() => import('./stage/LauncherPage'))
 
 function Loading({ what }: { what: string }) {
   return (
@@ -52,6 +54,22 @@ createRoot(root).render(
           element={
             <Suspense fallback={<Loading what="Deschidem consola" />}>
               <Console />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/stage"
+          element={
+            <Suspense fallback={<Loading what="Deschidem ecranul de scenă" />}>
+              <StagePage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/launcher"
+          element={
+            <Suspense fallback={<Loading what="Deschidem lista de scene" />}>
+              <LauncherPage />
             </Suspense>
           }
         />

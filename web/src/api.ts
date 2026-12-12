@@ -6,9 +6,9 @@ import { mockFetch } from './mock'
 // ---- Shapes (CONTRACTS.md) ----
 
 export type SectionLabel = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro' | 'unknown'
-export type CustomerKind = 'festival_sponsor' | 'creator_brand_deal' | 'agency'
+export type CustomerKind = 'local_brand' | 'festival_sponsor' | 'creator_brand_deal' | 'agency'
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed'
-export type SaleStatus = 'draft_issued' | 'refused' | 'pending_approval'
+export type SaleStatus = 'draft_issued' | 'refused' | 'pending_approval' | 'revoked' | 'lead'
 export type Rights = 'clear' | 'to_check' | 'excluded'
 
 /** Shape 2. `beats` and `downbeats` are relative to the cut's start. */
@@ -76,7 +76,10 @@ export interface MatchAndRenderRequest {
   clip_id?: string | null
   preloaded?: string | null
   customer_kind: CustomerKind
+  /** Normally absent: the engine works the industry out from the clip or the brief. */
   category?: string | null
+  /** True when the customer corrected the industry: then `category` wins over the clip. */
+  category_confirmed?: boolean
 }
 
 export interface RenderedCandidate extends MatchCandidate {
@@ -87,6 +90,17 @@ export interface MatchAndRenderResult {
   candidates: RenderedCandidate[]
   /** Poll GET /api/explain/{explain_id} for the model's reasons; null when there is nothing to explain. */
   explain_id?: string | null
+  /** The clip the renders play over (relative to data/ or a URL); the detected category and the pin are read with
+   *  readMatchMeta in customer/contracts.ts. */
+  clip_url?: string | null
+  clip_path?: string | null
+}
+
+/** An account's `customer_kind` as the request type wants it. Unknown kinds go through unchanged: the server
+ *  accepts every kind it lists, and the phone does not decide which ones exist. */
+export function asCustomerKind(kind: string | null | undefined): CustomerKind {
+  const k = (kind ?? '').trim()
+  return (k || 'local_brand') as CustomerKind
 }
 
 /** GET /api/explain/{explain_id}: the model's text for a match, arriving a few seconds after the first video. */
@@ -125,6 +139,9 @@ export interface SaleUse {
   territory: string
   videos: number
   months: number
+  /** 'promo' is the launch offer. */
+  mode?: string
+  artist_appears?: boolean
 }
 
 export interface Price {
@@ -153,6 +170,17 @@ export interface Sale {
   status: SaleStatus
   refusal_reason: string | null
   video_path: string | null
+  // Added 12 Dec; any of them can be missing on older rows.
+  pending_reason?: string | null
+  decision?: { by?: string | null; rule?: string | null; at?: string | null } | null
+  lead_reasons?: string[]
+  events?: { at: string; kind: string; label?: string; by?: string | null; detail?: unknown }[]
+  flow_started_at?: string | null
+  issued_at?: string | null
+  decided_at?: string | null
+  revoked_at?: string | null
+  seconds_to_draft?: number | null
+  status_label?: string
 }
 
 export interface SaleRequest {
@@ -163,6 +191,8 @@ export interface SaleRequest {
   use: SaleUse
   video_path?: string | null
   job_id?: string | null
+  /** ISO time the customer started filming; the engine measures the time to the draft from it. */
+  flow_started_at?: string | null
 }
 
 /** Shape 6, plus the display fields the API may add (title, artist, tempo). */
@@ -360,19 +390,25 @@ function normaliseChoices(raw: unknown): Choice[] {
 
 export const DEFAULT_OPTIONS: Options = {
   customer_kinds: [
+    { value: 'local_brand', label: 'Brand local' },
     { value: 'festival_sponsor', label: 'Sponsor de festival' },
-    { value: 'creator_brand_deal', label: 'Creator cu o marcă' },
+    { value: 'creator_brand_deal', label: 'Creator cu un brand' },
     { value: 'agency', label: 'Agenție' },
   ],
   categories: [
     { value: 'coffee', label: 'Cafea' },
     { value: 'food', label: 'Mâncare și restaurante' },
+    { value: 'snacks', label: 'Dulciuri și snacks' },
+    { value: 'soft_drinks', label: 'Băuturi răcoritoare' },
+    { value: 'energy_drinks', label: 'Băuturi energizante' },
     { value: 'fashion', label: 'Modă' },
     { value: 'beauty', label: 'Cosmetice' },
     { value: 'fitness', label: 'Sport și fitness' },
     { value: 'tech', label: 'Tehnologie' },
+    { value: 'events', label: 'Evenimente și festivaluri' },
     { value: 'alcohol', label: 'Alcool' },
     { value: 'betting', label: 'Pariuri și jocuri de noroc' },
+    { value: 'other', label: 'Alt domeniu' },
   ],
   platforms: [
     { value: 'tiktok', label: 'TikTok' },

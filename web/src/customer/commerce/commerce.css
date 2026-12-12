@@ -1,0 +1,315 @@
+/* Commerce pieces of the use and outcome screens: the toggles, the price receipt, the hand-off panel, the credit
+   line and the outcome's waiting, lead and withdrawn states. Tokens from theme.css only. glass.css loads after this
+   file, so a rule that must win over a shared class starts with :root. Glass stays two layers deep: on desktop the
+   pane is the first layer, the option cards and notices the second, and nothing inside them is glass. */
+
+/* ---------- use screen: the two toggles ---------- */
+
+.cm-toggles {
+  display: grid;
+  gap: calc(var(--space) * 2);
+}
+
+/* they pop in one after another, like chips and segments */
+:root .cm-toggles > * {
+  animation: sn-pop 0.6s var(--spring) backwards;
+}
+
+:root .cm-toggles > :nth-child(2) {
+  animation-delay: 0.06s;
+}
+
+:root .cm-toggles > :nth-child(n + 3) {
+  animation-delay: 0.12s;
+}
+
+:root .cm-toggle {
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: calc(var(--space) * 3);
+  min-height: var(--btn-h);
+  text-align: left;
+}
+
+/* the tick: an empty ring when off, a filled disc with a check when on (shape and fill, not only colour) */
+.cm-tick {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--space) * 6);
+  height: calc(var(--space) * 6);
+  margin-top: 1px;
+  border-radius: var(--radius-chip);
+  border: 2px solid var(--muted);
+  color: var(--btn-ink);
+}
+
+.cm-toggle.is-on .cm-tick {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.cm-tick .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.cm-toggle-text {
+  display: grid;
+  gap: var(--space);
+  min-width: 0;
+}
+
+.cm-toggle-title {
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+/* the hint under a toggle stays readable on glass */
+.cm-toggle .label {
+  line-height: 1.4;
+}
+
+/* ---------- use screen: the launch offer's credit line ---------- */
+
+.cm-credit {
+  display: grid;
+  gap: var(--space);
+  margin: 0;
+  padding: calc(var(--space) * 1) 0 calc(var(--space) * 1) calc(var(--space) * 3);
+  border-left: 2px solid var(--ink);
+}
+
+/* under its toggle it hangs from the card, in line with the tick */
+.cm-toggles > .cm-credit {
+  margin-left: calc(var(--space) * 4);
+}
+
+.cm-credit-text {
+  font-weight: 600;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ---------- use screen: the total, the receipt, the hand-off panel ---------- */
+
+.cm-amount {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 0 calc(var(--space) * 2);
+  min-width: 0;
+  margin-left: auto;
+  text-align: right;
+}
+
+/* "Gratuit, cu credit pentru artist" is words, not a figure: a size that wraps calmly in the dock */
+:root .price-row .cm-free {
+  font-size: 20px;
+  line-height: 1.15;
+}
+
+.cm-was {
+  color: var(--muted);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.cm-receipt {
+  display: grid;
+  gap: calc(var(--space) * 2);
+}
+
+.cm-receipt-toggle {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--space) * 1.5);
+  min-height: var(--touch);
+  padding: 0 calc(var(--space) * 1);
+  margin-left: calc(var(--space) * -1);
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.cm-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.cm-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+
+.cm-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: calc(var(--space) * 3);
+  padding: calc(var(--space) * 2) 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+/* the lines pop in one after another when the receipt opens; a changed figure just changes */
+:root .cm-line {
+  animation: sn-pop 0.6s var(--spring) backwards;
+}
+
+:root .cm-line:nth-child(2) {
+  animation-delay: 0.04s;
+}
+:root .cm-line:nth-child(3) {
+  animation-delay: 0.08s;
+}
+:root .cm-line:nth-child(4) {
+  animation-delay: 0.12s;
+}
+:root .cm-line:nth-child(5) {
+  animation-delay: 0.16s;
+}
+:root .cm-line:nth-child(n + 6) {
+  animation-delay: 0.2s;
+}
+
+.cm-line-label {
+  min-width: 0;
+}
+
+.cm-line-detail {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.cm-line-value {
+  flex: none;
+  white-space: nowrap;
+}
+
+.cm-line--base .cm-line-value,
+.cm-line--promo {
+  font-weight: 600;
+}
+
+/* while a new answer is on its way the old figures stay, in grey; the label above says "Recalculăm" */
+.cm-receipt.is-busy .cm-lines {
+  color: var(--muted);
+}
+
+.cm-receipt-note {
+  margin-top: calc(var(--space) * -1);
+}
+
+.cm-handoff-text {
+  font-size: 15px;
+}
+
+.cm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* ---------- phone: the receipt is folded in the dock until asked for ---------- */
+
+@media (max-width: 1023px) {
+  .cm-receipt[data-open='false'] .cm-lines,
+  .cm-receipt[data-open='false'] .cm-receipt-caption,
+  .cm-receipt[data-open='false'] .cm-receipt-note {
+    display: none;
+  }
+
+  /* open, it can scroll on its own so the button stays in reach on a short phone */
+  .cm-receipt[data-open='true'] .cm-lines {
+    max-height: 38dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* a taller dock gets a solid ground under all of it; only the strip above it fades */
+  :root .cm-actions:has(.cm-receipt[data-open='true'])::before,
+  :root .cm-actions:has(.cm-handoff)::before {
+    background: linear-gradient(to top, var(--bg) calc(100% - calc(var(--space) * 10)), transparent);
+  }
+}
+
+/* ---------- desktop: total and button on one row, the receipt open under them ---------- */
+
+@media (min-width: 1024px) {
+  .cm-receipt-toggle {
+    display: none;
+  }
+
+  .cm-actions > .cm-receipt {
+    order: 1;
+    flex: 1 1 100%;
+    margin-top: calc(var(--space) * 1);
+  }
+
+  .cm-actions > .cm-handoff {
+    flex: 1 1 100%;
+  }
+
+  .cm-actions > .hint {
+    order: 2;
+  }
+}
+
+/* ---------- outcome screen ---------- */
+
+/* "De la filmare la draft: 52 s", measured by the server */
+.cm-timing {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.cm-timing .num {
+  font-variant-numeric: proportional-nums;
+}
+
+/* a live line with a busy dot: the waiting screen is checking */
+.cm-live {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--space) * 2);
+  font-weight: 600;
+}
+
+/* in place of the licence link once the draft is withdrawn: a dot and the words */
+.cm-revoked {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--space) * 2);
+  min-height: var(--touch);
+  font-weight: 600;
+}
+
+.cm-section-title {
+  font-weight: 600;
+}
+
+.cm-stack {
+  display: grid;
+  gap: var(--gap);
+}
+
+@media (min-width: 1024px) {
+  .cm-inline-btn {
+    justify-self: start;
+    width: auto;
+  }
+}

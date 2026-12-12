@@ -1,0 +1,580 @@
+/* Artists' rules and brands (console). Tokens from theme.css only. The section itself is the glass surface
+   (cn-section, glass.css); inside it only pills are glass (segments, inputs, buttons), never a card. Motion: the
+   segments lift and recoil like every pill, a saving dot sends out a ring. Transform and opacity only; theme.css
+   stops all of it under prefers-reduced-motion. */
+
+.ru-section {
+  gap: 16px;
+}
+
+.ru-section .cn-section__head {
+  align-items: flex-start;
+}
+
+.ru-section h2:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+}
+
+/* ---------- shapes: the modes told apart without colour ---------- */
+
+.ru-shape {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+/* filled disc: automatic / validated */
+.ru-shape--auto {
+  background: currentColor;
+}
+
+/* half disc: needs agreement */
+.ru-shape--approval {
+  border: 2px solid currentColor;
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+
+/* slashed ring: never / blocked */
+.ru-shape--refused {
+  border: 2px solid currentColor;
+}
+.ru-shape--refused::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  margin-left: -1px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+/* ---------- the saving dot ---------- */
+
+.ru-busy {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--a);
+  vertical-align: middle;
+}
+.ru-busy::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--a);
+  animation: ru-ring 1.4s var(--ease-out) infinite;
+}
+
+@keyframes ru-ring {
+  from {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  to {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+.ru-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ---------- notices inside the section: a line, not a glass card ---------- */
+
+.ru-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.ru-note__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 72ch;
+}
+
+/* a message that says something did not work: words first, a cobalt rule beside them */
+.ru-msg {
+  display: block;
+  margin-top: 6px;
+  padding-left: 8px;
+  border-left: 2px solid var(--a);
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+/* ---------- segmented radios ---------- */
+
+.ru-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--line);
+  background: linear-gradient(135deg, var(--glass-1), var(--glass-2));
+  box-shadow: inset 0 1px 0 var(--glass-hi);
+}
+
+.ru-opt {
+  position: relative;
+  display: inline-flex;
+}
+
+/* the real radio covers its segment, invisible: clicks, taps, Tab and the arrow keys are the browser's */
+.ru-opt__input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.ru-opt__face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: var(--touch);
+  min-height: var(--touch);
+  padding: 0 14px;
+  border-radius: var(--radius-chip);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: transform 0.55s var(--spring);
+}
+
+.ru-seg--icons .ru-opt__face {
+  width: var(--touch);
+  padding: 0;
+}
+
+.ru-opt:hover .ru-opt__face {
+  transform: translateY(-2px);
+}
+.ru-opt:active .ru-opt__face {
+  transform: scale(0.94);
+}
+
+.ru-opt__input:checked + .ru-opt__face {
+  background: var(--ink);
+  color: var(--btn-ink);
+  font-weight: 600;
+}
+
+.ru-opt__input:focus-visible + .ru-opt__face {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* ---------- fields ---------- */
+
+.ru-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ru-field--grow {
+  flex: 1 1 220px;
+}
+
+/* sizes here because the customer's flow.css (which sizes .input) is not always loaded in the console;
+   glass.css gives .input its glass */
+.ru-input {
+  width: 100%;
+  min-height: var(--touch);
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+}
+.ru-input::placeholder {
+  color: var(--muted);
+}
+
+.ru-select-wrap {
+  position: relative;
+  display: block;
+}
+.ru-select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 40px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.ru-select-wrap::after {
+  content: '';
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin-top: -6px;
+  border-right: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.ru-select:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* the main action of a row: cobalt (DESIGN.md: the primary action) */
+:root .cn-btn.ru-primary {
+  background: var(--a);
+  border-color: var(--a);
+  color: var(--btn-ink);
+}
+:root .cn-btn.ru-primary::before {
+  display: none;
+}
+:root .cn-btn.ru-primary:disabled {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--muted);
+}
+.ru-primary .ru-busy {
+  margin-right: 6px;
+}
+
+/* ---------- legend, tools, bulk row ---------- */
+
+.ru-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  font-size: 14px;
+}
+.ru-legend li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ru-legend .ru-shape {
+  transform: translateY(2px);
+}
+.ru-legend__what {
+  color: var(--muted);
+}
+
+.ru-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+}
+.ru-search {
+  flex: 0 1 340px;
+}
+.ru-count {
+  margin-left: auto;
+  align-self: center;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.ru-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.ru-bulk__intro {
+  flex: 1 1 100%;
+}
+.ru-bulk .ru-select {
+  min-width: 240px;
+}
+.ru-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: 100%;
+}
+.ru-confirm p {
+  font-weight: 600;
+}
+.ru-confirm__btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ru-bulk__msg {
+  flex: 1 1 100%;
+  font-size: 14px;
+}
+
+/* ---------- the grid: songs down, industries across, scrolling sideways in its own box ---------- */
+
+.ru-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.ru-scroll:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.ru-grid {
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 15px;
+}
+
+.ru-grid th,
+.ru-grid td {
+  padding: 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+
+.ru-grid thead th {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  vertical-align: bottom;
+}
+.ru-grid thead th.ru-cat {
+  color: var(--ink);
+  font-weight: 600;
+  /* a width (not max-width, which tables ignore) so long industry names wrap */
+  width: 176px;
+}
+.ru-grid .ru-cat--rest {
+  border-left: 1px solid var(--line);
+}
+.ru-th-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.ru-grid tbody th {
+  font-weight: 400;
+}
+.ru-grid tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.ru-song {
+  width: 240px;
+  min-width: 200px;
+}
+.ru-song__title {
+  display: block;
+  font-weight: 600;
+}
+.ru-song__rights {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  font-size: 12px;
+}
+
+/* with every industry open the song stays in view while the grid scrolls */
+.ru-grid--wide .ru-song {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+}
+
+.ru-price {
+  min-width: 180px;
+}
+.ru-price__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ru-input--price {
+  width: 104px;
+  text-align: right;
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+}
+.ru-unit {
+  font-size: 14px;
+  color: var(--muted);
+}
+.ru-price__hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  max-width: 200px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.ru-cell {
+  min-width: 164px;
+}
+.ru-cell__word {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.ru-cell__note {
+  font-weight: 400;
+  color: var(--muted);
+}
+.ru-cell .ru-msg {
+  max-width: 188px;
+}
+
+.ru-more {
+  align-self: flex-start;
+}
+
+/* ---------- brands ---------- */
+
+.ru-brand-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.ru-form-title {
+  flex: 1 1 100%;
+}
+.ru-form-msg {
+  flex: 1 1 100%;
+  margin-top: 0;
+  font-size: 14px;
+}
+
+.ru-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.cn-table.ru-brands td {
+  vertical-align: middle;
+}
+.ru-brands .ru-row-msg {
+  text-align: left;
+}
+
+/* ---------- narrower ---------- */
+
+@media (max-width: 860px) {
+  .ru-grid .ru-song {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    width: 160px;
+    min-width: 140px;
+    background: var(--bg);
+    border-right: 1px solid var(--line);
+  }
+  .ru-count {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+  .cn-table.ru-brands td {
+    vertical-align: top;
+  }
+}
+
+@media (max-width: 560px) {
+  .ru-search,
+  .ru-bulk .ru-field,
+  .ru-field--grow {
+    flex: 1 1 100%;
+  }
+  .ru-bulk .ru-select {
+    min-width: 0;
+  }
+  .ru-tools .cn-btn,
+  .ru-bulk .cn-btn,
+  .ru-brand-form .cn-btn,
+  .ru-more {
+    width: 100%;
+  }
+  .ru-confirm,
+  .ru-confirm__btns {
+    width: 100%;
+  }
+  .ru-confirm__btns .cn-btn {
+    flex: 1 1 0;
+  }
+  /* three worded options do not fit side by side at 390: they stack */
+  .ru-bulk .ru-seg--words {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--radius);
+  }
+  .ru-bulk .ru-seg--words .ru-opt,
+  .ru-bulk .ru-seg--words .ru-opt__face {
+    display: flex;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .ru-grid th,
+  .ru-grid td {
+    padding: 10px 8px;
+  }
+  .ru-grid .ru-song {
+    width: 124px;
+    min-width: 112px;
+  }
+}

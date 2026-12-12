@@ -1,11 +1,12 @@
-// Typed, defensive readers for the console's three calls (CONTRACTS.md sections 5 and 6),
-// plus a built-in example source for ?mock=1. Every field may be missing: readers return null
-// and the screen shows "—".
+// Typed, defensive readers for the console's calls (CONTRACTS.md sections 5 and 6,
+// docs/artist-controls-api.md, docs/api-notes/sale-lifecycle.md), plus a built-in example source for
+// ?mock=1. Every field may be missing: readers return null and the screen shows "—".
 
-export type CustomerKind = "festival_sponsor" | "creator_brand_deal" | "agency";
-export const CUSTOMER_KINDS: CustomerKind[] = ["festival_sponsor", "creator_brand_deal", "agency"];
+export type CustomerKind = "local_brand" | "festival_sponsor" | "creator_brand_deal" | "agency";
+export const CUSTOMER_KINDS: CustomerKind[] = ["local_brand", "festival_sponsor", "creator_brand_deal", "agency"];
 
-export type SaleStatus = "draft_issued" | "refused" | "pending_approval";
+export type SaleStatus = "draft_issued" | "refused" | "pending_approval" | "revoked" | "lead";
+export type Decision = "approve" | "refuse";
 
 export interface Money {
   amount: number;
@@ -26,6 +27,12 @@ export interface SaleUse {
   months: number | null;
 }
 
+export interface SaleDecision {
+  by: string | null; // "rules" | "label"
+  rule: string | null; // "auto" | "approval" | "refused" | "brand_approved" | "brand_blocked" | "rights" | "handoff"
+  at: string | null;
+}
+
 export interface Sale {
   sale_id: string;
   licence_id: string | null;
@@ -33,13 +40,42 @@ export interface Sale {
   customer_kind: string | null;
   customer_name: string | null;
   category: string | null;
+  /** The engine's Romanian name of the category, when it sends one. */
+  category_label: string | null;
   song_id: string | null;
   song_title: string | null;
+  /** The song's credited artists as the catalogue writes them ("INNA x Sean Paul"). */
+  artist: string | null;
   use: SaleUse | null;
   price: Money | null;
   split: Split | null;
   status: string | null;
   refusal_reason: string | null;
+  // Added 12 Dec (artist controls, sale lifecycle); older rows may lack any of them.
+  pending_reason: string | null;
+  decision: SaleDecision | null;
+  lead_reasons: string[];
+  seconds_to_draft: number | null;
+  seed: boolean | null;
+  video_path: string | null;
+  video_url: string | null;
+  issued_at: string | null;
+  revoked_at: string | null;
+  revoked_by: string | null;
+}
+
+/** One step of a sale's decision trail (GET /api/sales/{sale_id} -> events). */
+export interface SaleEvent {
+  at: string | null;
+  kind: string;
+  label: string | null;
+  by: string | null;
+  text: string | null;
+}
+
+export interface SaleDetail {
+  sale: Sale | null;
+  events: SaleEvent[];
 }
 
 export interface SongCount {
@@ -60,6 +96,7 @@ export interface Summary {
 export interface CatalogueSong {
   song_id: string;
   title: string | null;
+  artist: string | null;
   rights: string | null;
   tier: string | null;
   tempo_bpm: number | null;
@@ -130,45 +167,154 @@ function list(v: unknown, key: string): unknown[] {
 
 // ---------- normalisers ----------
 
+function readDecision(v: unknown): SaleDecision | null {
+  const o = obj(v);
+  if (!o) return null;
+  const d = { by: str(o.by), rule: str(o.rule), at: str(o.at) };
+  return d.by || d.rule || d.at ? d : null;
+}
+
+/** One sale object, or null when it is not an object. `i` names a row that has no id. */
+export function readSale(item: unknown, i = 0): Sale | null {
+  const o = obj(item);
+  if (!o) return null;
+  const u = obj(o.use);
+  const sp = obj(o.split);
+  const master = sp ? num(sp.master) : null;
+  const composition = sp ? num(sp.composition) : null;
+  const artistShare = sp ? num(sp.artist) : null;
+  return {
+    sale_id: str(o.sale_id) ?? str(o.licence_id) ?? `rand-${i}`,
+    licence_id: str(o.licence_id),
+    created_at: str(o.created_at),
+    customer_kind: str(o.customer_kind),
+    customer_name: str(o.customer_name),
+    category: str(o.category),
+    category_label: str(o.category_label),
+    song_id: str(o.song_id),
+    song_title: str(o.song_title) ?? str(o.title),
+    artist: typeof o.artist === "string" ? str(o.artist) : null,
+    use: u
+      ? {
+          platforms: strList(u.platforms) ?? [],
+          paid: bool(u.paid),
+          territory: str(u.territory),
+          videos: num(u.videos),
+          months: num(u.months),
+        }
+      : null,
+    price: money(o.price),
+    split:
+      master !== null && composition !== null && artistShare !== null
+        ? { master, composition, artist: artistShare }
+        : null,
+    status: str(o.status),
+    refusal_reason: str(o.refusal_reason),
+    pending_reason: str(o.pending_reason),
+    decision: readDecision(o.decision),
+    lead_reasons: strList(o.lead_reasons) ?? [],
+    seconds_to_draft: num(o.seconds_to_draft),
+    seed: bool(o.seed),
+    video_path: str(o.video_path),
+    video_url: str(o.video_url),
+    issued_at: str(o.issued_at),
+    revoked_at: str(o.revoked_at),
+    revoked_by: str(o.revoked_by),
+  };
+}
+
 export function readSales(raw: unknown): Sale[] {
   const out: Sale[] = [];
   list(raw, "sales").forEach((item, i) => {
-    const o = obj(item);
-    if (!o) return;
-    const u = obj(o.use);
-    const sp = obj(o.split);
-    const master = sp ? num(sp.master) : null;
-    const composition = sp ? num(sp.composition) : null;
-    const artist = sp ? num(sp.artist) : null;
-    out.push({
-      sale_id: str(o.sale_id) ?? str(o.licence_id) ?? `rand-${i}`,
-      licence_id: str(o.licence_id),
-      created_at: str(o.created_at),
-      customer_kind: str(o.customer_kind),
-      customer_name: str(o.customer_name),
-      category: str(o.category),
-      song_id: str(o.song_id),
-      song_title: str(o.song_title) ?? str(o.title),
-      use: u
-        ? {
-            platforms: strList(u.platforms) ?? [],
-            paid: bool(u.paid),
-            territory: str(u.territory),
-            videos: num(u.videos),
-            months: num(u.months),
-          }
-        : null,
-      price: money(o.price),
-      split:
-        master !== null && composition !== null && artist !== null
-          ? { master, composition, artist }
-          : null,
-      status: str(o.status),
-      refusal_reason: str(o.refusal_reason),
-    });
+    const s = readSale(item, i);
+    if (s) out.push(s);
   });
   // Newest first, whatever order arrived.
   return out.sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
+}
+
+function timeOf(iso: string | null): number {
+  if (!iso) return Number.NaN;
+  return new Date(iso).getTime();
+}
+
+/** The trail, oldest first. Events in the same second keep the order they arrived in (the real order). */
+export function readEvents(raw: unknown): SaleEvent[] {
+  const out: { e: SaleEvent; i: number }[] = [];
+  list(raw, "events").forEach((item, i) => {
+    const o = obj(item);
+    const kind = o ? str(o.kind) : null;
+    if (!o || !kind) return;
+    const detail = obj(o.detail);
+    out.push({
+      e: {
+        at: str(o.at),
+        kind,
+        label: str(o.label),
+        by: str(o.by) ?? str(o.actor),
+        text: (detail ? str(detail.text) : null) ?? str(o.text),
+      },
+      i,
+    });
+  });
+  return out
+    .sort((a, b) => {
+      const ta = timeOf(a.e.at);
+      const tb = timeOf(b.e.at);
+      if (Number.isNaN(ta) || Number.isNaN(tb) || ta === tb) return a.i - b.i;
+      return ta - tb;
+    })
+    .map((x) => x.e);
+}
+
+/** A short trail built from what a row itself knows, for when the server sends no events. Oldest first. */
+export function eventsFromSale(s: Sale): SaleEvent[] {
+  const out: SaleEvent[] = [];
+  const at = s.created_at;
+  const d = s.decision;
+  const byLabelDecision = d?.by === "label";
+  out.push({ at, kind: "requested", label: "Cerere primită", by: "brand", text: null });
+  if (s.status === "pending_approval") {
+    out.push({ at, kind: "waiting", label: "Așteaptă acordul", by: "rules", text: s.pending_reason });
+  }
+  if (byLabelDecision) {
+    out.push({ at, kind: "waiting", label: "Așteaptă acordul", by: "rules", text: null });
+    if (s.licence_id) out.push({ at: d?.at ?? null, kind: "approved", label: "Aprobată", by: "label", text: null });
+    else if (s.status === "refused") {
+      out.push({ at: d?.at ?? null, kind: "refused", label: "Refuzată", by: "label", text: s.refusal_reason });
+    }
+  } else if (s.status === "refused") {
+    out.push({ at: d?.at ?? at, kind: "refused", label: "Refuzată", by: "rules", text: s.refusal_reason });
+  }
+  if (s.status === "lead") {
+    out.push({
+      at,
+      kind: "lead_prepared",
+      label: "Pregătită pentru parteneriate",
+      by: "rules",
+      text: s.lead_reasons.length ? s.lead_reasons.join("; ") : null,
+    });
+  }
+  if (s.licence_id) {
+    out.push({
+      at: s.issued_at ?? (byLabelDecision ? d?.at ?? null : at),
+      kind: "draft_issued",
+      label: "Draft emis",
+      by: byLabelDecision ? "label" : "rules",
+      text: `Draft ${s.licence_id}.`,
+    });
+  }
+  if (s.status === "revoked" || s.revoked_at) {
+    out.push({ at: s.revoked_at, kind: "revoked", label: "Draft retras", by: s.revoked_by ?? "label", text: null });
+  }
+  return out;
+}
+
+/** GET /api/sales/{sale_id}: the sale with its trail. Either part may be missing. */
+export function readSaleDetail(raw: unknown): SaleDetail {
+  const o = obj(raw);
+  const sale = o && (str(o.sale_id) || str(o.status)) ? readSale(o) : null;
+  return { sale, events: o ? readEvents(o.events) : [] };
 }
 
 function countMap(v: unknown): Record<string, number> | null {
@@ -255,6 +401,7 @@ export function readCatalogue(raw: unknown): CatalogueSong[] {
     out.push({
       song_id: id,
       title: str(o.title),
+      artist: typeof o.artist === "string" ? str(o.artist) : null,
       rights: str(o.rights),
       tier: str(o.tier),
       tempo_bpm: num(o.tempo_bpm) ?? num(o.tempo) ?? num(obj(o.analysis)?.tempo_bpm),
@@ -263,6 +410,64 @@ export function readCatalogue(raw: unknown): CatalogueSong[] {
     });
   }
   return out;
+}
+
+// ---------- artists (the console's artist view) ----------
+// A song's credit can name several artists ("Carla's Dreams x INNA", "Vanotek feat. Eneli"). The artist view
+// lists each name once and keeps a song when its credit names that artist, ignoring case and accents (the same
+// idea as PUT /api/rules with "artist").
+
+const CREDIT_SPLIT = /\s+(?:x|feat\.?|ft\.?|featuring|&|și|si|vs\.?)\s+|\s*,\s*/i;
+
+export function artistKey(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function splitArtists(credit: string | null | undefined): string[] {
+  if (!credit) return [];
+  return credit
+    .split(CREDIT_SPLIT)
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+}
+
+/** True when `credit` names `artist`. A null artist (the whole label) matches everything. */
+export function creditsInclude(credit: string | null | undefined, artist: string | null): boolean {
+  if (!artist) return true;
+  const k = artistKey(artist);
+  return splitArtists(credit).some((a) => artistKey(a) === k);
+}
+
+/** Every artist named in the catalogue, once, in Romanian alphabetical order (the most used spelling wins). */
+export function catalogueArtists(songs: CatalogueSong[]): string[] {
+  const byKey = new Map<string, Map<string, number>>();
+  for (const s of songs) {
+    for (const name of splitArtists(s.artist)) {
+      const k = artistKey(name);
+      if (!k) continue;
+      const spellings = byKey.get(k) ?? new Map<string, number>();
+      spellings.set(name, (spellings.get(name) ?? 0) + 1);
+      byKey.set(k, spellings);
+    }
+  }
+  const names: string[] = [];
+  for (const spellings of byKey.values()) {
+    let best = "";
+    let n = -1;
+    for (const [name, c] of spellings) if (c > n) [best, n] = [name, c];
+    names.push(best);
+  }
+  return names.sort((a, b) => a.localeCompare(b, "ro", { sensitivity: "base" }));
+}
+
+/** The credit of a sale's song: the sale's own field, else the catalogue's. */
+export function saleCredit(sale: Sale, songs: Map<string, CatalogueSong>): string | null {
+  return sale.artist ?? (sale.song_id ? songs.get(sale.song_id)?.artist ?? null : null);
 }
 
 // ---------- HTTP (same origin) ----------
@@ -288,16 +493,62 @@ async function getJson(path: string, timeoutMs = 4000): Promise<unknown> {
   }
 }
 
+/** The Romanian message the API puts in {"detail": {"message"}}, when it sent one. */
+function serverMessage(body: unknown): string | null {
+  const o = obj(body);
+  if (!o) return null;
+  return pick(o, ["detail.message", "message"], str) ?? (typeof o.detail === "string" ? str(o.detail) : null);
+}
+
+/** A POST whose failures carry a message for the screen (the server's own, else a Romanian fallback). */
+async function postJson(path: string, body: unknown, timeoutMs = 8000): Promise<unknown> {
+  const ctrl = new AbortController();
+  const t = window.setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    let parsed: unknown = null;
+    try {
+      parsed = await res.json();
+    } catch {
+      parsed = null;
+    }
+    if (!res.ok) throw new ApiError(res.status, serverMessage(parsed) ?? `Serverul a răspuns cu eroarea ${res.status}.`);
+    return parsed;
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw new ApiError(null, "Serverul nu a răspuns.");
+  } finally {
+    window.clearTimeout(t);
+  }
+}
+
 export interface Source {
   sales(): Promise<Sale[]>;
   summary(): Promise<Summary>;
   catalogue(): Promise<CatalogueSong[]>;
+  /** GET /api/sales/{sale_id}: the sale and its trail. */
+  saleDetail(saleId: string): Promise<SaleDetail>;
+  /** POST /api/sales/{sale_id}/decision. Resolves to the updated sale (null when the answer had none). */
+  decide(saleId: string, decision: Decision, rememberBrand: boolean): Promise<Sale | null>;
+  /** POST /api/sales/{sale_id}/revoke, by the label. */
+  revoke(saleId: string): Promise<Sale | null>;
 }
+
+const salePath = (id: string) => `/api/sales/${encodeURIComponent(id)}`;
 
 export const apiSource: Source = {
   sales: async () => readSales(await getJson("/api/sales")),
   summary: async () => readSummary(await getJson("/api/summary")),
   catalogue: async () => readCatalogue(await getJson("/api/catalogue")),
+  saleDetail: async (id) => readSaleDetail(await getJson(salePath(id), 6000)),
+  decide: async (id, decision, rememberBrand) =>
+    readSaleDetail(await postJson(`${salePath(id)}/decision`, { decision, remember_brand: rememberBrand })).sale,
+  revoke: async (id) => readSaleDetail(await postJson(`${salePath(id)}/revoke`, { by: "label" })).sale,
 };
 
 // ---------- derived figures (used when /api/summary leaves a field out) ----------
@@ -322,6 +573,7 @@ export function deriveSummary(sales: Sale[]): Summary {
     if (s.status === "draft_issued") c.issued = (c.issued ?? 0) + 1;
     if (s.status === "refused") c.refused = (c.refused ?? 0) + 1;
   }
+  // Only issued drafts add to the example total: a withdrawn draft or a lead adds nothing (as GET /api/summary).
   const priced = issued.filter((s) => s.price);
   return {
     issuedToday: issued.length,
@@ -350,19 +602,39 @@ export function mergeSummary(api: Summary | null, derived: Summary | null): Summ
 }
 
 // ---------- built-in example data (?mock=1) ----------
-// Test songs and fictional brands only. Never a real artist or company.
+// Test songs, fictional artists and fictional brands only. Never a real artist or company.
 
 const MOCK_CATALOGUE = {
   songs: [
-    { song_id: "demo-01", title: "Demo 1", rights: "clear", tier: "hit", tempo_bpm: 100,
-      rules: { refused_categories: ["betting", "alcohol"], artist_share: 0.2 } },
-    { song_id: "demo-02", title: "Demo 2", rights: "clear", tier: "new_release", tempo_bpm: 124,
-      rules: { refused_categories: ["betting"], artist_share: 0.25 } },
-    { song_id: "demo-03", title: "Demo 3", rights: "to_check", tier: "catalogue", tempo_bpm: 84,
+    { song_id: "demo-01", title: "Demo 1", artist: "Ana Exemplu", rights: "clear", tier: "hit", tempo_bpm: 100,
+      rules: { refused_categories: ["politics"], artist_share: 0.2 } },
+    { song_id: "demo-02", title: "Demo 2", artist: "Trupa Demo x Ana Exemplu", rights: "clear", tier: "new_release",
+      tempo_bpm: 124, rules: { refused_categories: ["politics"], artist_share: 0.25 } },
+    { song_id: "demo-03", title: "Demo 3", artist: "DJ Probă", rights: "to_check", tier: "catalogue", tempo_bpm: 84,
       rules: { refused_categories: [], artist_share: 0.2 } },
-    { song_id: "demo-04", title: "Demo 4", rights: "excluded", tier: "catalogue", tempo_bpm: 92,
+    { song_id: "demo-04", title: "Demo 4", artist: "Trupa Demo", rights: "excluded", tier: "catalogue", tempo_bpm: 92,
       rules: { refused_categories: ["politics", "tobacco"], artist_share: 0.3 } },
   ],
+};
+
+const MOCK_SONGS: Record<string, { title: string; artist: string; video: string }> = {
+  "demo-01": { title: "Demo 1", artist: "Ana Exemplu", video: "/mock/demo-1.mp4" },
+  "demo-02": { title: "Demo 2", artist: "Trupa Demo x Ana Exemplu", video: "/mock/demo-2.mp4" },
+  "demo-03": { title: "Demo 3", artist: "DJ Probă", video: "/mock/demo-1.mp4" },
+  "demo-04": { title: "Demo 4", artist: "Trupa Demo", video: "/mock/demo-2.mp4" },
+};
+
+const MOCK_CATEGORY: Record<string, string> = {
+  coffee: "Cafea",
+  fashion: "Modă",
+  soft_drinks: "Băuturi răcoritoare",
+  betting: "Pariuri și jocuri de noroc",
+  politics: "Politică",
+  events: "Evenimente și festivaluri",
+  tech: "Tehnologie",
+  food: "Mâncare și restaurante",
+  fitness: "Sport și fitness",
+  alcohol: "Alcool",
 };
 
 interface MockTemplate {
@@ -377,61 +649,209 @@ interface MockTemplate {
   amount: number;
   status: SaleStatus;
   reason?: string;
+  rule?: string;
+  leadReasons?: string[];
+  noVideo?: boolean;
+  /** The detail answer carries no trail, so the screen's fallback is exercised. */
+  noTrail?: boolean;
+  revoked?: boolean;
 }
 
+const PENDING_BETTING = "Așteaptă acordul artistului pentru categoria Pariuri și jocuri de noroc";
+const PENDING_RIGHTS = "Așteaptă verificarea drepturilor piesei de către casa de discuri";
+
 const MOCK_TEMPLATES: MockTemplate[] = [
-  { kind: "festival_sponsor", name: "Cafea Exemplu", category: "coffee", song: "demo-01", platforms: ["tiktok", "instagram"], paid: false, territory: "RO", videos: 1, amount: 149, status: "draft_issued" },
-  { kind: "agency", name: "Agenția Model", category: "fashion", song: "demo-02", platforms: ["instagram"], paid: true, territory: "RO", videos: 3, amount: 420, status: "draft_issued" },
-  { kind: "creator_brand_deal", name: "Ceai de Probă", category: "beverages", song: "demo-02", platforms: ["tiktok"], paid: false, territory: "RO", videos: 1, amount: 89, status: "draft_issued" },
-  { kind: "festival_sponsor", name: "Pariuri Fictive", category: "betting", song: "demo-01", platforms: ["tiktok", "instagram"], paid: true, territory: "RO", videos: 2, amount: 0, status: "refused", reason: "artistul nu acceptă pariuri" },
-  { kind: "agency", name: "Studio Imaginar", category: "tech", song: "demo-01", platforms: ["youtube", "instagram"], paid: true, territory: "EU", videos: 2, amount: 610, status: "pending_approval" },
-  { kind: "creator_brand_deal", name: "Bere Inventată", category: "alcohol", song: "demo-01", platforms: ["instagram"], paid: false, territory: "RO", videos: 1, amount: 0, status: "refused", reason: "artistul nu acceptă alcool" },
-  { kind: "festival_sponsor", name: "Patiseria Test", category: "food", song: "demo-02", platforms: ["tiktok"], paid: false, territory: "RO", videos: 1, amount: 129, status: "draft_issued" },
+  { kind: "local_brand", name: "Cafeneaua din Colț", category: "coffee", song: "demo-01", platforms: ["tiktok", "instagram"], paid: false, territory: "RO", videos: 1, amount: 149, status: "draft_issued", rule: "auto" },
+  { kind: "agency", name: "Agenția Model", category: "fashion", song: "demo-02", platforms: ["instagram"], paid: true, territory: "RO", videos: 3, amount: 420, status: "draft_issued", rule: "auto" },
+  { kind: "local_brand", name: "Pariuri Fictive", category: "betting", song: "demo-01", platforms: ["tiktok", "instagram"], paid: true, territory: "RO", videos: 2, amount: 310, status: "pending_approval", reason: PENDING_BETTING, rule: "approval" },
+  { kind: "creator_brand_deal", name: "Ceai de Probă", category: "soft_drinks", song: "demo-02", platforms: ["tiktok"], paid: false, territory: "RO", videos: 1, amount: 89, status: "draft_issued", rule: "auto", noTrail: true },
+  { kind: "festival_sponsor", name: "Festivalul Imaginar", category: "events", song: "demo-03", platforms: ["tiktok", "youtube_shorts"], paid: false, territory: "RO", videos: 2, amount: 240, status: "pending_approval", reason: PENDING_RIGHTS, rule: "rights" },
+  { kind: "agency", name: "Studio Imaginar", category: "tech", song: "demo-02", platforms: ["youtube_shorts", "instagram"], paid: true, territory: "worldwide", videos: 2, amount: 0, status: "lead", rule: "handoff", leadReasons: ["Promovare plătită la nivel global"] },
+  { kind: "creator_brand_deal", name: "Partidul Exemplu", category: "politics", song: "demo-01", platforms: ["instagram"], paid: false, territory: "RO", videos: 1, amount: 0, status: "refused", reason: "Refuzat: artistul nu acceptă mesaje politice", rule: "refused", noVideo: true },
+  { kind: "local_brand", name: "Patiseria Test", category: "food", song: "demo-02", platforms: ["tiktok"], paid: false, territory: "RO", videos: 1, amount: 129, status: "draft_issued", rule: "auto", revoked: true },
+  { kind: "agency", name: "Agenția Nord Exemplu", category: "fitness", song: "demo-01", platforms: ["tiktok", "instagram", "facebook"], paid: true, territory: "CEE", videos: 8, amount: 0, status: "lead", rule: "handoff", leadReasons: ["8 clipuri, peste maximul de 5 pentru o cerere directă", "Artistul apare în campanie"] },
 ];
 
 const MOCK_SPLIT: Record<string, Split> = {
   "demo-01": { master: 0.5, composition: 0.3, artist: 0.2 },
   "demo-02": { master: 0.45, composition: 0.3, artist: 0.25 },
+  "demo-03": { master: 0.5, composition: 0.3, artist: 0.2 },
 };
 
-function mockSale(n: number, at: Date): Obj {
+const pad = (n: number, w: number) => String(n).padStart(w, "0");
+
+function mockSale(n: number, at: Date, seed: boolean): Obj {
   const t = MOCK_TEMPLATES[n % MOCK_TEMPLATES.length] ?? MOCK_TEMPLATES[0]!;
+  const song = MOCK_SONGS[t.song];
+  const created = at.toISOString();
+  const issued = t.status === "draft_issued";
   const refused = t.status === "refused";
+  const revoked = issued && !!t.revoked && seed;
   return {
-    sale_id: `s_${String(n + 1).padStart(3, "0")}`,
-    licence_id: refused ? null : `SN-2026-${String(n + 1).padStart(4, "0")}`,
-    created_at: at.toISOString(),
+    sale_id: `s_${pad(n + 1, 3)}`,
+    licence_id: issued ? `SN-2026-${pad(n + 1, 4)}` : null,
+    created_at: created,
     customer_kind: t.kind,
     customer_name: t.name,
     category: t.category,
+    category_label: MOCK_CATEGORY[t.category] ?? null,
     song_id: t.song,
+    song_title: song?.title ?? null,
+    artist: song?.artist ?? null,
     use: { platforms: t.platforms, paid: t.paid, territory: t.territory, videos: t.videos, months: 12 },
     price: refused ? null : { amount: t.amount, currency: "EUR", example: true },
     split: refused ? null : MOCK_SPLIT[t.song] ?? null,
-    status: t.status,
+    status: revoked ? "revoked" : t.status,
     refusal_reason: refused ? t.reason ?? null : null,
-    video_path: null,
+    pending_reason: t.status === "pending_approval" ? t.reason ?? null : null,
+    decision: { by: "rules", rule: t.rule ?? "auto", at: created },
+    lead_reasons: t.leadReasons ?? [],
+    flow_started_at: issued ? new Date(at.getTime() - (38 + (n % 5) * 7) * 1000).toISOString() : null,
+    issued_at: issued ? created : null,
+    revoked_at: revoked ? new Date(at.getTime() + 4 * 60_000).toISOString() : null,
+    revoked_by: revoked ? "label" : null,
+    seconds_to_draft: issued ? 38 + (n % 5) * 7 : null,
+    seed,
+    video_path: t.noVideo ? null : `renders/r_${pad(n + 1, 3)}.mp4`,
+    video_url: t.noVideo ? null : song?.video ?? null,
   };
 }
 
-/** Example source: six past requests, then a new one about every nine seconds. */
-export function createMockSource(): Source {
+const EVENT_LABEL: Record<string, string> = {
+  requested: "Cerere primită",
+  rule_applied: "Regula artistului aplicată",
+  waiting: "Așteaptă acord",
+  approved: "Aprobată",
+  refused: "Refuzată",
+  brand_validated: "Brand validat",
+  draft_issued: "Draft emis",
+  revoked: "Draft retras",
+  lead_prepared: "Pregătită pentru echipa de parteneriate",
+};
+
+function mockEvent(kind: string, at: string, by: string, text: string): Obj {
+  return { at, kind, label: EVENT_LABEL[kind] ?? kind, by, detail: { text } };
+}
+
+function mockTrail(row: Obj): Obj[] {
+  const at = String(row.created_at);
+  const name = String(row.customer_name);
+  const category = String(row.category_label ?? row.category).toLowerCase();
+  const rule = String(obj(row.decision)?.rule ?? "auto");
+  const ruleText: Record<string, string> = {
+    auto: `Categoria ${category} este pe „Automat” la această piesă.`,
+    approval: `Categoria ${category} este pe „Doar cu acord” la această piesă.`,
+    refused: `Categoria ${category} este pe „Niciodată” la această piesă.`,
+    rights: "Drepturile piesei sunt de verificat de casa de discuri.",
+    handoff: `Categoria ${category} este pe „Automat” la această piesă.`,
+  };
+  const out = [
+    mockEvent("requested", at, "brand", `${name} cere piesa ${String(row.song_title)} pentru ${category}.`),
+    mockEvent("rule_applied", at, "rules", ruleText[rule] ?? "Regulile artistului nu refuză cererea."),
+  ];
+  const t = MOCK_TEMPLATES.find((x) => x.name === name);
+  if (t?.status === "pending_approval") out.push(mockEvent("waiting", at, "rules", String(t.reason)));
+  if (t?.status === "refused") out.push(mockEvent("refused", at, "rules", String(t.reason)));
+  if (t?.status === "lead") {
+    out.push(mockEvent("lead_prepared", at, "rules", "Pregătită pentru echipa de parteneriate a casei de discuri. Nu s-a trimis nimic."));
+  }
+  if (t?.status === "draft_issued") {
+    const amount = num(obj(row.price)?.amount) ?? 0;
+    out.push(mockEvent("draft_issued", at, "rules", `Draft ${String(row.licence_id)}, ${amount} EUR, exemplu.`));
+  }
+  return out;
+}
+
+export interface MockOptions {
+  /** Every write fails, so the error state on a row can be judged (?mock=1&mockfail=1). */
+  failWrites?: boolean;
+}
+
+/** Example source: nine past requests, then a new one about every nine seconds. Decisions and withdrawals are
+ *  kept in memory for as long as the page is open. */
+export function createMockSource(opts: MockOptions = {}): Source {
   const start = Date.now();
-  const seed = 6;
-  const salesAt = (): Obj[] => {
+  const seed = 9;
+  const changes = new Map<string, Obj>(); // sale_id -> fields changed by a decision or a withdrawal
+  const later = new Map<string, Obj[]>(); // sale_id -> events written after the request
+  let nextLicence = 501;
+
+  const rowsAt = (): Obj[] => {
     const extra = Math.min(40, Math.floor((Date.now() - start) / 9000));
     const rows: Obj[] = [];
     for (let i = 0; i < seed + extra; i++) {
       const when = i < seed ? new Date(start - (seed - i) * 7 * 60_000) : new Date(start + (i - seed + 1) * 9000);
-      rows.push(mockSale(i, when));
+      const row = mockSale(i, when, i < seed);
+      rows.push({ ...row, ...(changes.get(String(row.sale_id)) ?? {}) });
     }
     return rows.reverse();
   };
-  const delay = <T,>(v: T) => new Promise<T>((r) => window.setTimeout(() => r(v), 150));
+  const find = (id: string): Obj => {
+    const row = rowsAt().find((r) => r.sale_id === id);
+    if (!row) throw new ApiError(404, `Cererea ${id} nu există.`);
+    return row;
+  };
+  const delay = <T,>(v: T, ms = 150) => new Promise<T>((r) => window.setTimeout(() => r(v), ms));
+  const fail = () =>
+    new Promise<never>((_, reject) =>
+      window.setTimeout(() => reject(new ApiError(null, "Serverul nu a răspuns. (exemplu de eroare)")), 700),
+    );
+  const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+
   return {
-    sales: () => delay(readSales(salesAt())),
+    sales: () => delay(readSales(rowsAt())),
     // The example summary leaves fields out on purpose, so the derived path is exercised too.
     summary: () => delay(readSummary({})),
     catalogue: () => delay(readCatalogue(MOCK_CATALOGUE)),
+    saleDetail: async (id) => {
+      const row = find(id);
+      const t = MOCK_TEMPLATES.find((x) => x.name === row.customer_name);
+      const events = t?.noTrail ? [] : [...mockTrail(row), ...(later.get(id) ?? [])];
+      if (!t?.noTrail && row.status === "revoked" && !later.get(id)?.length) {
+        events.push(mockEvent("revoked", String(row.revoked_at), "label", `Draftul ${String(row.licence_id)} a fost retras de casa de discuri.`));
+      }
+      return delay(readSaleDetail({ ...row, events }), 350);
+    },
+    decide: async (id, decision, rememberBrand) => {
+      if (opts.failWrites) return fail();
+      const row = find(id);
+      if (row.status !== "pending_approval") {
+        throw new ApiError(409, `Cererea ${id} nu așteaptă o decizie.`);
+      }
+      const at = nowIso();
+      const rule = String(obj(row.decision)?.rule ?? "approval");
+      const approve = decision === "approve";
+      const licence = approve ? `SN-2026-${pad(nextLicence++, 4)}` : null;
+      const change: Obj = approve
+        ? { status: "draft_issued", licence_id: licence, pending_reason: null, issued_at: at, decision: { by: "label", rule, at },
+            seconds_to_draft: Math.round((Date.now() - new Date(String(row.created_at)).getTime()) / 1000) }
+        : { status: "refused", pending_reason: null, decision: { by: "label", rule, at },
+            refusal_reason: rule === "rights" ? "Refuzat de casa de discuri la verificarea drepturilor" : "Refuzat de artist la aprobare" };
+      changes.set(id, { ...(changes.get(id) ?? {}), ...change });
+      const ev: Obj[] = [];
+      if (approve) {
+        ev.push(mockEvent("approved", at, "label", "Aprobată în consola casei de discuri."));
+        if (rememberBrand) ev.push(mockEvent("brand_validated", at, "label", `Brandul ${String(row.customer_name)} este validat pentru această piesă.`));
+        ev.push(mockEvent("draft_issued", at, "label", `Draft ${licence}, ${num(obj(row.price)?.amount) ?? 0} EUR, exemplu.`));
+      } else {
+        ev.push(mockEvent("refused", at, "label", String(change.refusal_reason)));
+      }
+      later.set(id, [...(later.get(id) ?? []), ...ev]);
+      return delay(readSale(find(id)), 600);
+    },
+    revoke: async (id) => {
+      if (opts.failWrites) return fail();
+      const row = find(id);
+      if (row.status !== "draft_issued") {
+        throw new ApiError(409, `Doar un draft emis se poate retrage. Cererea ${id} nu este un draft emis.`);
+      }
+      const at = nowIso();
+      changes.set(id, { ...(changes.get(id) ?? {}), status: "revoked", revoked_at: at, revoked_by: "label" });
+      later.set(id, [
+        ...(later.get(id) ?? []),
+        mockEvent("revoked", at, "label", `Draftul ${String(row.licence_id)} a fost retras de casa de discuri.`),
+      ]);
+      return delay(readSale(find(id)), 600);
+    },
   };
 }

@@ -1,0 +1,418 @@
+/* Three console sections: Cerere pe industrii, Azi măsurat, Catalog etichetat automat.
+   Tokens from theme.css only. Each section is one glass surface (.cn-section, glass.css); inside it only glass pills
+   (.cn-chip, .cn-tag, .cn-btn, inputs) and flat content. Every class here starts with in-. */
+
+.in-sec {
+  container: in / inline-size;
+}
+
+.in-sec ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* ---------- states ---------- */
+
+.in-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 8px 0;
+}
+.in-state__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 72ch;
+  font-size: 14px;
+  color: var(--muted);
+}
+.in-state__main {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.in-stale,
+.in-note,
+.in-extra,
+.in-count {
+  font-size: 13px;
+  color: var(--muted);
+}
+.in-whole {
+  color: var(--ink);
+}
+.in-autonote {
+  flex: none;
+  align-self: flex-start;
+}
+
+/* ---------- the four parts of a request bar (legend swatch, segment, tooltip key) ---------- */
+
+.in-sw--issued {
+  background: var(--ok);
+}
+.in-sw--waiting {
+  background: var(--muted);
+}
+.in-sw--refused {
+  background: var(--a);
+}
+.in-sw--other {
+  background: var(--line);
+}
+
+/* ---------- Cerere pe industrii: horizontal stacked bars ---------- */
+
+.in-chart {
+  position: relative;
+}
+.in-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.in-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+}
+.in-row:hover,
+.in-row.is-on {
+  background: var(--panel);
+}
+.in-row__label {
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.25;
+}
+.in-row__track {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+/* length = share of the largest industry; 8.5em stays free for the total at the tip */
+.in-bar {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  height: 16px;
+  width: calc((100% - 8.5em) * var(--in-share, 0));
+  min-width: 4px;
+  transform-origin: left center;
+  animation: sn-grow 1.2s var(--ease-out) var(--in-delay, 0ms) backwards;
+}
+.in-seg {
+  flex-basis: 0;
+  flex-shrink: 1;
+  min-width: 2px;
+  height: 100%;
+}
+/* square at the baseline, round at the data end */
+.in-seg:last-child {
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+.in-row__total {
+  flex: none;
+  font-size: 14px;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.in-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: max-content;
+  max-width: 260px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--glass-shadow);
+  pointer-events: none;
+}
+.in-tip__title {
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.in-tip__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.in-tip__lines li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.in-key {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 3px;
+  border-radius: var(--radius-chip);
+}
+.in-tip__sum {
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+.in-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.in-tablewrap:not(.cn-sr) {
+  overflow-x: auto;
+}
+.in-sec .in-table {
+  font-size: 14px;
+}
+.in-sec .in-table th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+.in-table__sum td {
+  border-top: 1px solid var(--muted);
+}
+
+@container in (max-width: 520px) {
+  .in-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 8px 4px;
+  }
+}
+
+/* ---------- Azi, măsurat: the console's figure type, flat, split by hairlines ---------- */
+
+.in-figs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  row-gap: 20px;
+}
+.in-fig {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 20px;
+  border-left: 1px solid var(--line);
+}
+.in-fig:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+.in-fig__none {
+  padding: 8px 0 6px;
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.in-offers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.in-offers .cn-label {
+  margin-bottom: 0;
+}
+
+@container in (max-width: 760px) {
+  .in-figs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .in-fig:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+/* ---------- Catalog etichetat automat ---------- */
+
+.in-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 14px;
+}
+.in-filter {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 130px;
+  min-width: 0;
+  max-width: 260px;
+}
+.in-filter--search {
+  flex: 2 1 240px;
+  max-width: none;
+}
+.in-sec .in-input {
+  width: 100%;
+  min-height: var(--touch);
+  padding: 0 14px;
+  font-size: 15px;
+  line-height: 1.2;
+}
+.in-select {
+  position: relative;
+  display: block;
+}
+.in-sec .in-select .in-input {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 40px;
+  cursor: pointer;
+}
+.in-select::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 18px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: translateY(-75%) rotate(45deg);
+  pointer-events: none;
+}
+
+.in-songs {
+  display: flex;
+  flex-direction: column;
+}
+.in-song {
+  display: grid;
+  grid-template-columns: minmax(10rem, 15rem) minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 10px 24px;
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+.in-song:first-child {
+  border-top: 1px solid var(--line);
+}
+.in-song__id,
+.in-song__tags,
+.in-song__about {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.in-song__id {
+  gap: 0;
+}
+.in-k {
+  color: var(--muted);
+}
+.in-none,
+.in-theme {
+  font-size: 14px;
+}
+.in-theme .cn-label {
+  margin-bottom: 2px;
+}
+
+/* the lyric note: one neutral chip, its words only on request */
+.in-flag {
+  align-self: flex-start;
+}
+.in-flag__sum {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+  list-style: none;
+  border-radius: var(--radius-chip);
+}
+.in-flag__sum::-webkit-details-marker {
+  display: none;
+}
+.in-flag__sum::marker {
+  content: '';
+}
+.in-flag__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.in-flag__chip::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: translateY(-2px) rotate(45deg);
+}
+.in-flag[open] .in-flag__chip::after {
+  transform: translateY(2px) rotate(-135deg);
+}
+.in-flag__text {
+  max-width: 60ch;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.in-more {
+  display: flex;
+  padding-top: 4px;
+}
+
+@container in (max-width: 900px) {
+  .in-song {
+    grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr);
+  }
+  .in-song__about {
+    grid-column: 2;
+  }
+}
+
+@container in (max-width: 560px) {
+  .in-filter {
+    max-width: none;
+  }
+  .in-song {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 14px 0;
+  }
+  .in-song__about {
+    grid-column: auto;
+  }
+}
+
+/* ---------- print: the table instead of the hover layer ---------- */
+
+@media print {
+  .in-tablewrap.cn-sr {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+  }
+  .in-toggle,
+  .in-tip {
+    display: none;
+  }
+}

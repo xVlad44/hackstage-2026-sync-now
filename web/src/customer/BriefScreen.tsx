@@ -1,3 +1,6 @@
+// The path for a device with no camera (and the way out after a failed render): a pre-loaded clip, plus the
+// customer's optional words. The engine works out what is promoted from the clip and the words.
+
 import { useId, useState } from 'react'
 import type { PreloadedClip } from '../api'
 import { secs } from './format'
@@ -8,59 +11,39 @@ const MAX_BRIEF = 400
 export default function BriefScreen({
   fallback,
   preloaded,
+  initialBrief = '',
   onRetryClips,
   onBack,
   onSubmit,
 }: {
-  /** Entered after a failed render: the brief is optional, the pre-loaded clip is the point. */
+  /** Entered after a failed render: the pre-loaded clip is the point. */
   fallback: boolean
   preloaded: { state: 'loading' | 'ready' | 'error'; clips: PreloadedClip[]; error?: string }
+  /** The words typed on the start screen, if any. */
+  initialBrief?: string
   onRetryClips: () => void
   onBack: () => void
   onSubmit: (clipId: string, brief: string) => void
 }) {
-  const [brief, setBrief] = useState('')
+  const [brief, setBrief] = useState(initialBrief)
   const [clipId, setClipId] = useState<string | null>(null)
   const [tried, setTried] = useState(false)
   const briefId = useId()
-  const briefOk = fallback || brief.trim().length >= 3
-  const ok = briefOk && clipId !== null
+  const ok = clipId !== null
 
   return (
     <main className="screen">
       <header className="intro">
         <BackButton onClick={onBack} />
-        <h1>{fallback ? 'Alege un clip pregătit' : 'Scrie un brief'}</h1>
+        <h1>Alege un clip pregătit</h1>
         <p className="lead">
           {fallback
-            ? 'Montăm piesele pe un clip pregătit de noi. Brieful e opțional.'
-            : 'Spune în câteva cuvinte ce promovezi și cum vrei să sune. Alegi apoi un clip pregătit, ca să ai mereu un video.'}
+            ? 'Montăm piesele pe un clip pregătit de noi. Cuvintele sunt opționale.'
+            : 'Fără cameră, montăm piesele pe un clip pregătit de noi. Dacă vrei, spune în câteva cuvinte ce promovezi.'}
         </p>
       </header>
 
       <div className="pane">
-        <div className="field">
-          <label className="label" htmlFor={briefId}>
-            {fallback ? 'Brief (opțional)' : 'Brief'}
-          </label>
-          <textarea
-            id={briefId}
-            className="input textarea"
-            rows={4}
-            maxLength={MAX_BRIEF}
-            value={brief}
-            placeholder="ex. promo de toamnă pentru o cafenea, cadre lente, dimineața"
-            onChange={(e) => setBrief(e.target.value)}
-            aria-invalid={tried && !briefOk}
-          />
-          <p className="label row-between">
-            <span>{tried && !briefOk ? 'Scrie cel puțin câteva cuvinte.' : ' '}</span>
-            <span className="num">
-              {brief.length} / {MAX_BRIEF}
-            </span>
-          </p>
-        </div>
-
         <fieldset className="field">
           <legend className="label">Clip pregătit</legend>
           {preloaded.state === 'loading' && (
@@ -69,12 +52,14 @@ export default function BriefScreen({
             </p>
           )}
           {preloaded.state === 'error' && (
-            <Notice tone="accent" title="Nu am putut încărca clipurile pregătite.">
-              <p className="label">{preloaded.error}</p>
+            <>
+              <Notice tone="accent" title="Nu am putut încărca clipurile pregătite.">
+                {preloaded.error && <p className="label">{preloaded.error}</p>}
+              </Notice>
               <button type="button" className="btn btn-secondary" onClick={onRetryClips}>
                 Încearcă din nou
               </button>
-            </Notice>
+            </>
           )}
           {preloaded.state === 'ready' && preloaded.clips.length === 0 && (
             <Notice title="Nu există clipuri pregătite pe server.">
@@ -104,8 +89,33 @@ export default function BriefScreen({
               })}
             </div>
           )}
-          {tried && clipId === null && preloaded.clips.length > 0 && <p className="label">Alege un clip.</p>}
+          {tried && clipId === null && preloaded.clips.length > 0 && (
+            <p className="label" role="alert">
+              Alege un clip.
+            </p>
+          )}
         </fieldset>
+
+        <div className="field">
+          <label className="label" htmlFor={briefId}>
+            Câteva cuvinte despre ce promovezi, opțional
+          </label>
+          <textarea
+            id={briefId}
+            className="input textarea"
+            rows={3}
+            maxLength={MAX_BRIEF}
+            value={brief}
+            placeholder="ex. promo de toamnă pentru o cafenea, cadre lente, dimineața"
+            onChange={(e) => setBrief(e.target.value)}
+          />
+          <p className="label row-between">
+            <span>Aplicația recunoaște singură ce promovezi.</span>
+            <span className="num">
+              {brief.length} / {MAX_BRIEF}
+            </span>
+          </p>
+        </div>
 
         <div className="actions">
           <button
@@ -114,7 +124,7 @@ export default function BriefScreen({
             aria-disabled={!ok}
             onClick={() => {
               setTried(true)
-              if (ok && clipId) onSubmit(clipId, brief)
+              if (clipId) onSubmit(clipId, brief)
             }}
           >
             Caută piesele

@@ -36,6 +36,17 @@ const CATEGORY: Record<string, string> = {
   retail: "comerț",
   pharma: "farma",
   gaming: "jocuri",
+  snacks: "dulciuri și snacks",
+  beauty: "cosmetice",
+  fitness: "sport și fitness",
+  automotive: "auto",
+  kids: "produse pentru copii",
+  home: "casă și decorațiuni",
+  health: "sănătate și farmacie",
+  events: "evenimente și festivaluri",
+  energy_drinks: "băuturi energizante",
+  soft_drinks: "băuturi răcoritoare",
+  other: "alt domeniu",
 };
 
 const PLATFORM: Record<string, string> = {
@@ -52,8 +63,8 @@ const TERRITORY: Record<string, string> = {
   RO: "România",
   EU: "UE",
   CEE: "Europa Centrală și de Est",
-  WORLDWIDE: "global",
   WORLD: "global",
+  WORLDWIDE: "global",
   GLOBAL: "global",
 };
 
@@ -117,4 +128,34 @@ export function refusalText(reason: string | null): string {
   if (!reason) return "Refuzat: regula artistului";
   const r = reason.trim();
   return /^refuzat/i.test(r) ? r : `Refuzat: ${r}`;
+}
+
+const STATUS: Record<string, string> = {
+  draft_issued: "Draft emis",
+  pending_approval: "Așteaptă acordul",
+  refused: "Refuzat",
+  revoked: "Draft retras",
+  lead: "Pregătită pentru parteneriate",
+};
+
+export const statusText = (status: string | null) => (status ? STATUS[status] ?? status : DASH);
+
+/** Who did a step of the trail, as a phrase after the step ("Aprobată, de casa de discuri"). */
+const BY: Record<string, string> = {
+  label: "de casa de discuri",
+  rules: "automat, după regulile artistului",
+  brand: "de brand",
+  artist: "de artist",
+};
+
+export const byLabel = (by: string | null) => (by ? BY[by] ?? by : null);
+
+/** "47 s", "2 min 05 s". */
+export function secondsLabel(n: number | null): string | null {
+  if (n === null || !Number.isFinite(n) || n < 0) return null;
+  const s = Math.round(n);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ${String(s % 60).padStart(2, "0")} s`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 }

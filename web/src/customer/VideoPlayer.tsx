@@ -4,27 +4,46 @@ import { PlayIcon } from './ui'
 /**
  * A 9:16 player with native controls hidden behind one play button. Sound is on after a tap; muted autoplay is
  * not relied on. `autoTry` asks it to try to start by itself once (allowed only after an earlier tap in the page).
+ * A new `src` keeps the same video element and starts from the beginning, so switching what plays after a tap
+ * still plays with sound.
  */
 export default function VideoPlayer({
   src,
   title,
   autoTry,
   placeholder,
+  ariaLabel,
+  onTime,
 }: {
   src: string | null
   title: string
   autoTry: number
   placeholder?: ReactNode
+  /** Replaces the default label "Videoclip cu <title>", e.g. for the customer's own clip. */
+  ariaLabel?: string
+  /** The playback time, once per frame while playing and after a seek, an end or a new source (then 0). */
+  onTime?: (time: number, duration: number) => void
 }) {
   const ref = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
   const [failed, setFailed] = useState(false)
   const [progress, setProgress] = useState(0)
+  const onTimeRef = useRef(onTime)
+
+  useEffect(() => {
+    onTimeRef.current = onTime
+  }, [onTime])
+
+  const tell = (v: HTMLVideoElement | null) => {
+    if (!v) return
+    onTimeRef.current?.(v.currentTime, Number.isFinite(v.duration) ? v.duration : 0)
+  }
 
   useEffect(() => {
     setPlaying(false)
     setFailed(false)
     setProgress(0)
+    onTimeRef.current?.(0, 0)
   }, [src])
 
   useEffect(() => {
@@ -33,6 +52,18 @@ export default function VideoPlayer({
     v.muted = false
     v.play().catch(() => setPlaying(false))
   }, [src, autoTry])
+
+  // While playing, read the time every frame: timeupdate alone comes only about four times a second.
+  useEffect(() => {
+    if (!playing) return
+    let frame = 0
+    const tick = () => {
+      if (onTimeRef.current) tell(ref.current)
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [playing])
 
   const play = () => {
     const v = ref.current
@@ -64,15 +95,23 @@ export default function VideoPlayer({
         src={src}
         playsInline
         preload="auto"
-        aria-label={`Videoclip cu ${title}`}
+        aria-label={ariaLabel ?? `Videoclip cu ${title}`}
         onClick={toggle}
         onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
+        onPause={(e) => {
+          setPlaying(false)
+          tell(e.currentTarget)
+        }}
+        onEnded={(e) => {
+          setPlaying(false)
+          tell(e.currentTarget)
+        }}
+        onSeeked={(e) => tell(e.currentTarget)}
         onError={() => setFailed(true)}
         onTimeUpdate={(e) => {
           const v = e.currentTarget
           if (v.duration > 0) setProgress(v.currentTime / v.duration)
+          if (v.paused) tell(v)
         }}
       />
       {failed && (
