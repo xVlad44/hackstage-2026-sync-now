@@ -1,44 +1,57 @@
 # SYNC NOW: design rules
 
-Short on purpose. Two surfaces: the customer's phone (390 wide first) and the label's console (1440 wide first).
-The look follows the team's sketches (a dark stage theme, one warm accent). All code is written new at the event;
-nothing is copied from a sketch.
+Since 12 Dec 2026, about 14:00 (Fineas, design lead): palette 4 "Vii", liquid glass and a lot of motion, as on the
+team's design canvas. Two surfaces: the customer's phone (390 wide first) and the label's console (1440 wide
+first). The tokens live in `web/src/theme.css`; the glass and motion layer is `web/src/glass.css`, loaded after the
+screens' own CSS. Components use the tokens, never raw values.
 
-## Tokens (CSS custom properties on `:root`; use these names, never raw values in components)
+## Tokens (CSS custom properties on `:root`)
 
 | Token | Value | Use |
 |---|---|---|
-| `--bg` | `#111312` | Page background |
-| `--panel` | `#1e2220` | Cards, inputs, rows |
-| `--line` | `#383d39` | Borders and dividers, 1px |
-| `--ink` | `#f4f1ea` | Text, primary button fill |
-| `--muted` | `#a9a79f` | Secondary text, labels |
-| `--btn-ink` | `#141614` | Text on a primary button |
-| `--a` | `#d9682a` | The one accent: the chosen item, the beat marker, a refusal |
-| `--b` | `#4a93e8` | Second data series only (charts) |
-| `--ok` | `#6fbf8a` | "Clear" status, with a label, never alone |
-| `--display` | `"Bricolage Grotesque Variable", system-ui, sans-serif` | Headings, big numbers |
-| `--body` | `"Instrument Sans Variable", system-ui, sans-serif` | Everything else |
-| `--num` | `"IBM Plex Mono", ui-monospace, Menlo, monospace` | Prices, times, IDs |
+| `--bg` | `#fbfaf8` | Page ground (warm white) |
+| `--panel` | `rgba(255,255,255,.62)` | Glass surfaces where a flat value is needed |
+| `--line` | `rgba(18,18,18,.12)` | Dividers, 1px |
+| `--ink` | `#121212` | Text; the fill of a chosen chip or segment |
+| `--muted` | `rgba(18,18,18,.62)` | Secondary text, labels (passes 4.5:1 on `--bg`) |
+| `--btn-ink` | `#ffffff` | Text on the primary button |
+| `--a` | `#2f5bff` | Cobalt: the primary action, the chosen card, the beat marker, a refusal dot |
+| `--b` | `#ff3d7f` | Fuchsia: the second data series (composition, customer kinds) |
+| `--ok` | `#00a676` | "Clear" or "live" status, with a label, never alone |
+| `--glass-1`, `--glass-2` | white at .64 and .26 | The glass gradient |
+| `--glass-border`, `--glass-hi` | white at .9 and 1 | Glass edge and its top highlight |
+| `--glass-shadow` | `0 18px 50px rgba(30,40,90,.14)` | The one shadow glass casts |
+| `--glass-blur` | `blur(24px) saturate(170%)` | The backdrop filter |
+| `--o1`, `--o2`, `--o3` | `#ff4f8b`, `#3c6cff`, `#ffd23f` | The three lights that drift behind everything |
+| `--spring`, `--ease-out` | cubic-beziers | The recoil of buttons; entrances |
+| `--display` | `"Syne Variable"` | Headings, big numbers |
+| `--body`, `--num` | `"Schibsted Grotesk Variable"` | Everything else; numbers with `tabular-nums` |
 
-Fonts are bundled with `@fontsource` packages, never loaded from a CDN: the demo runs without internet.
+Fonts are bundled with `@fontsource-variable` packages, never loaded from a CDN: the demo runs without internet.
+Both carry Romanian diacritics.
 
-Type: 16px body, 1.4 line height. Headings 30/1.1 weight 700 on the phone, 28/1.15 on the console. Small labels
-13px in `--muted`. Numbers in `--num` with `font-variant-numeric: tabular-nums`.
+Type: 16px body, 1.4 line height. Screen headings 34px Syne, -0.02em. Small labels 13px in `--muted`.
+Shape: glass cards 22px radius, inputs 16px, the video 28px, buttons, chips and segments are pills (999px).
 
-Space: a 4px grid; 20px page gutter on the phone, 24px on the console; 14px between stacked blocks.
-Radius: 6px for inputs, buttons and cards; 999px for chips only. No shadows; separation is by `--line` and
-`--panel`.
+## Glass
 
-## Components
+- Glass is a gradient of `--glass-1` to `--glass-2`, `--glass-blur` behind it, a `--glass-border` edge, a
+  `--glass-hi` top highlight and `--glass-shadow`. Panels, notices, options, song cards, inputs, console tiles and
+  console sections are glass; so are secondary buttons, chips, segments and status pills.
+- A light crosses a glass card under the pointer (`sn-sheen`).
+- At most two layers: a glass card may hold glass pills, never a glass card holding a glass card holding glass.
+- The QR stays black on white whatever the theme.
 
-- **Primary button:** full width on the phone, 52px high, `--ink` fill, `--btn-ink` text, weight 600. One per
-  screen. **Secondary:** transparent with a `--line` border.
-- **Song card:** title, one line of reason in `--muted`, tempo and cut time in `--num`. The chosen card gets an
-  `--ink` border, not a fill.
-- **Status chip:** text plus a small dot; colour is never the only signal.
-- **Table (console):** 1px row dividers, numbers right-aligned in `--num`, headers 12px uppercase `--muted`.
-- **Video:** 9:16, 6px radius, native controls hidden behind one play button; muted autoplay is not relied on.
+## Motion
+
+- The three lights drift slowly (24-32 s). Screens and the console arrive in a cascade (60 ms apart); lists,
+  chips, segments, figures and stages pop in one after another.
+- Buttons, chips and cards lift 2px on hover and recoil when pressed (`--spring`).
+- Live things move: the working bar flows cobalt to fuchsia, the stage in progress breathes, a busy dot sends out
+  a ring, console bars and splits grow in, a new sale flashes.
+- Entrances use `animation-fill-mode: backwards` so they never pin a transform after they finish (hover keeps
+  working).
+- Everything stops under `prefers-reduced-motion` (theme.css).
 
 ## Words
 
@@ -50,10 +63,10 @@ Radius: 6px for inputs, buttons and cards; 999px for chips only. No shadows; sep
 ## States every screen has
 
 Empty, loading (say what is happening: "Tăiem piesa pe frază"), error with one way out, and long text that wraps.
-Touch targets at least 44px. Focus is visible. Text contrast at least 4.5:1 on `--bg` and `--panel`.
+Touch targets at least 44px. Focus is visible. Text contrast at least 4.5:1 on `--bg` and on glass.
 
 ## Not allowed
 
-Gradients as decoration, glass or blur panels, glow, drop shadows, emoji, more than one accent colour, centred
-walls of text, cards inside cards, "AI-powered" labels and sparkles, placeholder lorem, numbers without a unit or
-a comparison, a spinner with no words.
+Glass three layers deep, motion that hides or delays text someone needs to read, colour as the only signal, emoji,
+centred walls of text, "AI-powered" labels and sparkles, placeholder lorem, numbers without a unit or a
+comparison, a spinner with no words.

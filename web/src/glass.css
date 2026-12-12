@@ -1,0 +1,543 @@
+/* SYNC NOW: the liquid glass and motion layer (design lead, 12 Dec). Palette 4 "Vii" from theme.css.
+   Loaded after flow.css; the console's stylesheet arrives later (lazy route), so every rule here starts with
+   :root to win on specificity, not on order. Under prefers-reduced-motion theme.css switches all motion off. */
+
+/* ---------- the lights that drift behind everything ---------- */
+
+body {
+  overflow-x: clip;
+}
+
+body::before,
+body::after,
+#root::before {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  border-radius: 50%;
+  filter: blur(90px);
+  pointer-events: none;
+  will-change: transform;
+}
+
+body::before {
+  width: 620px;
+  height: 620px;
+  left: -180px;
+  top: -200px;
+  background: var(--o1);
+  opacity: 0.5;
+  animation: sn-drift-a 24s ease-in-out infinite;
+}
+
+body::after {
+  width: 560px;
+  height: 560px;
+  right: -160px;
+  top: 30vh;
+  background: var(--o2);
+  opacity: 0.42;
+  animation: sn-drift-b 30s ease-in-out infinite;
+}
+
+#root::before {
+  width: 460px;
+  height: 460px;
+  left: 30%;
+  bottom: -200px;
+  background: var(--o3);
+  opacity: 0.55;
+  animation: sn-drift-a 32s ease-in-out infinite reverse;
+}
+
+/* ---------- glass surfaces ---------- */
+
+:root .panel,
+:root .notice,
+:root .option,
+:root .song,
+:root .input,
+:root .cn-tile,
+:root .cn-notice,
+:root .cn-banner,
+:root .cn-down,
+:root .cn-section {
+  background: linear-gradient(135deg, var(--glass-1), var(--glass-2));
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
+}
+
+:root .panel,
+:root .notice,
+:root .option,
+:root .song,
+:root .cn-tile,
+:root .cn-notice,
+:root .cn-banner,
+:root .cn-down,
+:root .cn-section {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+}
+
+:root .panel,
+:root .notice {
+  padding: calc(var(--space) * 4.5);
+}
+
+:root .option,
+:root .song {
+  padding: calc(var(--space) * 4) calc(var(--space) * 4.5);
+}
+
+:root .input {
+  border-radius: 16px;
+}
+
+:root .input:focus-visible {
+  border-color: var(--a);
+  box-shadow: 0 0 0 4px rgba(47, 91, 255, 0.16), var(--glass-shadow);
+}
+
+/* the light that crosses a glass panel under the pointer */
+:root .panel::after,
+:root .option::after,
+:root .song::after,
+:root .cn-tile::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.75), transparent);
+  transform: translateX(-140%) skewX(-18deg);
+  pointer-events: none;
+}
+
+:root .panel:hover::after,
+:root .option:hover::after,
+:root .song:hover::after,
+:root .cn-tile:hover::after {
+  animation: sn-sheen 1.1s var(--ease-out);
+}
+
+:root .option,
+:root .song {
+  transition:
+    transform 0.55s var(--spring),
+    border-color 0.3s,
+    box-shadow 0.3s;
+}
+
+:root .option:hover,
+:root .song:hover {
+  transform: translateY(-2px);
+}
+
+:root .option:active,
+:root .song:active {
+  transform: scale(0.98);
+}
+
+:root .option.is-on,
+:root .song.is-on {
+  border-color: var(--a);
+  box-shadow:
+    inset 0 0 0 1px var(--a),
+    0 18px 50px rgba(47, 91, 255, 0.2);
+}
+
+/* ---------- buttons, chips, segments: pills that spring ---------- */
+
+:root .btn,
+:root .chip,
+:root .seg,
+:root .step-btn,
+:root .player-play,
+:root .player-pause,
+:root .cn-btn {
+  border-radius: 999px;
+  transition:
+    transform 0.55s var(--spring),
+    background-color 0.3s,
+    color 0.3s,
+    border-color 0.3s,
+    box-shadow 0.3s;
+}
+
+:root .btn:hover,
+:root .chip:hover,
+:root .seg:hover,
+:root .step-btn:hover:not(:disabled),
+:root .cn-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+:root .btn:active,
+:root .chip:active,
+:root .seg:active,
+:root .step-btn:active:not(:disabled),
+:root .player-play:active,
+:root .cn-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+:root .btn-primary,
+:root .player-play {
+  background: var(--a);
+  border-color: var(--a);
+  color: var(--btn-ink);
+  box-shadow: 0 12px 30px rgba(47, 91, 255, 0.35);
+}
+
+:root .player-play:active {
+  transform: translate(-50%, -50%) scale(0.94);
+}
+
+:root .btn-primary[aria-disabled='true'],
+:root .btn-primary.is-waiting {
+  background: var(--glass-1);
+  border-color: var(--glass-border);
+  color: var(--muted);
+  box-shadow: none;
+}
+
+:root .btn-secondary,
+:root .chip,
+:root .seg,
+:root .step-btn,
+:root .cn-btn,
+:root .player-pause,
+:root .status,
+:root .cn-chip,
+:root .cn-tag {
+  background: linear-gradient(135deg, var(--glass-1), var(--glass-2));
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border-color: var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 6px 18px rgba(30, 40, 90, 0.08);
+}
+
+:root .chip.is-on,
+:root .seg.is-on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #ffffff;
+  box-shadow: 0 10px 24px rgba(18, 18, 18, 0.2);
+}
+
+:root .back {
+  transition: transform 0.55s var(--spring), color 0.3s;
+}
+
+:root .back:hover {
+  transform: translateX(-3px);
+  color: var(--ink);
+}
+
+/* the sticky action bar is a sheet of glass */
+:root .actions {
+  background: linear-gradient(to top, rgba(251, 250, 248, 0.94), rgba(251, 250, 248, 0.62));
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+  border-top: 1px solid var(--glass-border);
+}
+
+/* ---------- type ---------- */
+
+:root .screen h1 {
+  font-size: 34px;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+:root .cn h1 {
+  font-size: 34px;
+  letter-spacing: -0.02em;
+}
+
+:root .song-title,
+:root .player-title,
+:root .cn-tile__value {
+  letter-spacing: -0.01em;
+}
+
+:root .price-amount {
+  font-family: var(--display);
+  font-weight: 700;
+}
+
+/* ---------- motion: screens and lists arrive, one after another ---------- */
+
+:root .screen > *,
+:root .cn > * {
+  animation: sn-rise 0.7s var(--ease-out) backwards;
+}
+
+:root .screen > :nth-child(2),
+:root .cn > :nth-child(2) {
+  animation-delay: 0.06s;
+}
+:root .screen > :nth-child(3),
+:root .cn > :nth-child(3) {
+  animation-delay: 0.12s;
+}
+:root .screen > :nth-child(4),
+:root .cn > :nth-child(4) {
+  animation-delay: 0.18s;
+}
+:root .screen > :nth-child(5),
+:root .cn > :nth-child(5) {
+  animation-delay: 0.24s;
+}
+:root .screen > :nth-child(6),
+:root .cn > :nth-child(6) {
+  animation-delay: 0.3s;
+}
+:root .screen > :nth-child(n + 7),
+:root .cn > :nth-child(n + 7) {
+  animation-delay: 0.36s;
+}
+
+/* the sticky bar slides up instead of rising with the content */
+:root .screen > .actions {
+  animation: sn-sheet 0.8s var(--ease-out) 0.2s backwards;
+}
+
+:root .list > *,
+:root .chips > *,
+:root .segs > *,
+:root .cn-figures > *,
+:root .stages > * {
+  animation: sn-pop 0.6s var(--spring) backwards;
+}
+
+:root .list > :nth-child(2),
+:root .chips > :nth-child(2),
+:root .segs > :nth-child(2),
+:root .cn-figures > :nth-child(2),
+:root .stages > :nth-child(2) {
+  animation-delay: 0.06s;
+}
+:root .list > :nth-child(3),
+:root .chips > :nth-child(3),
+:root .segs > :nth-child(3),
+:root .cn-figures > :nth-child(3),
+:root .stages > :nth-child(3) {
+  animation-delay: 0.12s;
+}
+:root .list > :nth-child(4),
+:root .chips > :nth-child(4),
+:root .segs > :nth-child(4),
+:root .cn-figures > :nth-child(4),
+:root .stages > :nth-child(4) {
+  animation-delay: 0.18s;
+}
+:root .list > :nth-child(n + 5),
+:root .chips > :nth-child(n + 5),
+:root .segs > :nth-child(n + 5),
+:root .stages > :nth-child(n + 5) {
+  animation-delay: 0.24s;
+}
+
+/* ---------- motion: things that are alive ---------- */
+
+/* the working bar flows from cobalt to fuchsia */
+:root .bar {
+  border-color: var(--glass-border);
+  background: rgba(18, 18, 18, 0.06);
+  border-radius: 999px;
+}
+
+:root .bar > span {
+  background: linear-gradient(90deg, var(--a), var(--b), var(--a));
+  background-size: 200% 100%;
+  animation: sn-flow 2.4s linear infinite;
+  border-radius: 999px;
+}
+
+/* the stage being worked on breathes */
+:root .stage.is-now .stage-label {
+  animation: sn-breathe 1.6s ease-in-out infinite;
+}
+
+/* a busy dot sends out a ring */
+:root .tone-busy .dot {
+  background: var(--a);
+  box-shadow: 0 0 0 0 rgba(47, 91, 255, 0.5);
+  animation: sn-ring 1.4s ease-out infinite;
+}
+
+/* the video: a big glass frame */
+:root .player {
+  border-radius: 28px;
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-hi),
+    0 30px 70px rgba(30, 40, 90, 0.25);
+  animation: sn-pop 0.8s var(--spring) backwards;
+}
+
+:root .player-progress > span {
+  background: linear-gradient(90deg, var(--a), var(--b));
+}
+
+/* the QR stays black on white whatever the theme */
+:root .qr {
+  background: #ffffff;
+  box-shadow: var(--glass-shadow);
+  animation: sn-pop 0.8s var(--spring) 0.2s backwards;
+}
+
+/* console: bars and splits grow in, new sales flash */
+:root .cn {
+  background: transparent;
+}
+
+:root .cn-section {
+  border-top: 1px solid var(--glass-border);
+  padding: 20px 22px;
+}
+
+:root .cn-kind__bar,
+:root .cn-split__seg,
+:root .cn-meter__fill {
+  transform-origin: left center;
+  animation: sn-grow 1.2s var(--ease-out) backwards;
+}
+
+:root .cn-kind__bar {
+  background: linear-gradient(90deg, var(--b), var(--a));
+}
+
+:root .cn-row--new td {
+  animation: sn-flash 1.6s var(--ease-out);
+}
+
+:root .cn-live .cn-dot {
+  background: var(--ok);
+  animation: sn-ring-ok 1.6s ease-out infinite;
+}
+
+/* ---------- keyframes ---------- */
+
+@keyframes sn-drift-a {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(140px, 90px) scale(1.18);
+  }
+}
+
+@keyframes sn-drift-b {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1.08);
+  }
+  50% {
+    transform: translate(-160px, -70px) scale(0.92);
+  }
+}
+
+@keyframes sn-sheen {
+  from {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  to {
+    transform: translateX(260%) skewX(-18deg);
+  }
+}
+
+@keyframes sn-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes sn-pop {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes sn-sheet {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes sn-flow {
+  from {
+    background-position: 0% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes sn-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes sn-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(47, 91, 255, 0.5);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(47, 91, 255, 0);
+  }
+}
+
+@keyframes sn-ring-ok {
+  0% {
+    box-shadow: 0 0 0 0 rgba(0, 166, 118, 0.5);
+  }
+  100% {
+    box-shadow: 0 0 0 9px rgba(0, 166, 118, 0);
+  }
+}
+
+@keyframes sn-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes sn-flash {
+  0% {
+    background: rgba(47, 91, 255, 0.18);
+  }
+  100% {
+    background: var(--panel);
+  }
+}

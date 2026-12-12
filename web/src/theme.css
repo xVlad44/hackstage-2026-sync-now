@@ -1,37 +1,49 @@
-/* SYNC NOW design tokens. The names and values come from DESIGN.md; components use the tokens, never raw values. */
-@import '@fontsource-variable/bricolage-grotesque';
-@import '@fontsource-variable/instrument-sans';
-@import '@fontsource/ibm-plex-mono/400.css';
-@import '@fontsource/ibm-plex-mono/500.css';
+/* SYNC NOW design tokens. Palette 4 "Vii" (design lead, 12 Dec): white ground, cobalt for actions, fuchsia for the
+   second series, liquid glass on top of drifting lights. The glass and motion layer is glass.css. */
+@import '@fontsource-variable/syne';
+@import '@fontsource-variable/schibsted-grotesk';
 
 :root {
   /* colour */
-  --bg: #111312;
-  --panel: #1e2220;
-  --line: #383d39;
-  --ink: #f4f1ea;
-  --muted: #a9a79f;
-  --btn-ink: #141614;
-  --a: #d9682a;
-  --b: #4a93e8;
-  --ok: #6fbf8a;
+  --bg: #fbfaf8;
+  --panel: rgba(255, 255, 255, 0.62);
+  --line: rgba(18, 18, 18, 0.12);
+  --ink: #121212;
+  --muted: rgba(18, 18, 18, 0.62);
+  --btn-ink: #ffffff;
+  --a: #2f5bff;
+  --b: #ff3d7f;
+  --ok: #00a676;
+
+  /* liquid glass */
+  --glass-1: rgba(255, 255, 255, 0.64);
+  --glass-2: rgba(255, 255, 255, 0.26);
+  --glass-border: rgba(255, 255, 255, 0.9);
+  --glass-hi: rgba(255, 255, 255, 1);
+  --glass-shadow: 0 18px 50px rgba(30, 40, 90, 0.14);
+  --glass-blur: blur(24px) saturate(170%);
+  --o1: #ff4f8b;
+  --o2: #3c6cff;
+  --o3: #ffd23f;
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
 
   /* type */
-  --display: 'Bricolage Grotesque Variable', system-ui, sans-serif;
-  --body: 'Instrument Sans Variable', system-ui, sans-serif;
-  --num: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  --display: 'Syne Variable', system-ui, sans-serif;
+  --body: 'Schibsted Grotesk Variable', system-ui, sans-serif;
+  --num: 'Schibsted Grotesk Variable', system-ui, sans-serif;
 
   /* space and shape (4px grid) */
   --space: 4px;
   --gap: 14px;
   --gutter: 20px;
   --gutter-console: 24px;
-  --radius: 6px;
+  --radius: 16px;
   --radius-chip: 999px;
   --touch: 44px;
   --btn-h: 52px;
 
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 *,

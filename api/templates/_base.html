@@ -5,20 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>{% block title %}SYNC NOW{% endblock %}</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111312'/%3E%3Cpath d='M9 21V11m5 14V7m5 12v-6m5 9V10' stroke='%23d9682a' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%232f5bff'/%3E%3Cpath d='M9 21V11m5 14V7m5 12v-6m5 9V10' stroke='%23ffffff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
   :root {
-    --bg: #111312;
-    --panel: #1e2220;
-    --line: #383d39;
-    --ink: #f4f1ea;
-    --muted: #a9a79f;
-    --btn-ink: #141614;
-    --a: #d9682a;
-    --ok: #6fbf8a;
-    --display: "Bricolage Grotesque Variable", system-ui, sans-serif;
-    --body: "Instrument Sans Variable", system-ui, sans-serif;
-    --num: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+    --bg: #fbfaf8;
+    --panel: rgba(255, 255, 255, 0.62);
+    --line: rgba(18, 18, 18, 0.12);
+    --ink: #121212;
+    --muted: rgba(18, 18, 18, 0.62);
+    --btn-ink: #ffffff;
+    --a: #2f5bff;
+    --ok: #00a676;
+    --display: "Syne Variable", "Syne", system-ui, sans-serif;
+    --body: "Schibsted Grotesk Variable", "Schibsted Grotesk", system-ui, sans-serif;
+    --num: "Schibsted Grotesk Variable", "Schibsted Grotesk", system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
@@ -72,9 +72,41 @@
     border-radius: 999px;
     background: var(--ink);
   }
+  body { overflow-x: clip; }
+  body::before, body::after {
+    content: "";
+    position: fixed;
+    z-index: -1;
+    border-radius: 50%;
+    filter: blur(90px);
+    pointer-events: none;
+  }
+  body::before {
+    width: 520px; height: 520px; left: -180px; top: -180px;
+    background: #ff4f8b; opacity: 0.45;
+    animation: sn-drift 26s ease-in-out infinite;
+  }
+  body::after {
+    width: 480px; height: 480px; right: -160px; bottom: -160px;
+    background: #3c6cff; opacity: 0.38;
+    animation: sn-drift 32s ease-in-out infinite reverse;
+  }
+  @keyframes sn-drift {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    50% { transform: translate(120px, 80px) scale(1.15); }
+  }
   section {
-    border-top: 1px solid var(--line);
-    padding: 14px 0;
+    margin: 12px 0;
+    padding: 16px 18px;
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    border-radius: 22px;
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.28));
+    -webkit-backdrop-filter: blur(24px) saturate(170%);
+    backdrop-filter: blur(24px) saturate(170%);
+    box-shadow: inset 0 1px 0 #ffffff, 0 18px 50px rgba(30, 40, 90, 0.14);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body::before, body::after { animation: none; }
   }
   dl {
     display: grid;
@@ -97,7 +129,8 @@
     }
     body { background: #ffffff; color: #141614; }
     main { max-width: none; padding: 0; }
-    section { break-inside: avoid; }
+    section { break-inside: avoid; background: #ffffff; box-shadow: none; border-color: #c9c6bd; }
+    body::before, body::after { display: none; }
     .no-print { display: none !important; }
   }
 </style>
