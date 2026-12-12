@@ -50,6 +50,31 @@ body::after {
   animation: sn-drift-a 32s ease-in-out infinite reverse;
 }
 
+/* on a phone the lights are smaller and softer, so the screen stays white and the text stays calm */
+@media (max-width: 700px) {
+  body::before {
+    width: 360px;
+    height: 360px;
+    left: -170px;
+    top: -150px;
+    opacity: 0.38;
+  }
+
+  body::after {
+    width: 320px;
+    height: 320px;
+    right: -170px;
+    opacity: 0.3;
+  }
+
+  #root::before {
+    width: 300px;
+    height: 300px;
+    bottom: -170px;
+    opacity: 0.4;
+  }
+}
+
 /* ---------- glass surfaces ---------- */
 
 :root .panel,
@@ -239,13 +264,7 @@ body::after {
   color: var(--ink);
 }
 
-/* the sticky action bar is a sheet of glass */
-:root .actions {
-  background: linear-gradient(to top, rgba(251, 250, 248, 0.94), rgba(251, 250, 248, 0.62));
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  backdrop-filter: blur(20px) saturate(160%);
-  border-top: 1px solid var(--glass-border);
-}
+/* the docked actions have no sheet behind them: flow.css fades the page into the ground instead */
 
 /* ---------- type ---------- */
 
@@ -303,9 +322,114 @@ body::after {
   animation-delay: 0.36s;
 }
 
-/* the sticky bar slides up instead of rising with the content */
-:root .screen > .actions {
-  animation: sn-sheet 0.8s var(--ease-out) 0.2s backwards;
+/* the actions slide up instead of rising with the content */
+:root .actions {
+  animation: sn-sheet 0.8s var(--ease-out) 0.25s backwards;
+}
+
+/* inside the pane, one thing after another */
+:root .pane > * {
+  animation: sn-rise 0.7s var(--ease-out) backwards;
+}
+:root .pane > :nth-child(1) {
+  animation-delay: 0.12s;
+}
+:root .pane > :nth-child(2) {
+  animation-delay: 0.18s;
+}
+:root .pane > :nth-child(3) {
+  animation-delay: 0.24s;
+}
+:root .pane > :nth-child(4) {
+  animation-delay: 0.3s;
+}
+:root .pane > :nth-child(n + 5) {
+  animation-delay: 0.36s;
+}
+:root .pane > .actions {
+  animation: sn-sheet 0.8s var(--ease-out) 0.4s backwards;
+}
+
+:root .how li {
+  animation: sn-rise 0.7s var(--ease-out) backwards;
+}
+:root .how li:nth-child(1) {
+  animation-delay: 0.3s;
+}
+:root .how li:nth-child(2) {
+  animation-delay: 0.4s;
+}
+:root .how li:nth-child(3) {
+  animation-delay: 0.5s;
+}
+
+/* the app bar mark turns once when the page opens */
+:root .appbar-logo {
+  animation: sn-pop 0.8s var(--spring) backwards;
+}
+
+:root .appbar-brand:hover .appbar-logo {
+  transform: rotate(-8deg) scale(1.06);
+}
+
+:root .appbar-logo,
+:root .appbar-step,
+:root .appbar-step-mark {
+  transition: transform 0.55s var(--spring), background-color 0.4s var(--ease-out), color 0.4s, width 0.5s var(--spring),
+    border-color 0.4s;
+}
+
+/* ---------- desktop: the floating bar, the pane and the showcase are glass ---------- */
+
+@media (min-width: 1024px) {
+  :root .appbar,
+  :root .pane,
+  :root .screen--results > .showcase {
+    background: linear-gradient(150deg, var(--glass-1), var(--glass-2));
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
+  }
+
+  :root .appbar {
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.4));
+    animation: sn-rise 0.7s var(--ease-out) backwards;
+  }
+
+  :root .pane {
+    position: relative;
+  }
+
+  :root .screen h1 {
+    font-size: clamp(40px, 3.3vw, 56px);
+    line-height: 1.02;
+    letter-spacing: -0.03em;
+  }
+
+  :root .how-n {
+    background: linear-gradient(150deg, var(--glass-1), var(--glass-2));
+    border: 1px solid var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-hi), 0 8px 20px rgba(30, 40, 90, 0.1);
+  }
+
+  :root .appbar-link {
+    transition: background-color 0.3s, transform 0.55s var(--spring);
+  }
+
+  :root .appbar-link:hover {
+    background: rgba(255, 255, 255, 0.85);
+    transform: translateX(2px);
+  }
+
+  :root .appbar-step.is-now {
+    box-shadow: 0 10px 24px rgba(18, 18, 18, 0.18);
+  }
+
+  :root .pane .notice,
+  :root .pane .panel {
+    box-shadow: inset 0 1px 0 var(--glass-hi), 0 8px 24px rgba(30, 40, 90, 0.08);
+  }
 }
 
 :root .list > *,

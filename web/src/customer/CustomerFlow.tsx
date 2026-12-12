@@ -24,8 +24,12 @@ import WorkingScreen from './WorkingScreen'
 import ResultsScreen from './ResultsScreen'
 import UseScreen from './UseScreen'
 import OutcomeScreen from './OutcomeScreen'
+import AppBar from './AppBar'
 
 type Step = 'start' | 'brief' | 'working' | 'results' | 'use' | 'outcome'
+
+/** Where each screen sits in the four steps the app bar shows. */
+const STEP_INDEX: Record<Step, number> = { start: 0, brief: 1, working: 1, results: 2, use: 3, outcome: 3 }
 
 const POLL_MS = 700
 const EXPLAIN_POLL_MS = 800
@@ -324,6 +328,7 @@ export default function CustomerFlow() {
 
   return (
     <div className="flow">
+      <AppBar current={STEP_INDEX[step]} onHome={reset} />
       {step === 'start' && (
         <StartScreen
           options={options}

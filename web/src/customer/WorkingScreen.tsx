@@ -70,64 +70,66 @@ export default function WorkingScreen({
         )}
       </header>
 
-      {up && (
-        <section className="panel" aria-label="Încărcarea clipului">
-          <p className="row-between">
-            <span>{uploading ? 'Încărcăm clipul' : 'Clip încărcat'}</span>
-            <span className="num">{uploadDone ? '100 %' : percent(up.loaded, up.total)}</span>
-          </p>
-          <div
-            className="bar"
-            role="progressbar"
-            aria-label="Încărcarea clipului"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={uploadDone ? 100 : Math.floor((up.loaded / Math.max(1, up.total)) * 100)}
-          >
-            <span style={{ width: uploadDone ? '100%' : `${Math.min(100, (up.loaded / Math.max(1, up.total)) * 100)}%` }} />
-          </div>
-          <p className="label num">
-            {megabytes(uploadDone ? up.total : up.loaded)} din {megabytes(up.total)}
-          </p>
-        </section>
-      )}
-
-      <ol className="stages" aria-live="polite">
-        {stages.map((s) => (
-          <li key={s.label} className={`stage is-${s.state}`}>
-            <span className="stage-label">{s.label}</span>
-            <span className="stage-side">
-              {s.detail && <span className="label num">{s.detail}</span>}
-              <StatusChip tone={STATE_TONE[s.state]}>{STATE_WORD[s.state]}</StatusChip>
-            </span>
-          </li>
-        ))}
-      </ol>
-
-      {failed && (
-        <Notice tone="accent" title="Ce nu a mers">
-          <p>{run.error ?? 'Eroare necunoscută.'}</p>
-        </Notice>
-      )}
-
-      <div className="actions">
-        {failed ? (
-          <>
-            <button type="button" className="btn btn-primary" onClick={onRetry}>
-              Încearcă din nou
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={onPreloaded}>
-              Folosește un clip pregătit
-            </button>
-            <button type="button" className="btn btn-quiet" onClick={onCancel}>
-              Înapoi la început
-            </button>
-          </>
-        ) : (
-          <button type="button" className="btn btn-secondary" onClick={onCancel}>
-            Renunță
-          </button>
+      <div className="pane">
+        {up && (
+          <section className="panel" aria-label="Încărcarea clipului">
+            <p className="row-between">
+              <span>{uploading ? 'Încărcăm clipul' : 'Clip încărcat'}</span>
+              <span className="num">{uploadDone ? '100 %' : percent(up.loaded, up.total)}</span>
+            </p>
+            <div
+              className="bar"
+              role="progressbar"
+              aria-label="Încărcarea clipului"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={uploadDone ? 100 : Math.floor((up.loaded / Math.max(1, up.total)) * 100)}
+            >
+              <span style={{ width: uploadDone ? '100%' : `${Math.min(100, (up.loaded / Math.max(1, up.total)) * 100)}%` }} />
+            </div>
+            <p className="label num">
+              {megabytes(uploadDone ? up.total : up.loaded)} din {megabytes(up.total)}
+            </p>
+          </section>
         )}
+
+        <ol className="stages" aria-live="polite">
+          {stages.map((s) => (
+            <li key={s.label} className={`stage is-${s.state}`}>
+              <span className="stage-label">{s.label}</span>
+              <span className="stage-side">
+                {s.detail && <span className="label num">{s.detail}</span>}
+                <StatusChip tone={STATE_TONE[s.state]}>{STATE_WORD[s.state]}</StatusChip>
+              </span>
+            </li>
+          ))}
+        </ol>
+
+        {failed && (
+          <Notice tone="accent" title="Ce nu a mers">
+            <p>{run.error ?? 'Eroare necunoscută.'}</p>
+          </Notice>
+        )}
+
+        <div className="actions">
+          {failed ? (
+            <>
+              <button type="button" className="btn btn-primary" onClick={onRetry}>
+                Încearcă din nou
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={onPreloaded}>
+                Folosește un clip pregătit
+              </button>
+              <button type="button" className="btn btn-quiet" onClick={onCancel}>
+                Înapoi la început
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn btn-secondary" onClick={onCancel}>
+              Renunță
+            </button>
+          )}
+        </div>
       </div>
     </main>
   )

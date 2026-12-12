@@ -65,12 +65,16 @@ export default function ResultsScreen({
   if (!songs.length) {
     return (
       <main className="screen">
-        <h1>Nicio piesă</h1>
-        <Notice title="Nu am găsit piese potrivite pentru acest clip." />
-        <div className="actions">
-          <button type="button" className="btn btn-primary" onClick={onRestart}>
-            Începe din nou
-          </button>
+        <header className="intro">
+          <h1>Nicio piesă</h1>
+        </header>
+        <div className="pane">
+          <Notice title="Nu am găsit piese potrivite pentru acest clip." />
+          <div className="actions">
+            <button type="button" className="btn btn-primary" onClick={onRestart}>
+              Începe din nou
+            </button>
+          </div>
         </div>
       </main>
     )
@@ -102,7 +106,7 @@ export default function ResultsScreen({
   })()
 
   return (
-    <main className="screen">
+    <main className="screen screen--results">
       <header className="intro">
         <h1>{songs.length === 1 ? 'Piesa pentru clipul tău' : 'Piesele pentru clipul tău'}</h1>
         <p className="lead">
@@ -123,7 +127,9 @@ export default function ResultsScreen({
         </div>
       </header>
 
-      <VideoPlayer src={src} title={current?.title ?? ''} autoTry={autoTry} placeholder={placeholder} />
+      <div className="showcase">
+        <VideoPlayer src={src} title={current?.title ?? ''} autoTry={autoTry} placeholder={placeholder} />
+      </div>
 
       <div className="list" role="radiogroup" aria-label="Piese găsite">
         {songs.map((s) => {

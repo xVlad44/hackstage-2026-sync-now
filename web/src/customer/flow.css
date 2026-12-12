@@ -1,21 +1,119 @@
-/* Phone flow. Tokens only (theme.css); phone first at 390, a centred column at desktop widths. */
+/* Customer flow. Phone first at 390: one column, the actions docked at the bottom. From 1024 wide it is a desktop
+   app: a floating bar with the steps, the intro on the left (sticky), the work on the right in one glass pane. */
 
 .flow {
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  overflow-x: clip;
 }
 
 .screen {
   width: 100%;
   max-width: 460px;
-  min-height: 100vh;
-  min-height: 100dvh;
-  padding: var(--gutter) var(--gutter) 0;
+  flex: 1 0 auto;
+  padding: calc(var(--space) * 2) var(--gutter) 0;
   display: flex;
   flex-direction: column;
   gap: var(--gap);
+}
+
+/* Everything a screen asks for, below its intro. On the phone it is plain; at desktop it is the glass pane. */
+.pane {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+/* ---- app bar ---- */
+
+.appbar {
+  width: 100%;
+  max-width: 460px;
+  padding: calc(var(--space) * 3) var(--gutter) calc(var(--space) * 2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--space) * 3);
+  z-index: 20;
+}
+
+.appbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--space) * 2.5);
+  min-height: var(--touch);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.appbar-logo {
+  width: 30px;
+  height: 30px;
+  color: var(--a);
+  flex: none;
+}
+
+.appbar-steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* On the phone a step is a short bar; its words stay for screen readers. */
+.appbar-step-mark {
+  display: block;
+  width: 18px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+  font-size: 0;
+  color: transparent;
+}
+
+.appbar-step-mark .icon {
+  display: none;
+}
+
+.appbar-step.is-done .appbar-step-mark {
+  background: var(--ink);
+}
+
+.appbar-step.is-now .appbar-step-mark {
+  width: 30px;
+  background: var(--a);
+}
+
+.appbar-step-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.appbar-link {
+  display: none;
+}
+
+/* the three steps on the start screen show at desktop only: on the phone the lead already says it */
+.how {
+  display: none;
 }
 
 .intro {
@@ -139,9 +237,21 @@
   margin-top: auto;
   display: grid;
   gap: calc(var(--space) * 2);
-  padding: calc(var(--space) * 3) 0 calc(var(--space) * 4 + env(safe-area-inset-bottom));
-  background: var(--bg);
-  border-top: 1px solid var(--line);
+  padding: calc(var(--space) * 4) 0 calc(var(--space) * 4 + env(safe-area-inset-bottom));
+}
+
+/* No box behind the buttons: the page fades into the ground under them, full width, with no edge. */
+.actions::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  width: 100vw;
+  top: calc(var(--space) * -10);
+  bottom: 0;
+  transform: translateX(-50%);
+  pointer-events: none;
+  background: linear-gradient(to top, var(--bg) 45%, color-mix(in srgb, var(--bg) 70%, transparent) 75%, transparent);
 }
 
 /* ---- fields ---- */
@@ -595,19 +705,243 @@
   background: var(--a);
 }
 
-@media (min-width: 900px) {
+/* ---- desktop: a real two-column app ---- */
+
+@media (min-width: 1024px) {
+  .appbar {
+    position: sticky;
+    top: 16px;
+    width: calc(100% - 64px);
+    max-width: 1240px;
+    margin-top: 16px;
+    padding: 8px 8px 8px 18px;
+    border-radius: 999px;
+  }
+
+  .appbar-steps {
+    gap: 4px;
+  }
+
+  .appbar-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 16px 0 6px;
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  .appbar-step-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--line);
+    background: transparent;
+    font-family: var(--num);
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+
+  .appbar-step-mark .icon {
+    display: block;
+    width: 14px;
+    height: 14px;
+  }
+
+  .appbar-step.is-done {
+    color: var(--ink);
+  }
+
+  .appbar-step.is-done .appbar-step-mark {
+    background: transparent;
+    border-color: var(--a);
+    color: var(--a);
+  }
+
+  .appbar-step.is-now {
+    background: var(--ink);
+    color: #ffffff;
+  }
+
+  .appbar-step.is-now .appbar-step-mark {
+    width: 28px;
+    background: var(--a);
+    border-color: var(--a);
+    color: #ffffff;
+  }
+
+  .appbar-step-label {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+  }
+
+  .appbar-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 20px;
+    border-radius: 999px;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
   .screen {
-    padding-top: calc(var(--gutter) * 2);
+    max-width: 1240px;
+    padding: 56px 32px 72px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    column-gap: clamp(40px, 5vw, 88px);
+    align-items: start;
+    align-content: center;
+  }
+
+  .screen > .intro {
+    position: sticky;
+    top: 120px;
+    padding-top: 28px;
+    gap: 16px;
+  }
+
+  .screen > .intro .lead {
+    font-size: 18px;
+    line-height: 1.5;
+    max-width: 42ch;
+  }
+
+  .how {
+    display: grid;
+    gap: 14px;
+    margin: 20px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .how li {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 15px;
+    font-weight: 500;
+  }
+
+  .how-n {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    font-weight: 700;
+    color: var(--a);
+  }
+
+  .pane {
+    padding: 36px;
+    border-radius: 32px;
+    gap: 26px;
+  }
+
+  /* the actions close the pane: one row, no dock, no fade */
+  .actions {
+    position: static;
+    margin-top: 4px;
+    padding: 26px 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    border-top: 1px solid var(--line);
+  }
+
+  .actions::before {
+    content: none;
+  }
+
+  .actions > .btn {
+    width: auto;
+    min-width: 210px;
+    padding-inline: 30px;
+  }
+
+  .actions > .hint {
+    flex-basis: 100%;
+    text-align: left;
+  }
+
+  .actions > .price-row {
+    flex: 1 1 260px;
+  }
+
+  /* results: the reasons and the list on the left, the edit on the right in a showcase */
+  .screen--results {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+    grid-template-areas:
+      'intro showcase'
+      'list showcase'
+      'actions showcase';
+    grid-template-rows: auto auto 1fr;
+    row-gap: 24px;
+  }
+
+  .screen--results > .intro {
+    grid-area: intro;
+    position: static;
+  }
+
+  .screen--results > .showcase {
+    grid-area: showcase;
+    position: sticky;
+    top: 104px;
+    display: flex;
+    justify-content: center;
+    padding: 28px;
+    border-radius: 32px;
+  }
+
+  .screen--results > .list {
+    grid-area: list;
+  }
+
+  .screen--results > .actions {
+    grid-area: actions;
+    align-self: start;
+  }
+
+  .screen--results .player {
+    width: min(100%, calc((100dvh - 250px) * 9 / 16));
   }
 }
 
 /* Segmented buttons never break a word in two ("Români / a"); a long label wraps between words. */
 .seg {
-  padding-inline: calc(var(--space) * 2);
+  flex: 0 0 auto;
+  min-width: 0;
+  padding-inline: calc(var(--space) * 4.5);
   text-align: center;
-  overflow-wrap: normal;
-  word-break: normal;
-  hyphens: none;
+  white-space: nowrap;
+}
+
+/* Times, lengths and prices read as words, not as a table: tabular figures space out ":" and ",". */
+.lead .num,
+.song-meta,
+.price-amount,
+.licence-id {
+  font-variant-numeric: proportional-nums;
 }
 
 /* The example price sits in the sticky bar so it stays in view while the options change. */
