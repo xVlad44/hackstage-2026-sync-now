@@ -2,7 +2,7 @@
 
 Run it: `scripts/dev.sh` serves the built app on port 8000. For UI work, `cd web && pnpm dev` (port 5173, proxies
 `/api`, `/media`, `/licence` to 8000) or `pnpm dev:mock` (no server needed, canned data). `pnpm build` writes
-`web/dist`, which the API serves. Design rules: `DESIGN.md`. Screens as they looked at 11:35: `docs/screens`.
+`web/dist`, which the API serves. Design rules: `DESIGN.md`.
 
 What exists: the phone flow in `web/src/customer/` (start, typed brief, working, results with video, use and
 price, outcome with QR or refusal), the console in `web/src/console/`, the licence page in `api/templates/`.

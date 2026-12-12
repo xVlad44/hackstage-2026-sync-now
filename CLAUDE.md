@@ -38,7 +38,7 @@ How big is the change?
 | 4. Variants | `/design-shotgun` | Two or three directions for the new screen, side by side on one board. The team picks one before any of it is built |
 | 5. Build | `/design-html` | The picked variant as real HTML and CSS, then brought into the repo with its own components and tokens |
 | 6. Review | `/design-review` | While building (`--build`) and once more on the finished screens. Fix every finding, or write down why not |
-| 7. Look | `/browse` | A real browser on the changed flow: phone at 390 wide, console at 1440 wide. Screenshots of both go to `docs/screens/` |
+| 7. Look | `/browse` | A real browser on the changed flow: phone at 390 wide, console at 1440 wide. Screenshots of both go to `docs/screens/`, which stays on your laptop (git-ignored); the ones the README shows are in `docs/img/` |
 
 Next to the pipeline:
 
