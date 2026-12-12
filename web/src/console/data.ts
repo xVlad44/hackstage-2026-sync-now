@@ -67,6 +67,7 @@ export interface Sale {
   identity: string | null;
   /** The engine's line about the brand after a decision with remember_brand. */
   brand_note: string | null;
+  clearance: Clearance | null;
   lead_reasons: string[];
   seconds_to_draft: number | null;
   seed: boolean | null;
@@ -75,6 +76,31 @@ export interface Sale {
   issued_at: string | null;
   revoked_at: string | null;
   revoked_by: string | null;
+}
+
+/** One platform step of a draft: which brand account goes on which platform's allow list, or which proof to give. */
+export interface ClearanceItem {
+  platform: string;
+  platformLabel: string;
+  account: string | null;
+  kind: string | null; // "allowlist" | "proof"
+  title: string | null;
+  what: string | null;
+  who: string | null;
+  caution: string | null;
+  status: string | null; // "missing_account" | "prepared" | "done"
+  statusLabel: string | null;
+  doneAt: string | null;
+  source: string | null;
+}
+
+/** The label's checklist for a draft (sale "clearance"; null on a refused sale or an older server). Nothing is
+ *  sent anywhere by the product. */
+export interface Clearance {
+  from: string | null;
+  to: string | null;
+  items: ClearanceItem[];
+  note: string | null;
 }
 
 /** One step of a sale's decision trail (GET /api/sales/{sale_id} -> events). */
@@ -251,6 +277,7 @@ export function readSale(item: unknown, i = 0): Sale | null {
     decided_at: str(o.decided_at),
     identity: str(o.identity),
     brand_note: pick(o, ["brand_note", "decision.brand_note"], str),
+    clearance: readClearance(o.clearance),
     lead_reasons: strList(o.lead_reasons) ?? [],
     seconds_to_draft: num(o.seconds_to_draft),
     seed: bool(o.seed),
@@ -260,6 +287,40 @@ export function readSale(item: unknown, i = 0): Sale | null {
     revoked_at: str(o.revoked_at),
     revoked_by: str(o.revoked_by),
   };
+}
+
+export function readClearance(v: unknown): Clearance | null {
+  const o = obj(v);
+  if (!o) return null;
+  const w = obj(o.window);
+  const items: ClearanceItem[] = [];
+  for (const it of Array.isArray(o.items) ? (o.items as unknown[]) : []) {
+    const i = obj(it);
+    const platform = i ? str(i.platform) : null;
+    if (!i || !platform) continue;
+    items.push({
+      platform,
+      platformLabel: str(i.platform_label) ?? platform,
+      account: str(i.account),
+      kind: str(i.kind),
+      title: str(i.title),
+      what: str(i.what),
+      who: str(i.who),
+      caution: str(i.caution),
+      status: str(i.status),
+      statusLabel: str(i.status_label),
+      doneAt: str(i.done_at),
+      source: str(i.source),
+    });
+  }
+  return { from: w ? str(w.from) : null, to: w ? str(w.to) : null, items, note: str(o.note) };
+}
+
+/** The answer of POST /api/sales/{sale_id}/clearance: the sale with its clearance, or the clearance itself. */
+export function readClearanceAnswer(raw: unknown): Clearance | null {
+  const o = obj(raw);
+  if (!o) return null;
+  return o.clearance !== undefined ? readClearance(o.clearance) : Array.isArray(o.items) ? readClearance(o) : null;
 }
 
 export function readSales(raw: unknown): Sale[] {
@@ -630,6 +691,10 @@ export interface Source {
   leadBrief(saleId: string): Promise<LeadBrief>;
   /** POST /api/assist/screen/{sale_id}. Up to ~20 s. 404 on an older server; 503 with a Romanian message. */
   screenAd(saleId: string): Promise<AdScreen>;
+  /** POST /api/sales/{sale_id}/clearance {platform, status}: mark a platform step done, or undo the mark. */
+  setClearance(saleId: string, platform: string, status: "done" | "prepared"): Promise<Clearance | null>;
+  /** GET /api/sales/{sale_id}/clearance/request: the text for the distributor. 409: nothing to ask; 404: older server. */
+  clearanceRequest(saleId: string): Promise<{ text: string | null; note: string | null }>;
 }
 
 /** The model can take up to 20 seconds; a little more before the console gives up. */
@@ -653,6 +718,12 @@ export const apiSource: Source = {
   revoke: async (id) => readSaleDetail(await postJson(`${salePath(id)}/revoke`, { by: "label" })).sale,
   leadBrief: async (id) => readLeadBrief(await postJson(`/api/assist/lead-brief/${encodeURIComponent(id)}`, {}, ASSIST_MS)),
   screenAd: async (id) => readAdScreen(await postJson(`/api/assist/screen/${encodeURIComponent(id)}`, {}, ASSIST_MS)),
+  setClearance: async (id, platform, status) =>
+    readClearanceAnswer(await postJson(`${salePath(id)}/clearance`, { platform, status })),
+  clearanceRequest: async (id) => {
+    const o = obj(await getJson(`${salePath(id)}/clearance/request`, 6000));
+    return { text: o ? str(o.text) : null, note: o ? str(o.note) : null };
+  },
 };
 
 // ---------- derived figures (used when /api/summary leaves a field out) ----------
@@ -771,14 +842,30 @@ interface MockTemplate {
   /** Not from a signed-in account: the brand cannot be remembered. */
   guest?: boolean;
   customerLine?: string;
+  /** The draft's platform steps (fictional handles). */
+  clear?: MockClear[];
+}
+
+interface MockClear {
+  platform: "youtube" | "instagram" | "facebook" | "tiktok";
+  account: string | null;
+  status: "missing_account" | "prepared" | "done";
 }
 
 const PENDING_BETTING = "Așteaptă acordul artistului pentru categoria Pariuri și jocuri de noroc";
 const PENDING_RIGHTS = "Așteaptă verificarea drepturilor piesei de către casa de discuri";
 
 const MOCK_TEMPLATES: MockTemplate[] = [
-  { kind: "local_brand", name: "Cafeneaua din Colț", category: "coffee", song: "demo-01", platforms: ["tiktok", "instagram"], paid: false, territory: "RO", videos: 1, amount: 149, status: "draft_issued", rule: "auto" },
-  { kind: "agency", name: "Agenția Model", category: "fashion", song: "demo-02", platforms: ["instagram"], paid: true, territory: "RO", videos: 3, amount: 420, status: "draft_issued", rule: "auto" },
+  { kind: "local_brand", name: "Cafeneaua din Colț", category: "coffee", song: "demo-01", platforms: ["tiktok", "instagram"], paid: false, territory: "RO", videos: 1, amount: 149, status: "draft_issued", rule: "auto",
+    clear: [
+      { platform: "instagram", account: "@cafeneaua.din.colt.demo", status: "done" },
+      { platform: "tiktok", account: "@cafeneauadincolt.demo", status: "prepared" },
+    ] },
+  { kind: "agency", name: "Agenția Model", category: "fashion", song: "demo-02", platforms: ["instagram", "youtube"], paid: true, territory: "RO", videos: 3, amount: 420, status: "draft_issued", rule: "auto",
+    clear: [
+      { platform: "youtube", account: "@agentiamodel.demo", status: "prepared" },
+      { platform: "instagram", account: null, status: "missing_account" },
+    ] },
   { kind: "local_brand", name: "Pariuri Fictive", category: "betting", song: "demo-01", platforms: ["tiktok", "instagram"], paid: true, territory: "RO", videos: 2, amount: 310, status: "pending_approval", reason: PENDING_BETTING, rule: "approval" },
   { kind: "creator_brand_deal", name: "Ceai de Probă", category: "soft_drinks", song: "demo-02", platforms: ["tiktok"], paid: false, territory: "RO", videos: 1, amount: 89, status: "draft_issued", rule: "auto", noTrail: true },
   { kind: "festival_sponsor", name: "Festivalul Imaginar", category: "events", song: "demo-03", platforms: ["tiktok", "youtube_shorts"], paid: false, territory: "RO", videos: 2, amount: 240, status: "pending_approval", reason: PENDING_RIGHTS, rule: "rights" },
@@ -797,6 +884,83 @@ const MOCK_SPLIT_NOTE =
   "Artistul este plătit din partea de master, după contractul lui cu casa de discuri. Împărțire exemplu.";
 
 const pad = (n: number, w: number) => String(n).padStart(w, "0");
+
+/** The example steps, in the engine's shape (one per platform of the use; TikTok is a proof, the others an allow
+ *  list). Texts are short examples, not the engine's. */
+const CLEAR_STEP: Record<MockClear["platform"], { label: string; kind: string; title: string; what: string; who: string; caution: string; source: string }> = {
+  youtube: {
+    label: "YouTube",
+    kind: "allowlist",
+    title: "Lista albă Content ID",
+    what: "Canalul brandului intră pe lista albă a celui care ține Content ID pentru catalog, ca clipurile lui să nu fie revendicate automat.",
+    who: "Casa de discuri sau distribuitorul ei",
+    caution: "Lista ține de canal, nu de piesă: canalul se scoate de pe listă la sfârșitul perioadei.",
+    source: "Exemplu pentru demo",
+  },
+  instagram: {
+    label: "Instagram",
+    kind: "allowlist",
+    title: "Lista albă Meta",
+    what: "Contul brandului intră pe lista albă a deținătorului de drepturi, ca sunetul să nu fie oprit automat.",
+    who: "Deținătorul de drepturi, de obicei prin distribuitor",
+    caution: "De confirmat cu distribuitorul dacă lista acoperă și postările promovate.",
+    source: "Exemplu pentru demo",
+  },
+  facebook: {
+    label: "Facebook",
+    kind: "allowlist",
+    title: "Lista albă Meta",
+    what: "Pagina brandului intră pe lista albă a deținătorului de drepturi, ca sunetul să nu fie oprit automat.",
+    who: "Deținătorul de drepturi, de obicei prin distribuitor",
+    caution: "De confirmat cu distribuitorul dacă lista acoperă și postările promovate.",
+    source: "Exemplu pentru demo",
+  },
+  tiktok: {
+    label: "TikTok",
+    kind: "proof",
+    title: "Dovada draftului pentru TikTok",
+    what: "TikTok nu are o listă albă publică: brandul urcă clipul cu sunetul inclus și păstrează draftul ca dovadă.",
+    who: "Brandul, cu draftul de la casa de discuri",
+    caution: "TikTok poate opri sunetul dacă socotește folosirea neautorizată.",
+    source: "Exemplu pentru demo",
+  },
+};
+const CLEAR_STATUS: Record<MockClear["status"], string> = {
+  missing_account: "Brandul nu a dat contul",
+  prepared: "Pregătit, de făcut",
+  done: "Marcat ca făcut de casa de discuri",
+};
+const CLEAR_NOTE = "Pași pregătiți pentru casa de discuri și distribuitorul ei. Nimic nu a fost trimis. (exemplu)";
+
+function mockClearItem(c: MockClear, at: Date): Obj {
+  const step = CLEAR_STEP[c.platform];
+  return {
+    platform: c.platform,
+    platform_label: step.label,
+    account: c.account,
+    kind: step.kind,
+    title: step.title,
+    what: step.what,
+    who: step.who,
+    caution: step.caution,
+    status: c.status,
+    status_label: CLEAR_STATUS[c.status],
+    done_at: c.status === "done" ? new Date(at.getTime() + 5 * 60_000).toISOString() : null,
+    source: step.source,
+  };
+}
+
+function mockClearance(t: MockTemplate, at: Date, issued: boolean): Obj | null {
+  if (!t.clear) return null;
+  const to = new Date(at);
+  to.setFullYear(to.getFullYear() + 1);
+  const day = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1, 2)}-${pad(d.getDate(), 2)}`;
+  return {
+    window: issued ? { from: day(at), to: day(to) } : { from: null, to: null },
+    items: t.clear.map((c) => mockClearItem(c, at)),
+    note: CLEAR_NOTE,
+  };
+}
 
 function mockSale(n: number, at: Date, seed: boolean): Obj {
   const t = MOCK_TEMPLATES[n % MOCK_TEMPLATES.length] ?? MOCK_TEMPLATES[0]!;
@@ -826,6 +990,7 @@ function mockSale(n: number, at: Date, seed: boolean): Obj {
     decision: { by: "rules", rule: t.rule ?? "auto", at: created, customer_line: t.customerLine ?? null },
     rule_now: t.ruleNow ?? null,
     identity: t.guest ? "guest" : "account",
+    clearance: refused ? null : mockClearance(t, at, issued),
     decided_at: t.status === "pending_approval" || t.status === "lead" ? null : created,
     lead_reasons: t.leadReasons ?? [],
     flow_started_at: issued ? new Date(at.getTime() - (38 + (n % 5) * 7) * 1000).toISOString() : null,
@@ -849,6 +1014,8 @@ const EVENT_LABEL: Record<string, string> = {
   draft_issued: "Draft emis",
   revoked: "Draft retras",
   lead_prepared: "Pregătită pentru echipa de parteneriate",
+  clearance_done: "Pas de platformă marcat ca făcut",
+  clearance_undone: "Marcaj de platformă retras",
 };
 
 function mockEvent(kind: string, at: string, by: string, text: string): Obj {
@@ -1013,6 +1180,64 @@ export function createMockSource(opts: MockOptions = {}): Source {
         }),
         1800,
       );
+    },
+    setClearance: async (id, platform, status) => {
+      if (opts.failWrites) return fail();
+      const row = find(id);
+      if (row.status !== "draft_issued") {
+        throw new ApiError(409, "Pașii pe platforme se marchează doar pe un draft emis.", "not_issued");
+      }
+      const cl = obj(row.clearance);
+      const items = cl && Array.isArray(cl.items) ? (cl.items as Obj[]) : [];
+      const item = items.find((i) => i.platform === platform);
+      if (!cl || !item) throw new ApiError(404, `Platforma ${platform} nu este în folosirea cererii ${id}.`, "unknown_platform");
+      const label = String(item.platform_label);
+      if (status === "done" && !item.account) {
+        throw new ApiError(409, `Brandul nu a dat contul de ${label}. Pasul nu se poate marca ca făcut fără cont.`, "missing_account");
+      }
+      if ((item.status === "done") === (status === "done")) return delay(readClearance(cl), 250);
+      const back = item.kind === "allowlist" && !item.account ? "missing_account" : "prepared";
+      const next = items.map((i) =>
+        i.platform === platform
+          ? status === "done"
+            ? { ...i, status: "done", status_label: CLEAR_STATUS.done, done_at: nowIso() }
+            : { ...i, status: back, status_label: CLEAR_STATUS[back], done_at: null }
+          : i,
+      );
+      const clearance = { ...cl, items: next };
+      changes.set(id, { ...(changes.get(id) ?? {}), clearance });
+      const text =
+        status === "done"
+          ? `Casa de discuri a marcat ca făcut pasul „${String(item.title)}” pentru ${label} (${String(item.account)}).`
+          : `Casa de discuri a retras marcajul pasului „${String(item.title)}” pentru ${label}.`;
+      later.set(id, [...(later.get(id) ?? []), mockEvent(status === "done" ? "clearance_done" : "clearance_undone", nowIso(), "label", text)]);
+      return delay(readClearance(clearance), 400);
+    },
+    clearanceRequest: async (id) => {
+      const row = find(id);
+      const cl = obj(row.clearance);
+      const items = cl && Array.isArray(cl.items) ? (cl.items as Obj[]) : [];
+      const asked = items.filter((i) => i.kind === "allowlist" && i.account);
+      if (row.status !== "draft_issued" || !asked.length) {
+        throw new ApiError(409, "Brandul nu a dat niciun cont pentru o listă albă. Nu e nimic de cerut distribuitorului.", "no_accounts");
+      }
+      const w = obj(cl?.window);
+      const lines = asked.map((i) => `${String(i.platform_label)}, ${String(i.account)}: vă rugăm să îl adăugați pe lista albă.`);
+      const text = [
+        "Bună ziua,",
+        "",
+        "Pentru draftul de mai jos, vă rugăm să treceți pe lista albă conturile brandului.",
+        "",
+        `Brand: ${String(row.customer_name)}`,
+        `Piesa: „${String(row.song_title)}”`,
+        `Draft: ${String(row.licence_id)}`,
+        `Perioada: ${String(w?.from ?? "")} – ${String(w?.to ?? "")}`,
+        "",
+        ...lines,
+        "",
+        "Mulțumim.",
+      ].join("\n");
+      return delay({ text, note: "Text pregătit. Nimic nu a fost trimis." }, 250);
     },
     screenAd: async (id) => {
       if (opts.failWrites) return fail();

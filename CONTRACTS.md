@@ -207,6 +207,33 @@ and `decision` `{"by": "rules" | "label", "rule": "auto" | "approval" | "refused
 "brand_blocked" | "rights", "at": "..."}`. A waiting Sale has no `licence_id` until it is approved. How a request is
 decided, the artist's settings and their endpoints: `docs/artist-controls-api.md`.
 
+**Clearance: platform accounts and a checklist (since the evening of 12 Dec; `api/commerce/clearance.py`).** Nothing
+is ever sent to a platform or a distributor, and no account is said to be on a list unless the label marked the step
+done. `POST /api/sales` takes optional `"accounts": {"instagram", "facebook", "youtube", "tiktok"}`, what the brand
+typed per platform: trimmed, at most 80 characters each, empty ones and keys outside the use's platforms dropped
+(the use's ids map to these keys in `labels.PLATFORM_ACCOUNT_KEYS`: `youtube_shorts` -> `youtube`, the others the
+same); stored as the Sale's `accounts` (`{}` on older sales). `POST /api/quote` ignores it. The label's marks are
+stored as `clearance_marks` (`{"youtube": {"status": "done", "at", "by": "label"}}`). Every Sale answer carries
+`clearance` (null for a refused Sale): `{"window": {"from": "2026-12-12" | null, "to": "2027-03-12" | null}, "items":
+[...], "note": "Pași pregătiți pentru casa de discuri și distribuitorul ei. Nimic nu a fost trimis și niciun cont nu a
+fost trecut pe vreo listă."}`. `window` is the draft's issue date and that date plus the use's months (nulls while
+no draft is issued). One item per platform of the use, in the order YouTube, Instagram, Facebook, TikTok (Instagram
+and Facebook are two items): `{"platform": "youtube", "platform_label": "YouTube", "account": "…" | null, "kind":
+"allowlist" | "proof", "title", "what", "who", "caution", "status": "missing_account" | "prepared" | "done",
+"status_label", "done_at": null | "…Z", "source": "support.google.com/youtube/answer/6070344"}`; the fixed texts are
+in `clearance.STEPS` (YouTube "Lista albă Content ID", Meta "Lista albă Meta", TikTok "Dovada licenței pentru
+TikTok", kind `proof`). `status_label`: "Brandul nu a dat contul" (an allowlist item without an account; TikTok's
+item is `prepared` with or without one), "Pregătit, de făcut", "Marcat ca făcut de casa de discuri, 12 decembrie
+2026, 18:50". `POST /api/sales/{sale_id}/clearance` `{"platform": "youtube", "status": "done" | "prepared"}`: the
+label marks a step done or takes the mark back; the Sale with its trail (`clearance_done`, `clearance_undone`
+events). 404 `unknown_sale` or `unknown_platform` (not in the use); 409 `not_issued` (the draft is not issued) or
+`missing_account` (done without an account); 422 for another status. `GET /api/sales/{sale_id}/clearance/request`:
+`{"text", "note": "Text pregătit. Nimic nu a fost trimis."}`, a short Romanian text for the distributor with the
+brand, the song and artist, the draft number, the period and, per allowlist step with an account, what is asked
+(YouTube: the channel on the Content ID allowlist and off it on the end date; Meta: the Instagram account and the
+Facebook Page on the allow list, and whether it covers promoted posts and ads); TikTok is never in it. 409
+`not_issued` or `no_accounts`. The licence page shows a "Platforme" block after the use.
+
 ## 6. Catalogue (C owns, A reads): `catalogue.json`
 
 ```json
@@ -244,6 +271,8 @@ give the result per song: `categories` (category id to `auto`, `approval` or `re
 | `PUT /api/brands` | Validate or block a brand |
 | `GET /licence/{licence_id}` | The public verification page for a draft licence; shows its live status |
 | `POST /api/sales/{sale_id}/revoke` | The label withdraws an issued draft (status `revoked`) |
+| `POST /api/sales/{sale_id}/clearance` | The label marks a platform step done, or takes the mark back (shape 5, "Clearance") |
+| `GET /api/sales/{sale_id}/clearance/request` | A prepared text for the label's distributor; nothing is sent |
 | `GET /api/licences/{licence_id}/status` | `active`, `revoked` or `expired`; the licence page asks it every 3 s |
 | `GET /api/accounts`, `GET /api/account` | The demo accounts (no sign-in); the phone opens as one of them |
 | `GET /api/scenes` | The team's rehearsed scenes, each with the exact match-and-render body and whether it replays a saved run |

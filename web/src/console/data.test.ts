@@ -8,13 +8,14 @@ import {
   mergeSummary,
   readAdScreen,
   readCatalogue,
+  readClearanceAnswer,
   readEvents,
   readLeadBrief,
   readSaleDetail,
   readSales,
   readSummary,
 } from "./data";
-import { fmtTime, fmtWhen, lowerFirst, personDecisionText, plural, refusalText, rightsLabel, secondsLabel, statusText, waitedLabel } from "./words";
+import { fmtDay, fmtTime, fmtWhen, lowerFirst, personDecisionText, plural, refusalText, rightsLabel, secondsLabel, statusText, waitedLabel } from "./words";
 
 const now = new Date().toISOString();
 
@@ -165,6 +166,32 @@ describe("console data readers", () => {
     expect(readAdScreen({ checked: false, note: "Fără cadre." })).toMatchObject({ checked: false, note: "Fără cadre.", seen: [] });
   });
 
+  it("reads a draft's platform steps, and nothing when the server sends none", () => {
+    const clearance = {
+      window: { from: "2026-12-12", to: "2027-12-12" },
+      items: [
+        { platform: "tiktok", platform_label: "TikTok", account: "@exemplu.demo", kind: "allowlist", status: "done", status_label: "Făcut", done_at: now, source: "Ghid TikTok" },
+        { platform: "instagram", kind: "proof", account: null, status: "missing_account" },
+        { platform: null, title: "fără platformă" },
+      ],
+      note: "Nimic nu a fost trimis.",
+    };
+    const [s] = readSales([{ ...sale, clearance }]);
+    expect(s?.clearance?.from).toBe("2026-12-12");
+    expect(s?.clearance?.items.map((i) => i.platform)).toEqual(["tiktok", "instagram"]);
+    expect(s?.clearance?.items[0]?.statusLabel).toBe("Făcut");
+    expect(s?.clearance?.items[1]?.platformLabel).toBe("instagram");
+    expect(s?.clearance?.items[1]?.account).toBeNull();
+    expect(s?.clearance?.note).toBe("Nimic nu a fost trimis.");
+    expect(readSales([sale])[0]?.clearance).toBeNull();
+    expect(readSales([{ ...sale, clearance: null }])[0]?.clearance).toBeNull();
+    const [open] = readSales([{ ...sale, clearance: { window: null, items: [] } }]);
+    expect(open?.clearance).toEqual({ from: null, to: null, items: [], note: null });
+    expect(readClearanceAnswer({ ...sale, clearance })?.items).toHaveLength(2);
+    expect(readClearanceAnswer(clearance)?.items).toHaveLength(2);
+    expect(readClearanceAnswer({ ok: true })).toBeNull();
+  });
+
   it("counts customer kinds over every row given, any date", () => {
     const old = { ...sale, sale_id: "s_000", created_at: "2025-01-01T00:00:00Z", customer_kind: "agency" };
     expect(countKinds(readSales([sale, old]))).toEqual({ local_brand: 0, festival_sponsor: 1, creator_brand_deal: 0, agency: 1 });
@@ -224,6 +251,14 @@ describe("console words", () => {
     expect(fmtWhen(new Date(2025, 11, 11, 15, 22, 3).toISOString(), today)).toBe("11 dec 2025, 15:22");
     expect(fmtWhen(null, today)).toBe("—");
   });
+  it("writes a calendar day with its year", () => {
+    expect(fmtDay("2026-12-12")).toBe("12 dec. 2026");
+    expect(fmtDay("2027-05-03")).toBe("3 mai 2027");
+    expect(fmtDay(new Date(2027, 0, 9, 12).toISOString())).toBe("9 ian. 2027");
+    expect(fmtDay(null)).toBeNull();
+    expect(fmtDay("x")).toBeNull();
+  });
+
   it("says how long a request has waited", () => {
     const t = new Date(2026, 11, 12, 10, 0, 0);
     const at = t.toISOString();

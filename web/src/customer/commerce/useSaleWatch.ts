@@ -1,10 +1,10 @@
 // Keeps one sale fresh while its outcome can still change: every 2 s while it waits for the artist's agreement,
-// every 4 s while a draft is issued (the label can withdraw it). Stops on unmount, on a final status and in mock
+// every 4 s while a draft is issued (the label can withdraw it, or mark a step of its clearance). Stops on unmount, on a final status and in mock
 // mode; a failed check is retried on the next tick, a 404 stops it.
 
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, isMock, type Sale } from '../../api'
-import { fetchSale, isAbort } from './commerceApi'
+import { clearanceSignature, fetchSale, isAbort } from './commerceApi'
 
 const WAITING_MS = 2000
 const ISSUED_MS = 4000
@@ -28,6 +28,11 @@ export function useSaleWatch(sale: Sale, onChange: (next: Sale) => void): SaleWa
   useEffect(() => {
     changed.current = onChange
   })
+  // The clearance steps last seen: a step the label marks is handed over without a change of status.
+  const steps = useRef(clearanceSignature(sale))
+  useEffect(() => {
+    steps.current = clearanceSignature(sale)
+  }, [sale])
 
   const every = sale.status === 'pending_approval' ? WAITING_MS : sale.status === 'draft_issued' ? ISSUED_MS : 0
   const active = every > 0 && !gone && !isMock()
@@ -53,6 +58,11 @@ export function useSaleWatch(sale: Sale, onChange: (next: Sale) => void): SaleWa
           // The new status restarts this effect (or ends it on a final status).
           changed.current(next)
           return
+        }
+        const nextSteps = clearanceSignature(next)
+        if (nextSteps !== steps.current) {
+          steps.current = nextSteps
+          changed.current(next)
         }
       } catch (e) {
         if (stopped || isAbort(e)) return

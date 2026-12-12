@@ -111,6 +111,16 @@
   </dl>
 </section>
 
+{% if clearance and clearance['items'] %}
+<section aria-labelledby="h-platforme">
+  <h2 id="h-platforme">Platforme</h2>
+  <ul>
+    {% for it in clearance['items'] %}<li>{{ it['platform_label'] }}{% if it['account'] %}, {{ it['account'] }}{% endif %}: {{ it['title'] }}. <span class="muted">{{ it['status_label'] }}</span></li>{% endfor %}
+  </ul>
+  <p class="muted small">{{ clearance['note'] }}</p>
+</section>
+{% endif %}
+
 <section aria-labelledby="h-perioada">
   <h2 id="h-perioada">Perioada</h2>
   <p>{{ term }} <span class="muted">({{ months_label }})</span></p>

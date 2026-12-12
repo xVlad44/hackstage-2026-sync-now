@@ -461,7 +461,8 @@ def outcome_preview(ev: dict) -> dict:
 
 def create_sale(*, customer_kind: str | None = None, customer_name: str | None = None, category: str, song: dict,
                 use: dict | None, video_path: str | None = None, created_at: str | None = None,
-                flow_started_at=None, seed: bool = False, quoted_total=None, account: dict | None = None) -> dict:
+                flow_started_at=None, seed: bool = False, quoted_total=None, account: dict | None = None,
+                accounts: dict | None = None) -> dict:
     """Apply the rules, price the use and store the sale with its trail. Raises pricing.QuoteError on a bad request
     and PriceChanged (nothing stored) when `quoted_total`, the amount the phone showed, differs from the example
     price computed now.
@@ -472,7 +473,11 @@ def create_sale(*, customer_kind: str | None = None, customer_name: str | None =
 
     Identity: with `account` (an entry of api.accounts: account_id, name, customer_kind) the name and kind come
     from the account and the brand list (validated, blocked) applies. Without it the request is "typed": the name
-    is whatever was typed, and the brand list never passes or refuses it; the artist's rules alone decide."""
+    is whatever was typed, and the brand list never passes or refuses it; the artist's rules alone decide.
+
+    `accounts`: what the brand typed per platform ({"instagram", "facebook", "youtube", "tiktok"}), kept only for the
+    platforms of the use (clearance.clean_accounts)."""
+    from .clearance import clean_accounts  # clearance imports this module
     if category not in labels.CATEGORIES:
         raise pricing.QuoteError(f"Categorie necunoscută: {category}.")
     if account is not None:
@@ -551,6 +556,9 @@ def create_sale(*, customer_kind: str | None = None, customer_name: str | None =
             # Who is asking: an account of GET /api/accounts, or a name typed by hand (the brand list ignores it).
             "account_id": account_id,
             "identity": identity,
+            # The brand's account per platform of the use, as typed (clearance.py); the label's marks on the steps.
+            "accounts": clean_accounts(accounts, q["use"]["platforms"]),
+            "clearance_marks": {},
         }
         sale["seconds_to_draft"] = seconds_to_draft(sale)
         conn.execute(
@@ -616,6 +624,8 @@ def _load(data: str) -> dict:
     sale.setdefault("brand_entry", None)
     sale.setdefault("account_id", None)
     sale.setdefault("identity", IDENTITY_ACCOUNT if sale.get("account_id") else IDENTITY_TYPED)
+    sale.setdefault("accounts", {})
+    sale.setdefault("clearance_marks", {})
     if "seed" not in sale:  # rows written before the flag: the seed script's fictional names
         sale["seed"] = sale.get("customer_name") in _seed_names()
     d = sale.get("decision") or {}

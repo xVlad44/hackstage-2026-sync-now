@@ -194,6 +194,8 @@ export interface Sale {
   video_path: string | null
   // Added 12 Dec; any of them can be missing on older rows.
   pending_reason?: string | null
+  /** Steps prepared so the sound is not muted on the brand's accounts (added 12 Dec); read with readClearance. */
+  clearance?: unknown
   /** `by`: rules, label or artist; `by_label`: the same in Romanian, lower case ("casa de discuri", "artistul"). */
   decision?: {
     by?: string | null
@@ -227,6 +229,8 @@ export interface SaleRequest {
   account_id?: string | null
   /** The total the price bar showed; the server answers 409 `price_changed` when it no longer holds. */
   quoted_total?: number | null
+  /** The accounts the brand posts from, only the filled ones; noted in the request, nothing is sent anywhere. */
+  accounts?: Partial<Record<'instagram' | 'facebook' | 'youtube' | 'tiktok', string>>
 }
 
 /** Shape 6, plus the display fields the API may add (title, artist, tempo). */

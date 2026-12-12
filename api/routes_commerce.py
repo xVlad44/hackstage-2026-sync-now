@@ -14,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from api import accounts
-from api.commerce import controls, credits, labels, pricing, rules, store
+from api.commerce import clearance, controls, credits, labels, pricing, rules, store
 from api.commerce import handoff as handoff_policy
 from api.commerce.catalogue import get_song, load_catalogue
 from api.commerce.public_base import public_base
@@ -48,6 +48,8 @@ class SaleIn(QuoteIn):
     video_path: str | None = None
     flow_started_at: Any = None  # ISO 8601 from the phone; stored as null when it does not parse or is out of range
     quoted_total: Any = None  # the example total the phone showed; 409 price_changed when the price is now different
+    # The brand's account per platform of the use: {"instagram", "facebook", "youtube", "tiktok"} (clearance.py)
+    accounts: Any = None
 
 
 class SongRulesIn(BaseModel):
@@ -78,6 +80,11 @@ class DecisionIn(BaseModel):
 
 class RevokeIn(BaseModel):
     by: str = "label"
+
+
+class ClearanceIn(BaseModel):
+    platform: str  # youtube, instagram, facebook, tiktok (labels.ACCOUNT_PLATFORMS)
+    status: str  # done, or prepared to take the mark back
 
 
 def _song_or_404(song_id: str) -> dict:
@@ -168,9 +175,10 @@ def rule_now(sale: dict, songs: dict[str, dict] | None = None) -> str | None:
 
 def _view(sale: dict, songs: dict[str, dict] | None = None) -> dict:
     """A sale as the API shows it: `rule_now` on a waiting sale (the rule may have changed since the request came
-    in), null on every other; `split_note` beside the split (a sale saved earlier keeps its three-part split)."""
+    in), null on every other; `split_note` beside the split (a sale saved earlier keeps its three-part split);
+    `clearance`, the platforms' checklist (null for a refused sale)."""
     return {**sale, "rule_now": rule_now(sale, songs) if sale.get("status") == "pending_approval" else None,
-            "split_note": labels.SPLIT_NOTE}
+            "split_note": labels.SPLIT_NOTE, "clearance": clearance.view(sale)}
 
 
 def _one(sale: dict) -> dict:
@@ -186,7 +194,7 @@ def create_sale(body: SaleIn) -> dict:
                                  category=body.category, song=song,
                                  use=body.use.model_dump(exclude_none=True), video_path=body.video_path,
                                  flow_started_at=body.flow_started_at, quoted_total=body.quoted_total,
-                                 account=account)
+                                 account=account, accounts=body.accounts)
     except pricing.QuoteError as err:
         raise _bad(err) from None
     except store.PriceChanged as err:
@@ -268,6 +276,34 @@ def decide_sale(sale_id: str, body: DecisionIn) -> dict:
     except controls.ControlError as err:
         raise _bad(err) from None
     return _one(sale)
+
+
+def _clearance_fail(err: clearance.ClearanceError) -> HTTPException:
+    return HTTPException(err.code, detail={"error": err.error, "message": err.message})
+
+
+@router.post("/api/sales/{sale_id}/clearance")
+def mark_clearance(sale_id: str, body: ClearanceIn) -> dict:
+    """The label marks one platform step done ("done") or takes the mark back ("prepared"). Nothing is sent to a
+    platform or a distributor. 404 for an unknown sale or a platform not in its use; 409 when the draft is not
+    issued or the step has no account; 422 for another status."""
+    try:
+        sale = clearance.mark(sale_id, body.platform, body.status)
+    except store.SaleNotFound:
+        raise HTTPException(404, detail={"error": "unknown_sale",
+                                         "message": f"Cererea {sale_id} nu există."}) from None
+    except clearance.ClearanceError as err:
+        raise _clearance_fail(err) from None
+    return _one(sale)
+
+
+@router.get("/api/sales/{sale_id}/clearance/request")
+def clearance_request(sale_id: str) -> dict:
+    """A text the label can paste to its distributor for the allowlist steps; nothing is sent."""
+    try:
+        return clearance.request_text(_sale_or_404(sale_id))
+    except clearance.ClearanceError as err:
+        raise _clearance_fail(err) from None
 
 
 @router.post("/api/sales/{sale_id}/revoke")
@@ -488,6 +524,7 @@ def _licence_context(sale: dict, request: Request) -> dict[str, Any]:
         "price": pricing.eur(amount) if amount else "Gratuit",
         "split_rows": split_rows,
         "split_note": labels.SPLIT_NOTE,
+        "clearance": clearance.view(sale),
         "rules_rows": rules_rows,
         "qr_url": f"/api/licences/{sale['licence_id']}/qr.svg",
         "page_url": _absolute_licence_url(request, sale["licence_id"]),

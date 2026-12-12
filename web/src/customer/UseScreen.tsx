@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ApiError, SERVER_ERROR, type CustomerKind, type Options, type SaleUse } from '../api'
 import type { Account } from './contracts'
 import { clips, money, span } from './format'
-import type { SongRule, SongView } from './model'
+import { MAX_ACCOUNT, accountFieldsFor, type AccountKey, type BrandAccounts, type SongRule, type SongView } from './model'
 import { BackButton, ChipChoice, ChipMulti, Notice, Segmented, Stepper } from './ui'
 import { fetchFullQuote, type FullQuote, type OutcomePreview } from './commerce/commerceApi'
 import { CreditLine, HandoffPanel, PriceReceipt, ToggleOption } from './commerce/parts'
@@ -55,7 +55,12 @@ export default function UseScreen({
   onUse,
   onBack,
   onSubmit,
+  accounts = {},
+  onAccounts,
 }: {
+  /** The accounts the brand posts from, as typed (kept while a platform is off); they do not change the price. */
+  accounts?: BrandAccounts
+  onAccounts?: (a: BrandAccounts) => void
   song: SongView
   kind: CustomerKind
   /** The brand is the account the phone opens as: nothing to type. */
@@ -77,6 +82,20 @@ export default function UseScreen({
   const songId = song.candidate.song_id
   const accountId = account.account_id
   const noPlatform = use.platforms.length === 0
+  // "Adaugă conturile tale": closed until asked for, so the screen is no longer for someone who skips it.
+  const accountFields = accountFieldsFor(use.platforms)
+  const [accountsOpen, setAccountsOpen] = useState(() => Object.values(accounts).some((v) => Boolean(v && v.trim())))
+  const accountsHeadId = useId()
+  const accountsHelpId = useId()
+  const accountIdBase = useId()
+  const firstAccount = useRef<HTMLInputElement>(null)
+  const focusFirstAccount = useRef(false)
+  useEffect(() => {
+    if (!accountsOpen || !focusFirstAccount.current) return
+    focusFirstAccount.current = false
+    firstAccount.current?.focus()
+  }, [accountsOpen])
+  const setAccount = (key: AccountKey, value: string) => onAccounts?.({ ...accounts, [key]: value.slice(0, MAX_ACCOUNT) })
   const tier = useSongTier(song)
   const offerAvailable = tier === 'new_release'
   const promoOn = use.mode === 'promo'
@@ -191,6 +210,52 @@ export default function UseScreen({
 
         <ChipMulti legend="Platforme" options={options.platforms} values={use.platforms} onChange={(platforms) => set({ platforms })} />
         {noPlatform && <p className="label">Alege cel puțin o platformă.</p>}
+
+        {onAccounts && accountFields.length > 0 &&
+          (accountsOpen ? (
+            <div className="field cm-accounts" role="group" aria-labelledby={accountsHeadId} aria-describedby={accountsHelpId}>
+              <span className="label" id={accountsHeadId}>
+                Conturile de pe care postezi, opțional
+              </span>
+              {accountFields.map((f, i) => (
+                <div key={f.key} className="field">
+                  <label className="label" htmlFor={`${accountIdBase}-${f.key}`}>
+                    {f.label}
+                  </label>
+                  <input
+                    ref={i === 0 ? firstAccount : undefined}
+                    id={`${accountIdBase}-${f.key}`}
+                    className="input"
+                    type="text"
+                    maxLength={MAX_ACCOUNT}
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="next"
+                    value={accounts[f.key] ?? ''}
+                    onChange={(e) => setAccount(f.key, e.target.value)}
+                  />
+                </div>
+              ))}
+              <p className="label" id={accountsHelpId}>
+                Casa de discuri le poate trece pe lista albă a platformei, ca sunetul să nu fie oprit automat. Acum doar
+                le notăm în cerere; nu se trimite nimic.
+              </p>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-quiet cm-accounts-open"
+              aria-expanded={false}
+              onClick={() => {
+                focusFirstAccount.current = true
+                setAccountsOpen(true)
+              }}
+            >
+              Adaugă conturile tale
+            </button>
+          ))}
 
         <Segmented
           legend="Difuzare"

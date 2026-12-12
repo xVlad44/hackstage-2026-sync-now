@@ -466,3 +466,91 @@
     min-width: 210px;
   }
 }
+
+/* ---- "Ca să nu fie oprit sunetul": steps prepared for the label, one row per platform; neutral until done ---- */
+
+:root .panel.cm-clear {
+  display: grid;
+  gap: calc(var(--space) * 3);
+}
+
+.cm-clear-heading {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 18px;
+}
+
+.cm-clear-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.cm-clear-row {
+  display: grid;
+  gap: var(--space);
+  padding: calc(var(--space) * 3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.cm-clear-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.cm-clear-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: calc(var(--space) * 2);
+}
+
+.cm-clear-platform {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cm-clear-name {
+  font-weight: 600;
+}
+
+.cm-clear-account,
+.cm-clear-title {
+  overflow-wrap: anywhere;
+}
+
+.cm-clear-title {
+  margin: 0;
+}
+
+.btn.cm-clear-more {
+  justify-self: start;
+  width: auto;
+  min-height: var(--touch);
+  padding: 0;
+}
+
+.cm-clear-details {
+  display: grid;
+  gap: var(--space);
+}
+
+.cm-clear-details p {
+  margin: 0;
+}
+
+/* the accounts the brand posts from: one quiet action, then a field per platform switched on */
+.cm-accounts {
+  display: grid;
+  gap: calc(var(--space) * 3);
+}
+
+.btn.cm-accounts-open {
+  justify-self: start;
+  width: auto;
+  padding: 0;
+}

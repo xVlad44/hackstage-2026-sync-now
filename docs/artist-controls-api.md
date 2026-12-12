@@ -96,6 +96,8 @@ A new customer kind, `local_brand` ("Brand local"), is first in `GET /api/option
 A Sale gains `pending_reason` (text or null) and `decision` `{"by": "rules" | "label", "rule": "auto" |
 "approval" | "refused" | "brand_approved" | "brand_blocked" | "rights", "at": "..."}`. `GET /api/summary` gains
 `pending`. `GET /api/sales?status=pending_approval` filters the list.
+Since the evening of 12 Dec a Sale also carries `accounts` (the brand's account per platform of the use) and
+`clearance` (the platforms' checklist, null when refused); its two routes and texts: CONTRACTS.md, "Clearance".
 
 ## 4. The category is detected from the clip (media)
 

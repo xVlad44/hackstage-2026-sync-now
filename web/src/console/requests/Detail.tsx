@@ -1,6 +1,7 @@
 // A request opened in the list: its montage, its trail (GET /api/sales/{sale_id} -> events, oldest first), who
 // decided it, and what can still be done: "Aprobă" / "Refuză" on a waiting request (the same controls as the
 // queue card) and "Retrage draftul" on an issued draft (two presses, the second confirms in place; no dialog).
+// Under them, across the whole width, the draft's platform steps (Clearance.tsx) when the sale carries them.
 
 import { useEffect, useId, useRef, useState } from "react";
 import { licencePageUrl } from "../../api";
@@ -10,6 +11,7 @@ import { DASH, byLabel, decidedByText, fmtMoney, fmtWhen, lowerFirst, secondsLab
 import type { ActState } from "./actions";
 import { AdScreenBlock, screenWarning } from "./Assist";
 import type { Assist } from "./Assist";
+import { ClearanceBlock } from "./Clearance";
 import { ClipPlayer, clipUrl } from "./Clip";
 import { firstArtist, songArtist, songTitle } from "./describe";
 import { DecideControls, FAILED, SENDING } from "./Queue";
@@ -55,7 +57,8 @@ export function SaleDetailPanel({
     if (!a || a === document.body || !document.contains(a)) sideRef.current?.focus();
   }, [sale.status]);
 
-  // Read the trail when the row opens, again when its status changes, and on a retry.
+  // Read the trail when the row opens, again when its status or a platform step changes, and on a retry.
+  const steps = sale.clearance?.items.map((i) => i.status ?? "").join(",") ?? "";
   useEffect(() => {
     let alive = true;
     setLoad((l) => ({ phase: "loading", detail: l.detail }));
@@ -66,7 +69,7 @@ export function SaleDetailPanel({
     return () => {
       alive = false;
     };
-  }, [source, sale.sale_id, sale.status, attempt]);
+  }, [source, sale.sale_id, sale.status, steps, attempt]);
 
   const served = load.detail?.events.length ? load.detail.events : null;
   const firstLoad = load.phase === "loading" && !load.detail;
@@ -183,6 +186,8 @@ export function SaleDetailPanel({
         )}
         {sale.status === "draft_issued" && <RevokeControl sale={sale} act={act} onRevoke={onRevoke} />}
       </div>
+
+      <ClearanceBlock sale={sale} source={source} />
     </div>
   );
 }

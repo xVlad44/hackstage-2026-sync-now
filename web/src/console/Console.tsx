@@ -45,6 +45,7 @@ import type { ActState } from "./requests/actions";
 import { ArtistPicker } from "./requests/ArtistView";
 import { useAssist } from "./requests/Assist";
 import type { Assist } from "./requests/Assist";
+import { clearanceProgress } from "./requests/Clearance";
 import { SaleDetailPanel } from "./requests/Detail";
 import { describeUse, saleCategory, songArtist, songTitle } from "./requests/describe";
 import { LeadsSection } from "./requests/Leads";
@@ -585,6 +586,7 @@ function SaleRow({
     by === "label" || by === "artist" ? sale.decision?.by_label ?? personDecisionText(by, sale.status) : null;
   const detailId = `cn-detail-${sale.sale_id}`;
   const brand = sale.customer_name ?? DASH;
+  const platforms = sale.status === "draft_issued" ? clearanceProgress(sale.clearance) : null;
 
   const onRowClick = (e: MouseEvent<HTMLTableRowElement>) => {
     const target = e.target as HTMLElement;
@@ -654,6 +656,11 @@ function SaleRow({
             </span>
           )}
           {sale.status === "pending_approval" && sale.pending_reason && <span className="cn-small">{sale.pending_reason}</span>}
+          {platforms && (
+            <span className="cn-small">
+              Platforme: <span className="cn-num">{platforms.done}</span> din <span className="cn-num">{platforms.total}</span> făcute
+            </span>
+          )}
         </td>
         <td data-label="Detalii">
           <button

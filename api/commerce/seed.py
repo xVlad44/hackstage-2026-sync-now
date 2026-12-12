@@ -19,7 +19,7 @@ import argparse
 import sys
 from datetime import datetime, timedelta, timezone
 
-from . import controls, credits, pricing, store
+from . import clearance, controls, credits, pricing, store
 from .catalogue import load_catalogue
 
 # The account the seed validates for the songs of one artist (api/accounts.py). Not the betting account: its
@@ -52,6 +52,14 @@ EXAMPLES = [
     (2, "festival_sponsor", "Miza Rapidă Demo", "betting", "hit", controls.APPROVAL,
      {"platforms": ["tiktok"], "paid": True, "territory": "RO", "videos": 1, "months": 3}, None),
 ]
+
+# Example platform accounts (fictional handles) on two of the issued drafts, so the console's platform checklist has
+# something to show; on the first, the label has marked one step done (clearance.py). Nothing is sent anywhere.
+EXAMPLE_ACCOUNTS: dict[str, dict[str, str]] = {
+    "Cafeneaua Boabe Lente": {"instagram": "@cafeneauaboabelente", "tiktok": "@cafeneauaboabelente"},
+    "Atelierul Fir Verde": {"instagram": "@atelierulfirverde"},
+}
+EXAMPLE_DONE: dict[str, str] = {"Cafeneaua Boabe Lente": "instagram"}
 
 
 def _pick(songs: list[dict], tier: str, category: str, mode: str | None) -> dict:
@@ -120,7 +128,11 @@ def seed(force: bool = False) -> list[dict]:
         created = (now - timedelta(minutes=r["minutes"])).isoformat().replace("+00:00", "Z")
         made.append(store.create_sale(customer_kind=r["kind"], customer_name=r["name"], category=r["category"],
                                       song=r["song"], use=r["use"], created_at=created, seed=True,
-                                      account=r["account"]))
+                                      account=r["account"], accounts=EXAMPLE_ACCOUNTS.get(r["name"])))
+    for i, sale in enumerate(made):  # the label's example mark, on an issued draft only
+        platform = EXAMPLE_DONE.get(sale["customer_name"])
+        if platform and sale["status"] == "draft_issued" and (sale.get("accounts") or {}).get(platform):
+            made[i] = clearance.mark(sale["sale_id"], platform, clearance.DONE)
     return made
 
 

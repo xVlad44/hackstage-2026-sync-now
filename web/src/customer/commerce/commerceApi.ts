@@ -215,6 +215,62 @@ export function readDecision(sale: Sale): DecisionView {
   }
 }
 
+// ---- "Ca să nu fie oprit sunetul": steps prepared for the label and its distributor (sale.clearance) ----
+
+export interface ClearanceItem {
+  key: string
+  platformLabel: string | null
+  account: string | null
+  title: string | null
+  status: string | null
+  statusLabel: string | null
+  /** Only a done step gets the positive mark; anything else stays neutral. */
+  done: boolean
+  what: string | null
+  caution: string | null
+}
+
+export interface ClearanceView {
+  items: ClearanceItem[]
+  note: string | null
+}
+
+/** The sale's clearance, read defensively; null when it carries none or no item can be shown. */
+export function readClearance(sale: Sale): ClearanceView | null {
+  const c = (sale as unknown as Obj).clearance
+  if (!isObj(c)) return null
+  const raw = Array.isArray(c.items) ? c.items : []
+  const items = raw
+    .map((it, i): ClearanceItem | null => {
+      if (!isObj(it)) return null
+      const platformLabel = str(it.platform_label)?.trim() ?? null
+      const title = str(it.title)?.trim() ?? null
+      const statusLabel = str(it.status_label)?.trim() ?? null
+      if (!platformLabel && !title) return null
+      const status = str(it.status)
+      return {
+        key: str(it.id) ?? str(it.platform) ?? `item-${i}`,
+        platformLabel,
+        account: str(it.account)?.trim() ?? null,
+        title,
+        status,
+        statusLabel,
+        done: status === 'done' || it.done === true,
+        what: str(it.what)?.trim() ?? null,
+        caution: str(it.caution)?.trim() ?? null,
+      }
+    })
+    .filter((x): x is ClearanceItem => x !== null)
+  if (!items.length) return null
+  return { items, note: str(c.note)?.trim() ?? null }
+}
+
+/** What changes when a label marks a step: each item's status, in order. */
+export function clearanceSignature(sale: Sale): string {
+  const v = readClearance(sale)
+  return v ? v.items.map((i) => `${i.key}:${i.status ?? ''}:${i.statusLabel ?? ''}`).join('|') : ''
+}
+
 /** A refusal reason said once: "artistul nu acceptă pariuri" and "Refuzat: artistul nu acceptă pariuri" both
  *  read "Refuzat: artistul nu acceptă pariuri". */
 export function refusalLine(reason: string | null | undefined): string {

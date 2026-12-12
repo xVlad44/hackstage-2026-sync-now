@@ -122,6 +122,17 @@ export function fmtWhen(iso: string | null, now = new Date()): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()] ?? ""}${sameYear ? "" : ` ${d.getFullYear()}`}, ${hm}`;
 }
 
+const MONTHS_DOT = ["ian.", "feb.", "mar.", "apr.", "mai", "iun.", "iul.", "aug.", "sept.", "oct.", "nov.", "dec."];
+
+/** A calendar day with its year: "12 dec. 2026". A bare "2026-12-12" is read as that day here, not in UTC. */
+export function fmtDay(iso: string | null): string | null {
+  if (!iso) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getDate()} ${MONTHS_DOT[d.getMonth()] ?? ""} ${d.getFullYear()}`;
+}
+
 /** "Așteaptă de 12 min" from the moment a request arrived. */
 export function waitedLabel(iso: string | null, now: number): string | null {
   if (!iso) return null;

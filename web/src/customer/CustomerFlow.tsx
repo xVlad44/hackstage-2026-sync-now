@@ -41,7 +41,9 @@ import {
   isJoined,
   withView,
   DEFAULT_STYLE,
+  accountsToSend,
   sameStyle,
+  type BrandAccounts,
   styleDiff,
   type EditAdvice,
   type EditStyle,
@@ -235,6 +237,8 @@ export default function CustomerFlow() {
   const [refused, setRefused] = useState<Record<string, string>>({})
   const [use, setUse] = useState<SaleUse>(BASE_USE)
   const [sale, setSale] = useState<Sale | null>(null)
+  /** The accounts the brand posts from, typed on the price screen; kept while a platform is switched off. */
+  const [brandAccounts, setBrandAccounts] = useState<BrandAccounts>({})
   /** "Ce ar schimba Claude", per song, kept for the session; `adviceGone` when the server has no such route. */
   const [advice, setAdvice] = useState<Record<string, EditAdvice>>({})
   const [adviceGone, setAdviceGone] = useState(false)
@@ -1291,6 +1295,7 @@ export default function CustomerFlow() {
     setTargetLength(null)
     adviceAbort.current?.abort()
     setAdvice({})
+    setBrandAccounts({})
     const opened = openAccount.current
     if (opened) setAccount((a) => ({ ...a, account: opened }))
     rewind()
@@ -1326,6 +1331,7 @@ export default function CustomerFlow() {
   const submitSale = useCallback(
     async (signal: AbortSignal, quotedTotal: number | null): Promise<void> => {
       if (!selectedSong) return
+      const sentAccounts = accountsToSend(brandAccounts, use.platforms)
       const created = await api.createSale(
         {
           customer_kind: asCustomerKind(activeAccount.customer_kind),
@@ -1338,6 +1344,7 @@ export default function CustomerFlow() {
           job_id: selectedSong.candidate.job_id,
           flow_started_at: flowStart.current?.at ?? (run ? new Date(run.startedAt).toISOString() : null),
           quoted_total: quotedTotal,
+          ...(sentAccounts ? { accounts: sentAccounts } : {}),
         },
         signal,
       )
@@ -1353,7 +1360,7 @@ export default function CustomerFlow() {
       noteSale(created)
       show('outcome')
     },
-    [selectedSong, activeAccount, category, use, run, noteSale, show],
+    [selectedSong, activeAccount, category, use, run, noteSale, show, brandAccounts],
   )
 
   // The outcome screen watches the request and hands over each newer copy.
@@ -1568,6 +1575,8 @@ export default function CustomerFlow() {
           onUse={setUse}
           onBack={back}
           onSubmit={submitSale}
+          accounts={brandAccounts}
+          onAccounts={setBrandAccounts}
         />
       )}
       {step === 'outcome' && sale && (

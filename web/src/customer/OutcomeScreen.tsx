@@ -4,7 +4,16 @@ import { money } from './format'
 import type { Origin, SongView } from './model'
 import { Notice, focusHeading } from './ui'
 import VideoPlayer from './VideoPlayer'
-import { capitalise, duration, readDecision, refusalLine, saleExtras, type DecisionView } from './commerce/commerceApi'
+import {
+  capitalise,
+  duration,
+  readClearance,
+  readDecision,
+  refusalLine,
+  saleExtras,
+  type DecisionView,
+} from './commerce/commerceApi'
+import Clearance from './commerce/Clearance'
 import { CreditLine } from './commerce/parts'
 import PostText from './commerce/PostText'
 import { useSaleWatch, type SaleWatch } from './commerce/useSaleWatch'
@@ -96,7 +105,16 @@ export default function OutcomeScreen({
     // A field the check left out keeps its last value (a field sent as null still clears it).
     const merged: Sale = { ...live, ...next }
     setLive(merged)
-    setSaid(announce(merged))
+    if (merged.status !== live.status) setSaid(announce(merged))
+    else {
+      // Same status: the label marked a step of the clearance; say which one.
+      const before = readClearance(live)?.items ?? []
+      const step = readClearance(merged)?.items.find((i) => {
+        const was = before.find((b) => b.key === i.key)
+        return !was || was.status !== i.status || was.statusLabel !== i.statusLabel
+      })
+      if (step && step.statusLabel) setSaid(`${step.platformLabel ?? 'Pas'}: ${step.statusLabel}`)
+    }
     onSale?.(merged)
   })
 
@@ -350,6 +368,7 @@ function DraftView({
   const timing = revoked || d.byPerson || seconds === null ? null : origin === 'filmed' ? 'De la filmare la draft' : 'De la clip la draft'
   const credit = saleExtras(sale).creditText
   const free = sale.price.amount === 0
+  const clearance = revoked ? null : readClearance(sale)
 
   return (
     <>
@@ -412,6 +431,8 @@ function DraftView({
             )
           )}
         </section>
+
+        {clearance && <Clearance view={clearance} />}
 
         <div className="actions">
           {revoked ? null : video ? (

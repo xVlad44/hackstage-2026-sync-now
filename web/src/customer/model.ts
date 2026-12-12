@@ -264,6 +264,52 @@ export function ruleFor(song: CatalogueSong | null | undefined, category: string
   return map || Array.isArray(r.refused_categories) ? 'auto' : null
 }
 
+// ---- The accounts the brand posts from (price screen), sent with the request as `accounts` ----
+
+export type AccountKey = 'instagram' | 'facebook' | 'youtube' | 'tiktok'
+export type BrandAccounts = Partial<Record<AccountKey, string>>
+
+export const MAX_ACCOUNT = 80
+
+export const ACCOUNT_FIELDS: { key: AccountKey; label: string }[] = [
+  { key: 'instagram', label: 'Contul de Instagram' },
+  { key: 'facebook', label: 'Pagina de Facebook' },
+  { key: 'youtube', label: 'Canalul de YouTube' },
+  { key: 'tiktok', label: 'Contul de TikTok' },
+]
+
+/** The one place a platform id of the flow ("youtube_shorts", "instagram"…) becomes one of the four account keys. */
+export function accountKeyOf(platform: string): AccountKey | null {
+  const p = platform.trim().toLowerCase()
+  if (p.startsWith('instagram') || p === 'ig') return 'instagram'
+  if (p.startsWith('facebook') || p === 'fb') return 'facebook'
+  if (p.startsWith('youtube') || p === 'yt') return 'youtube'
+  if (p.startsWith('tiktok')) return 'tiktok'
+  return null
+}
+
+/** The account fields for the platforms switched on, in the order of the platform chips, one per key. */
+export function accountFieldsFor(platforms: string[]): { key: AccountKey; label: string }[] {
+  const keys: AccountKey[] = []
+  for (const p of platforms) {
+    const k = accountKeyOf(p)
+    if (k && !keys.includes(k)) keys.push(k)
+  }
+  return keys
+    .map((k) => ACCOUNT_FIELDS.find((f) => f.key === k))
+    .filter((f): f is { key: AccountKey; label: string } => f !== undefined)
+}
+
+/** What `accounts` sends: only the filled fields of the platforms switched on; null when there is none. */
+export function accountsToSend(accounts: BrandAccounts, platforms: string[]): BrandAccounts | null {
+  const out: BrandAccounts = {}
+  for (const f of accountFieldsFor(platforms)) {
+    const v = (accounts[f.key] ?? '').trim().slice(0, MAX_ACCOUNT)
+    if (v) out[f.key] = v
+  }
+  return Object.keys(out).length ? out : null
+}
+
 // ---- A request that waits, kept for this browser tab so a reload finds it again ----
 
 const SALE_KEY = 'sync-now.waiting-sale'

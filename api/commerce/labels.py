@@ -144,6 +144,21 @@ PLATFORMS: dict[str, str] = {
     "youtube_shorts": "YouTube Shorts",
     "facebook": "Facebook",
 }
+# The brand's account on each platform of a use (POST /api/sales "accounts", clearance.py): the use's platform id
+# (PLATFORMS above) -> the account key. The one place this mapping lives.
+PLATFORM_ACCOUNT_KEYS: dict[str, str] = {
+    "youtube_shorts": "youtube",
+    "instagram": "instagram",
+    "facebook": "facebook",
+    "tiktok": "tiktok",
+}
+# The account keys in the order the clearance items are listed, with their labels.
+ACCOUNT_PLATFORMS: dict[str, str] = {
+    "youtube": "YouTube",
+    "instagram": "Instagram",
+    "facebook": "Facebook",
+    "tiktok": "TikTok",
+}
 
 TERRITORIES: dict[str, str] = {
     "RO": "România",
@@ -183,6 +198,8 @@ EVENT_KINDS: dict[str, str] = {
     "draft_issued": "Draft emis",
     "revoked": "Draft retras",
     "lead_prepared": "Pregătită pentru echipa de parteneriate",
+    "clearance_done": "Pas de platformă marcat ca făcut",
+    "clearance_undone": "Marcaj de platformă retras",
 }
 
 # GET /api/licences/{licence_id}/status -> "label", and the status line on the licence page.
