@@ -13,6 +13,7 @@ import type { Assist } from "./Assist";
 import { ClipPlayer, clipUrl } from "./Clip";
 import { firstArtist, songArtist, songTitle } from "./describe";
 import { DecideControls, FAILED, SENDING } from "./Queue";
+import { SplitCell, splitParts } from "./Split";
 import type { DecideHandlers } from "./Queue";
 import { Busy, NewTabIcon, Notice, Retry, StatusChip } from "./ui";
 
@@ -126,6 +127,15 @@ export function SaleDetailPanel({
               <dt>Preț exemplu</dt>
               <dd>
                 <span className="cn-num">{fmtMoney(sale.price.amount, sale.price.currency)}</span> exemplu
+              </dd>
+            </div>
+          )}
+          {splitParts(sale.split).length > 0 && sale.status !== "lead" && sale.status !== "refused" && (
+            <div>
+              <dt>Împărțire exemplu</dt>
+              <dd>
+                <SplitCell split={sale.split} price={sale.price} />
+                {sale.split_note && <span className="cn-small">{sale.split_note}</span>}
               </dd>
             </div>
           )}

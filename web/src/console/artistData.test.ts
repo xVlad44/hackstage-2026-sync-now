@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MOCK_ARTIST,
+  MOCK_GROUPS,
   brandsOf,
   canRemember,
   countModes,
@@ -12,6 +13,7 @@ import {
   readAdLook,
   readAssistHealth,
   readDecided,
+  readGroups,
   readPending,
   readProposal,
   readRules,
@@ -273,5 +275,43 @@ describe("the model's help", () => {
     expect(look.warning).not.toBeNull();
     const p = await src.proposeRules(MOCK_ARTIST, "Fără pariuri.", []);
     expect(p.changes[0]).toMatchObject({ category: "betting", to: "refused" });
+  });
+});
+
+describe("category groups", () => {
+  it("reads the groups in display order, filling a group from its categories' own field", () => {
+    const g = readGroups({
+      categories: [
+        { id: "coffee", label: "Cafea", group: "food_drink", sensitive: false },
+        { id: "alcohol", label: "Alcool", group: "sensitive", sensitive: true },
+        { id: "other", label: "Altele", group: null, sensitive: false },
+      ],
+      category_groups: [
+        { id: "food_drink", label: "Mâncare și băuturi", sensitive: false, description: null, categories: ["coffee"] },
+        { id: "sensitive", label: "Categorii sensibile", sensitive: true, description: "Atenție la acestea." },
+        { label: "fără id" },
+      ],
+    });
+    expect(g).toEqual([
+      { id: "food_drink", label: "Mâncare și băuturi", sensitive: false, description: null, categories: ["coffee"] },
+      { id: "sensitive", label: "Categorii sensibile", sensitive: true, description: "Atenție la acestea.", categories: ["alcohol"] },
+    ]);
+  });
+
+  it("is null on an older server, so the board stays flat", () => {
+    expect(readGroups({ categories: [{ id: "coffee", label: "Cafea" }] })).toBeNull();
+    expect(readGroups({ category_groups: [] })).toBeNull();
+    expect(readGroups(null)).toBeNull();
+  });
+
+  it("the example has 34 categories in 7 groups, Altele in none", async () => {
+    const src = createArtistMockSource();
+    const cats = (await src.rules(null)).categories;
+    expect(cats).toHaveLength(34);
+    const groups = (await src.groups())!;
+    expect(groups.map((g) => g.categories.length)).toEqual([5, 3, 4, 6, 3, 3, 9]);
+    const grouped = new Set(groups.flatMap((g) => g.categories));
+    expect(cats.filter((c) => !grouped.has(c.id)).map((c) => c.id)).toEqual(["other"]);
+    expect(MOCK_GROUPS.filter((g) => g.sensitive).map((g) => g.label)).toEqual(["Categorii sensibile"]);
   });
 });

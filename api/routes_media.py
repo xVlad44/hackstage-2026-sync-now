@@ -476,6 +476,7 @@ def pinned_match(brief: str | None, clip_path: str | None, clip_length: float | 
 
 MAX_EXCLUDE = 30
 MAX_NUDGE = 120
+MAX_SUGGESTION_CHARS = 32  # each of "nudge_suggestions": the model's directions, sent back as `nudge`
 ALL_SEEN = "Ai văzut toate piesele potrivite din catalog pentru această categorie."
 OTHER_MODEL_LABEL = "Alte piese alese de Claude, fără cele pe care le-ai dat la o parte"
 OTHER_FEATURES_LABEL = "Alte piese, alese după măsurători audio"
@@ -505,6 +506,18 @@ def clean_excludes(raw: list | None) -> list[str]:
 def clean_nudge(text: str | None) -> str | None:
     """The customer's words about other songs: spaces collapsed, at most MAX_NUDGE characters; None when empty."""
     return " ".join(str(text or "").split())[:MAX_NUDGE].strip() or None
+
+
+def clean_suggestions(result: dict) -> list[str]:
+    """The model's directions for other songs (songbrain.llm.parse_directions made them): strings only, trimmed,
+    each once, at most three."""
+    raw = result.get("nudge_suggestions")
+    out: list[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        text = " ".join(item.split())[:MAX_SUGGESTION_CHARS] if isinstance(item, str) else ""
+        if text and text not in out:
+            out.append(text)
+    return out[:3]
 
 
 def pick_round(exclude: list[str]) -> int:
@@ -634,6 +647,7 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
         complete_reason_fields(replayed)
         replayed["picked_by"] = picked_by(replayed)
         replayed["pin_kind"] = kind
+        replayed["nudge_suggestions"] = []  # a saved run: no live model answer to take directions from
         replayed["picked_by_label"] = picked_by_label(replayed, brief, clip_path is not None)
         replayed["pinned_label"] = pinned_label(replayed)
         if explain and not explain.get("note"):
@@ -716,6 +730,7 @@ def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip
     result["pinned"] = False
     result["pinned_label"] = None
     result["pin_kind"] = None
+    result["nudge_suggestions"] = clean_suggestions(result) if result["picked_by"] == "model" else []
     finish_round(result, exclude, chosen=bool(chosen))
     log_match(brief, sent_clip, customer_kind, category, recent, result, time.time() - started,
               category_confirmed=confirmed, exclude=exclude, nudge=nudge, song_ids=chosen)
@@ -975,6 +990,41 @@ class RenderBody(BaseModel):
     cut: dict[str, Any]
     output: dict[str, Any] | None = None
     end_card: Any = None  # {"lines": [...], "seconds": ...}, passed to the renderer unchanged
+    style: Any = None  # the montage's style (clean_style)
+
+
+# ---------------------------------------------------------------- montage style (style)
+
+STYLE_CHOICES = {"pace": ("calm", "normal", "fast"), "zoom": ("off", "soft", "strong"),
+                 "look": ("natural", "warm", "cool", "contrast", "mono"), "format": ("9:16", "4:5", "1:1")}
+MAX_TITLE_CHARS = 40
+TITLE_SECONDS = (0.5, 6.0)  # a title's time on screen outside this range is dropped (the renderer's default)
+
+
+def clean_style(raw: Any) -> dict | None:
+    """The style the customer chose, checked lightly: known keys with known values only (pace, zoom, look,
+    format; strings, any case), and "title": {"text": at most MAX_TITLE_CHARS characters, spaces collapsed,
+    "seconds": a number in TITLE_SECONDS} (a plain string is taken as the text; an empty text drops the title).
+    None when nothing is left. It reaches the renderer only: never the pick, the pin lookup or the cut."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key, allowed in STYLE_CHOICES.items():
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip().lower() in allowed:
+            out[key] = value.strip().lower()
+    title = raw.get("title")
+    if isinstance(title, str):
+        title = {"text": title}
+    if isinstance(title, dict) and isinstance(title.get("text"), str):
+        text = " ".join(title["text"].split())[:MAX_TITLE_CHARS].strip()
+        if text:
+            out["title"] = {"text": text}
+            seconds = title.get("seconds")
+            if (isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
+                    and TITLE_SECONDS[0] <= float(seconds) <= TITLE_SECONDS[1]):
+                out["title"]["seconds"] = float(seconds)
+    return out or None
 
 
 # ---------------------------------------------------------------- montage length (target_length_s)
@@ -1067,6 +1117,8 @@ def end_card_job(cand: dict) -> dict | None:
 class MatchAndRenderBody(MatchBody):
     preloaded: str | None = None
     output: dict[str, Any] | None = None
+    # The montage's style (clean_style): handed to every RenderJob, never read by the pick, the pin or the cut.
+    style: Any = None
 
 
 # Pre-loaded clips made by tools/make_test_media.py: test patterns, never shown to the picker.
@@ -1115,9 +1167,10 @@ def render(body: RenderBody) -> dict:
         raise MediaError(422, "no_clip", "Alege un clip ca să facem montajul.", "send a clip_id or a clip_path")
     clip, clip_length, trimmed_to = capped_clip(sent)
     end_card = body.end_card if isinstance(body.end_card, dict) else None  # passed on unchanged
-    job_id = store.submit(clip, body.cut, body.output, end_card=end_card)
+    style = clean_style(body.style)
+    job_id = store.submit(clip, body.cut, body.output, end_card=end_card, style=style)
     return {"job_id": job_id, "clip_trimmed_to_s": trimmed_to, "clip_length_s": clip_length,
-            "max_clip_s": MAX_CLIP_S}
+            "max_clip_s": MAX_CLIP_S, "style": style}
 
 
 @router.get("/api/jobs/{job_id}")
@@ -1139,6 +1192,7 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
     sent = resolve_clip(body.clip_id, body.clip_path)
     chosen = clean_song_ids(body.song_ids)
     target = clean_target(body.target_length_s)
+    style = clean_style(body.style)  # for the renders only: the pick, the pin and the cut never see it
     if not brief and not sent and not (body.preloaded or "").strip() and not chosen:
         raise MediaError(422, "nothing_to_match", NOTHING_TO_MATCH,
                          "send a brief, a clip_id, a clip_path, a pre-loaded clip's name or song_ids")
@@ -1172,7 +1226,7 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
         cut = cand.get("cut")
         if not isinstance(cut, dict):
             raise SeatUnavailable("songbrain.match.match", f"candidate {cand.get('song_id')!r} has no cut")
-        cand["job_id"] = store.submit(clip, cut, body.output, after=lead, end_card=end_card_job(cand))
+        cand["job_id"] = store.submit(clip, cut, body.output, after=lead, end_card=end_card_job(cand), style=style)
         if lead is None and (clip_length or 0.0) > LEAD_FIRST_OVER_S:
             lead = cand["job_id"]
     # When the model chose, its pick is the explanation: stored as finished at once ("done", or "failed" when the
@@ -1192,6 +1246,7 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
     result["clip_length_s"] = clip_length
     result["target_length_s"] = target_used
     result["max_clip_s"] = MAX_CLIP_S
+    result["style"] = style
     result["preloaded"] = used_preloaded
     result["match_elapsed_s"] = match_s
     return result

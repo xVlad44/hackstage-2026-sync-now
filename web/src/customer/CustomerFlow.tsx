@@ -40,6 +40,11 @@ import {
   storeSale,
   isJoined,
   withView,
+  DEFAULT_STYLE,
+  sameStyle,
+  styleDiff,
+  type EditAdvice,
+  type EditStyle,
   type AccountState,
   type Origin,
   type Run,
@@ -91,6 +96,17 @@ function isAbort(e: unknown): boolean {
 }
 
 /** The candidates of a match answer the screens can use (best first, at most three); malformed ones are dropped. */
+/** `nudge_suggestions`: up to three short directions the model wrote for this clip; [] when none. */
+function readNudges(raw: unknown): string[] {
+  const list = isObj(raw) && Array.isArray(raw.nudge_suggestions) ? raw.nudge_suggestions : []
+  const out: string[] = []
+  for (const n of list) {
+    const t = typeof n === 'string' ? n.replace(/\s+/g, ' ').trim() : ''
+    if (t && t.length <= 120 && !out.includes(t)) out.push(t)
+  }
+  return out.slice(0, 3)
+}
+
 function readCandidates(raw: unknown): RenderedCandidate[] {
   const list = isObj(raw) && Array.isArray(raw.candidates) ? raw.candidates : []
   const out: RenderedCandidate[] = []
@@ -219,6 +235,10 @@ export default function CustomerFlow() {
   const [refused, setRefused] = useState<Record<string, string>>({})
   const [use, setUse] = useState<SaleUse>(BASE_USE)
   const [sale, setSale] = useState<Sale | null>(null)
+  /** "Ce ar schimba Claude", per song, kept for the session; `adviceGone` when the server has no such route. */
+  const [advice, setAdvice] = useState<Record<string, EditAdvice>>({})
+  const [adviceGone, setAdviceGone] = useState(false)
+  const adviceAbort = useRef<AbortController | null>(null)
   /** "Durata montajului" on the start screen: null is as long as the clip; else 15 or 30 seconds. */
   const [targetLength, setTargetLength] = useState<number | null>(null)
   const targetRef = useRef<number | null>(null)
@@ -525,6 +545,7 @@ export default function CustomerFlow() {
         const candidates = readCandidates(res)
         const rawClip = isObj(res) && typeof res.clip_url === 'string' && res.clip_url ? res.clip_url : null
         const clipUrl = rawClip ? mediaUrl(rawClip) : null
+        const clipPath = isObj(res) && typeof res.clip_path === 'string' && res.clip_path ? res.clip_path : null
         setCategory(meta.categoryUsed ?? 'other')
         if (!candidates.length) {
           setRun((r) =>
@@ -549,6 +570,7 @@ export default function CustomerFlow() {
                 ...r,
                 meta,
                 clipUrl,
+                clipPath,
                 phase: 'rendering',
                 candidates,
                 explainId,
@@ -564,6 +586,7 @@ export default function CustomerFlow() {
                     target: meta.targetLength ?? null,
                     clipLength: meta.clipLength ?? null,
                     note: null,
+                    nudges: readNudges(res),
                   },
                 ],
                 view: 0,
@@ -799,6 +822,19 @@ export default function CustomerFlow() {
     }
   }, [step, userPicked, firstDone, selected, songs])
 
+  // The set's first song is its best match: once its montage is ready, the selection moves to it, once per set,
+  // unless the person has picked a card (or asked for a song) themselves.
+  const firstSong = songs[0] ?? null
+  const firstReady = Boolean(firstSong && firstSong.job?.status === 'done' && !refused[firstSong.candidate.song_id])
+  const firstKey = run && firstSong ? `${run.startedAt}:${run.view}:${firstSong.candidate.song_id}` : null
+  const movedToFirst = useRef<string | null>(null)
+  useEffect(() => {
+    if (step !== 'results' || userPicked || !firstReady || !firstSong || !firstKey) return
+    if (movedToFirst.current === firstKey) return
+    movedToFirst.current = firstKey
+    if (selected !== firstSong.candidate.song_id) setSelected(firstSong.candidate.song_id)
+  }, [step, userPicked, firstReady, firstSong, firstKey, selected])
+
   // The stage page hears when the results first appear for a run, and whether they replay a saved pick.
   const runSource = run?.source ?? null
   const runPinned = run?.meta?.pinned === true
@@ -887,6 +923,7 @@ export default function CustomerFlow() {
         const explainId = typeof o.explain_id === 'string' && o.explain_id ? o.explain_id : null
         const explain: ExplainResult | null = explainId ? { explain_id: explainId, status: 'running' } : null
         const more: Run['more'] = o.more_available === false ? { state: 'done', message: allSeen } : { state: 'idle', message: null }
+        const nudges = readNudges(res)
         setRun((r) => {
           if (!r || r.source !== source) return r
           const prev = r.sets[r.view]
@@ -901,6 +938,8 @@ export default function CustomerFlow() {
               target: meta.targetLength ?? null,
               clipLength: meta.clipLength ?? prev?.clipLength ?? null,
               note: null,
+              // directions for this clip: the newest answer's, else the ones already offered
+              nudges: nudges.length ? nudges : prev?.nudges,
             },
           ]
           return withView({ ...r, sets, more }, sets.length - 1)
@@ -1005,6 +1044,153 @@ export default function CustomerFlow() {
     [run, category, activeAccount, showSet],
   )
 
+  // ---- "Editează montajul": the selected song rendered again with the customer's style, in the set in view ----
+
+  const askEdit = useCallback(
+    async (songId: string, style: EditStyle) => {
+      if (!run || !run.request || run.more.state === 'loading' || run.pick.state === 'loading') return
+      const view = run.view
+      const set = run.sets[view]
+      const inSet = set?.candidates.find((c) => c.song_id === songId)
+      if (!set || !inSet) return
+      const before = set.edited?.[songId]
+      const original = before?.original ?? inSet
+      const source = run.source
+      // Back to the default: the first render, with no request.
+      if (sameStyle(style, DEFAULT_STYLE)) {
+        if (!before) return
+        setRun((r) => {
+          if (!r || r.source !== source) return r
+          const sets = r.sets.map((x, i) => {
+            if (i !== view) return x
+            const edited = { ...(x.edited ?? {}) }
+            delete edited[songId]
+            return { ...x, candidates: x.candidates.map((c) => (c.song_id === songId ? original : c)), edited }
+          })
+          return withView({ ...r, sets }, r.view)
+        })
+        return
+      }
+      if (before && sameStyle(style, before.style)) return
+      const base: MatchAndRenderRequest = { ...run.request }
+      delete base.target_length_s
+      delete base.exclude_song_ids
+      delete base.nudge
+      delete base.style
+      const body: MatchAndRenderRequest = {
+        ...base,
+        category: category ?? run.meta?.categoryUsed ?? null,
+        category_confirmed: true,
+        account_id: activeAccount.account_id,
+        song_ids: [songId],
+        ...(set.target ? { target_length_s: set.target } : run.request.target_length_s ? { target_length_s: run.request.target_length_s } : {}),
+        style: styleDiff(style),
+      }
+      moreAbort.current?.abort()
+      const ac = new AbortController()
+      moreAbort.current = ac
+      const setPick = (pick: Run['pick']) => setRun((r) => (r && r.source === source ? { ...r, pick } : r))
+      setPick({ state: 'loading', message: null, label: 'Montăm din nou, cu editările tale' })
+      try {
+        const res: unknown = await api.matchAndRender(body, ac.signal)
+        if (ac.signal.aborted) return
+        const o: Obj = isObj(res) ? res : {}
+        const got = readCandidates(res).find((c) => c.song_id === songId)
+        if (!got) {
+          const said = typeof o.message === 'string' && o.message.trim() ? o.message.trim() : null
+          setPick({ state: 'error', message: said ?? 'Nu am putut monta din nou piesa cu editările tale' })
+          return
+        }
+        // The same song: its reasons stay; the new render, its cut and its end card come from the answer.
+        const edited: RenderedCandidate = {
+          ...original,
+          job_id: got.job_id,
+          cut: got.cut ?? original.cut,
+          ...(got.end_card_lines !== undefined ? { end_card_lines: got.end_card_lines } : {}),
+        }
+        setRun((r) => {
+          if (!r || r.source !== source) return r
+          const sets = r.sets.map((x, i) =>
+            i === view
+              ? {
+                  ...x,
+                  candidates: x.candidates.map((c) => (c.song_id === songId ? edited : c)),
+                  edited: { ...(x.edited ?? {}), [songId]: { original, style } },
+                }
+              : x,
+          )
+          return withView({ ...r, sets, pick: { state: 'idle', message: null } }, r.view)
+        })
+        setSelected(songId)
+        setUserPicked(true)
+      } catch (e) {
+        if (isAbort(e) || ac.signal.aborted) return
+        setPick({ state: 'error', message: messageOf(e) })
+      }
+    },
+    [run, category, activeAccount],
+  )
+
+  // ---- "Ce ar schimba Claude": up to three edits the model recommends for the selected song ----
+
+  const askAdvice = useCallback(
+    async (songId: string) => {
+      if (!run || adviceGone) return
+      const set = run.sets[run.view]
+      const style = set?.edited?.[songId]?.style ?? DEFAULT_STYLE
+      adviceAbort.current?.abort()
+      const ac = new AbortController()
+      adviceAbort.current = ac
+      const put = (a: EditAdvice | ((prev: EditAdvice | undefined) => EditAdvice)) =>
+        setAdvice((m) => ({ ...m, [songId]: typeof a === 'function' ? a(m[songId]) : a }))
+      put((prev) => ({
+        ...(prev ?? { edits: [], framesUsed: null, note: null, writtenBy: null, message: null }),
+        state: 'loading',
+        message: null,
+      }))
+      try {
+        const res = await api.edits(
+          {
+            clip_path: run.clipPath ?? null,
+            song_id: songId,
+            account_id: activeAccount.account_id,
+            category: category ?? run.meta?.categoryUsed ?? null,
+            target_length_s: set?.target ?? run.request?.target_length_s ?? null,
+            current_style: { pace: style.pace, zoom: style.zoom, look: style.look, format: style.format, title: style.title.trim() },
+          },
+          ac.signal,
+        )
+        if (ac.signal.aborted) return
+        put({
+          state: 'done',
+          edits: res.edits,
+          framesUsed: res.framesUsed,
+          note: res.note,
+          writtenBy: res.writtenBy,
+          message: res.edits.length ? null : (res.message ?? 'Nu avem recomandări pentru acest montaj'),
+        })
+      } catch (e) {
+        if (isAbort(e) || ac.signal.aborted) return
+        // An older server has no such route (a 404 with no error code): the button goes.
+        if (e instanceof ApiError && e.status === 404 && e.code === null) {
+          setAdviceGone(true)
+          setAdvice((m) => {
+            const next = { ...m }
+            delete next[songId]
+            return next
+          })
+          return
+        }
+        put((prev) => ({
+          ...(prev ?? { edits: [], framesUsed: null, note: null, writtenBy: null }),
+          state: 'error',
+          message: messageOf(e),
+        }))
+      }
+    },
+    [run, adviceGone, activeAccount, category],
+  )
+
   // ---- "Altă durată": the songs of the set in view, cut and rendered again at another length ----
 
   const askLength = useCallback(
@@ -1103,6 +1289,8 @@ export default function CustomerFlow() {
     setBriefFallback(false)
     setUse(defaultUse.current)
     setTargetLength(null)
+    adviceAbort.current?.abort()
+    setAdvice({})
     const opened = openAccount.current
     if (opened) setAccount((a) => ({ ...a, account: opened }))
     rewind()
@@ -1199,7 +1387,7 @@ export default function CustomerFlow() {
     return {
       account_id: activeAccount.account_id,
       category: outcomeCategory ?? null,
-      ...(summaries[0] ? { clip_summary: summaries[0] } : {}),
+      ...(summaries[0] ? { clip_summary: summaries[0].slice(0, 300) } : {}),
       ...(said ? { words: said } : {}),
     }
   }, [sale, run, words, activeAccount.account_id, outcomeCategory])
@@ -1340,6 +1528,13 @@ export default function CustomerFlow() {
           meta={meta}
           category={category}
           categories={options.categories}
+          categoryGroups={options.categoryGroups ?? null}
+          edited={run.sets[run.view]?.edited ?? {}}
+          onEdit={(songId, style) => void askEdit(songId, style)}
+          advice={advice}
+          adviceGone={adviceGone}
+          onAdvice={(songId) => void askAdvice(songId)}
+          nudges={run.sets[run.view]?.nudges ?? run.sets[0]?.nudges ?? []}
           onCategory={(id: string) => setCategory(id)}
           clipUrl={clipUrl}
           sets={{

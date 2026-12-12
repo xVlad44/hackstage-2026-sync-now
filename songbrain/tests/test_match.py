@@ -1138,6 +1138,22 @@ WORD_TABLE = {
                 "Sports betting and casino"),
     "politics": ("Votați partidul nostru la alegerile locale", "Votati partidul nostru la alegerile locale",
                  "Vote in the election"),
+    # the categories added on 12 Dec with the groups
+    "pets": ("Hrană pentru câini și pisici", "Hrana pentru caini si pisici", "Pet food from the pet shop"),
+    "gaming": ("Jocuri video noi pe consolă", "Jocuri video noi pe consola", "Video games on PlayStation"),
+    "education": ("Cursuri de programare la universitate", "Cursuri de programare la universitate",
+                  "University courses online"),
+    "real_estate": ("Apartamente noi într-un ansamblu rezidențial", "Apartamente noi intr-un ansamblu rezidential",
+                    "Real estate in the city"),
+    "supplements": ("Suplimente alimentare cu vitamine", "Suplimente alimentare cu vitamine",
+                    "Vitamin supplements every day"),
+    "weight_loss": ("Program de slăbit rapid", "Program de slabit rapid", "A weight loss program"),
+    "adult": ("Conținut pentru adulți", "Continut pentru adulti", "Erotic lingerie"),
+    "weapons": ("Arme de vânătoare și muniție", "Arme de vanatoare si munitie", "Hunting weapons"),
+    "religion": ("Slujbă la biserica parohiei", "Slujba la biserica parohiei", "Sunday church service"),
+    "social_causes": ("Donații pentru un ONG local", "Donatii pentru un ONG local", "Charity for an NGO"),
+    "crypto": ("Investiții în criptomonede și bitcoin", "Investitii in criptomonede si bitcoin",
+               "Buy bitcoin and crypto"),
 }
 
 
@@ -1149,9 +1165,26 @@ def test_every_category_is_sure_from_its_words(cid, phrase):
 
 
 def test_the_word_table_covers_every_category():
-    assert set(WORD_TABLE) | {"other"} == set(m.CATEGORY_WORDS) and len(m.CATEGORY_WORDS) == 23
+    assert set(WORD_TABLE) | {"other"} == set(m.CATEGORY_WORDS) and len(m.CATEGORY_WORDS) == 34
     assert set(m.CATEGORY_SPECIFICITY) == set(m.CATEGORY_WORDS)
     assert all(set(weak) <= set(m.CATEGORY_WORDS[cid]) for cid, weak in m.CATEGORY_WEAK.items())
+
+
+def test_betting_still_wins_over_gaming_and_the_new_lookalike_words_only_ask():
+    for brief in ("Pariuri și jocuri video", "cazino online și gaming", "jocuri de noroc pe consolă",
+                  "Pariuri sportive pentru gameri"):
+        hit = m.detect_by_words(brief)
+        assert hit["id"] == "betting" and hit["confidence"] >= m.CONFLICT_CONFIDENCE, (brief, hit)
+    assert m.detect_by_words("Laptopuri de gaming")["id"] == "tech"  # two tech words, as before
+    assert m.detect_by_words("gaming week")["id"] == "gaming"
+    # words that also mean something else: alone they ask, never decide
+    for brief, cid in [("Comanda e în curs de livrare", "education"), ("trading", "crypto"),
+                       ("fundația casei", "social_causes")]:
+        hit = m.detect_by_words(brief)
+        assert hit["id"] == cid and hit["confidence"] < m.CONFLICT_CONFIDENCE, (brief, hit)
+    assert m.detect_by_words("Arma secretă a bucătăriei: pizza")["id"] == "food"
+    assert m.detect_by_words("o dietă echilibrată la restaurant")["id"] == "food"
+    assert m.detect_by_words("fără cost suplimentar") is None  # "supliment" is a whole word only
 
 
 @pytest.mark.parametrize("word", ["cafenea", "espresso", "cappuccino", "Cafenea", "CAPPUCCINO", "cafeneaua"])
@@ -1404,3 +1437,44 @@ def test_the_chosen_reason_names_the_section_and_the_times():
 def test_clean_song_ids_keeps_order_and_caps_at_three():
     assert m.clean_song_ids([" a ", "a", "b", True, None, 7, "c", "d"]) == ["a", "b", "7"]
     assert m.clean_song_ids(None) == [] and m.clean_song_ids(["  "]) == []
+
+
+# ------------------------------------------------------------------- directions for other songs (nudge_suggestions)
+
+def test_the_pick_brings_up_to_three_directions_in_the_same_answer(made_up, monkeypatch):
+    answer = _answer(("zeu", 0.91, "Tempoul de 146 BPM ține pasul cu reducerile."),
+                     ("vis", 0.6, "Ritmul relaxat dă o alternativă calmă."))
+    answer["directions"] = ["  Mai cald, de seară! ", "Mai energic, de petrecere", "mai cald, de seara", 7, "",
+                            "Ceva în română, cu versuri despre vară", "Mai puțin cunoscut"]
+    fake = _cli_backend(monkeypatch, FakeCli(answer))
+    res = m.match(brief="black friday macbooks", customer_kind="agency")
+    assert res["nudge_suggestions"] == ["Mai cald, de seară", "Mai energic, de petrecere",
+                                        "Ceva în română, cu versuri"]  # strings, trimmed, once, 32 chars, three
+    assert all(len(s) <= 32 for s in res["nudge_suggestions"]) and len(fake.calls) == 1  # no second call
+    assert '"directions"' in llm.PICK_JSON_RULE and '"directions"' in llm.PICK_SEEN_JSON_RULE
+    assert "directions" in llm.PICK_SCHEMA["properties"] and "directions" in llm.PICK_SEEN_SCHEMA["properties"]
+    assert "Mai puțin cunoscut" in llm.PICK_SYSTEM_PROMPT and "Mai puțin cunoscut" in llm.PICK_SEEN_SYSTEM_PROMPT
+
+
+def test_a_pick_without_directions_still_works(made_up, monkeypatch):
+    for directions in (None, "Mai cald", [None, 3], {"a": "b"}):
+        answer = _answer(("zeu", 0.91, "Tempoul de 146 BPM ține pasul cu reducerile."))
+        if directions is not None:
+            answer["directions"] = directions
+        _cli_backend(monkeypatch, FakeCli(answer))
+        res = m.match(brief="black friday macbooks", customer_kind="agency")
+        assert res["explain"]["status"] == "done" and res["candidates"][0]["song_id"] == "zeu"
+        assert res["nudge_suggestions"] == []
+
+
+def test_no_directions_without_a_model_pick(made_up, monkeypatch):
+    monkeypatch.setattr(m, "_pick_backend", lambda: (None, None))
+    assert m.match(brief="black friday macbooks")["nudge_suggestions"] == []  # the feature ranking
+    assert m.match(brief="x", song_ids=["zeu"])["nudge_suggestions"] == []  # songs the customer chose
+
+
+def test_parse_directions_is_strict():
+    assert llm.parse_directions(["„Mai lent”.", "MAI LENT", "Mai lent"]) == ["Mai lent"]
+    assert llm.parse_directions(["a" * 50]) == ["a" * 32] and llm.parse_directions("Mai lent") == []
+    parsed = llm.parse_pick('{"picks": [{"song_id": "a", "fit": 0.8, "reason": "Bun."}]}', {"a"})
+    assert parsed["directions"] == [] and parsed["picks"][0]["song_id"] == "a"

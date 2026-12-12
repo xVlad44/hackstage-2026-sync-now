@@ -21,6 +21,16 @@ export interface Category {
   label: string;
 }
 
+/** A group of categories (GET /api/options -> category_groups), in display order. */
+export interface CategoryGroup {
+  id: string;
+  label: string;
+  sensitive: boolean;
+  description: string | null;
+  /** Category ids, in the group's order. */
+  categories: string[];
+}
+
 export interface RulesSong {
   song_id: string;
   title: string;
@@ -333,6 +343,33 @@ export function parsePrice(text: string): number | null | undefined {
   return n >= PRICE_MIN && n <= PRICE_MAX ? n : undefined;
 }
 
+/** The category groups, or null when the server does not send them (an older engine: the board stays flat).
+ *  A group with no `categories` list is filled from the categories that name it in their `group` field. */
+export function readGroups(raw: unknown): CategoryGroup[] | null {
+  const o = obj(raw);
+  if (!o || !Array.isArray(o.category_groups)) return null;
+  const byGroup = new Map<string, string[]>();
+  for (const c of list(o.categories, "categories")) {
+    const co = obj(c);
+    const id = str(co?.id);
+    const g = str(co?.group);
+    if (id && g) byGroup.set(g, [...(byGroup.get(g) ?? []), id]);
+  }
+  const groups: CategoryGroup[] = [];
+  const taken = new Set<string>();
+  for (const g of o.category_groups) {
+    const go = obj(g);
+    const id = str(go?.id);
+    if (!go || !id) continue;
+    const listed = list(go.categories, "categories").map(str).filter((c): c is string => c !== null);
+    // a category belongs to one group only: the first that names it
+    const cats = (listed.length ? listed : (byGroup.get(id) ?? [])).filter((c) => !taken.has(c));
+    cats.forEach((c) => taken.add(c));
+    groups.push({ id, label: str(go.label) ?? id, sensitive: go.sensitive === true, description: str(go.description), categories: cats });
+  }
+  return groups.length ? groups : null;
+}
+
 // ---------- the model's help (POST /api/assist/rules, POST /api/assist/screen/{sale_id}) ----------
 
 /** One change the model proposes for all of an artist's songs. `songs`: how many songs it applies to. */
@@ -470,6 +507,8 @@ export interface ArtistSource {
   /** Takes a brand off the artist's list. */
   removeBrand(row: BrandRule, artist: string): Promise<void>;
   decide(saleId: string, decision: "approve" | "refuse", rememberBrand: boolean, artist: string): Promise<Decided>;
+  /** The category groups in display order, or null on an older server. */
+  groups(): Promise<CategoryGroup[] | null>;
   /** Whether the server has the model's help (null: it does not say). */
   assistReady(): Promise<boolean | null>;
   /** A proposal from the artist's own words; nothing is changed. */
@@ -514,6 +553,13 @@ export const artistApiSource: ArtistSource = {
       await call("POST", `/api/sales/${encodeURIComponent(saleId)}/decision`, { decision, remember_brand: rememberBrand, by: "artist", artist }),
       saleId,
     ),
+  groups: async () => {
+    try {
+      return readGroups(await call("GET", "/api/options"));
+    } catch {
+      return null;
+    }
+  },
   assistReady: async () => {
     try {
       return readAssistHealth(await call("GET", "/api/health"));
@@ -612,13 +658,53 @@ const MOCK_CATEGORIES: Category[] = [
   { id: "health", label: "Sănătate și farmacie" },
   { id: "events", label: "Evenimente și festivaluri" },
   { id: "soft_drinks", label: "Băuturi răcoritoare" },
+  { id: "pets", label: "Animale de companie" },
+  { id: "education", label: "Educație și cursuri" },
+  { id: "gaming", label: "Jocuri video" },
+  { id: "media", label: "Media și divertisment" },
+  { id: "wellness", label: "Wellness și spa" },
+  { id: "clinics", label: "Clinici și servicii medicale" },
+  { id: "adult", label: "Conținut pentru adulți" },
+  { id: "weapons", label: "Arme" },
+  { id: "religion", label: "Religie" },
+  { id: "causes", label: "Cauze sociale și ONG-uri" },
+  { id: "crypto", label: "Criptomonede și investiții" },
   { id: "other", label: "Altele" },
+];
+
+/** The example's groups: the same 7 as the engine's, "Altele" in none. */
+export const MOCK_GROUPS: CategoryGroup[] = [
+  { id: "food_drink", label: "Mâncare și băuturi", sensitive: false, description: null, categories: ["coffee", "food", "snacks", "soft_drinks", "energy_drinks"] },
+  { id: "style_sport", label: "Modă, frumusețe și sport", sensitive: false, description: null, categories: ["fashion", "beauty", "fitness"] },
+  { id: "home_shopping", label: "Casă și cumpărături", sensitive: false, description: null, categories: ["retail", "home", "kids", "pets"] },
+  { id: "tech_services", label: "Tehnologie și servicii", sensitive: false, description: null, categories: ["tech", "telecom", "finance", "education", "gaming", "media"] },
+  { id: "travel_auto_events", label: "Călătorii, auto și evenimente", sensitive: false, description: null, categories: ["travel", "automotive", "events"] },
+  { id: "health", label: "Sănătate", sensitive: false, description: null, categories: ["health", "wellness", "clinics"] },
+  {
+    id: "sensitive",
+    label: "Categorii sensibile",
+    sensitive: true,
+    description: "Aici pui de obicei acordul tău sau refuzul: reclame unde piesa ar putea fi asociată cu ceva ce nu vrei.",
+    categories: ["alcohol", "tobacco", "betting", "politics", "adult", "weapons", "religion", "causes", "crypto"],
+  },
 ];
 
 function startModes(over: Record<string, Mode> = {}): Record<string, Mode> {
   const m: Record<string, Mode> = {};
   for (const c of MOCK_CATEGORIES) m[c.id] = "auto";
-  return { ...m, alcohol: "approval", tobacco: "approval", betting: "approval", politics: "refused", ...over };
+  return {
+    ...m,
+    alcohol: "approval",
+    tobacco: "approval",
+    betting: "approval",
+    politics: "refused",
+    adult: "refused",
+    weapons: "refused",
+    religion: "approval",
+    causes: "approval",
+    crypto: "approval",
+    ...over,
+  };
 }
 
 const GRID: Record<string, number> = { "demo-01": 240, "demo-02": 180, "demo-03": 120, "demo-04": 120, "demo-05": 168 };
@@ -750,6 +836,7 @@ export function createArtistMockSource(): ArtistSource {
       happened.push({ credit: who, kind: "refused_by_decision", amount: 0 });
       return delay({ sale_id: saleId, status: "refused", licence_id: null, by: "artist", by_label: "Artistul, în consola lui" });
     },
+    groups: () => delay(MOCK_GROUPS.map((g) => ({ ...g, categories: [...g.categories] }))),
     assistReady: () => delay(true),
     proposeRules: (artist, text) =>
       new Promise((r) => setTimeout(() => r(mockProposal(text, songs.filter((s) => creditsInclude(s.artist, artist)), MOCK_CATEGORIES)), 1400)),

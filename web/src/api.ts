@@ -98,6 +98,8 @@ export interface MatchAndRenderRequest {
   song_ids?: string[]
   /** The montage's length (15 or 30 s); absent: as long as the clip allows. */
   target_length_s?: number
+  /** "Editează montajul": only the keys that differ from the default (pace, zoom, look, format, title). */
+  style?: Record<string, string>
 }
 
 export interface RenderedCandidate extends MatchCandidate {
@@ -277,6 +279,16 @@ export interface Options {
   directMaxClips?: number
   /** Budget bands for a paid campaign (`paid_budgets`); absent on an older server, then no budget is asked. */
   paidBudgets?: Choice[]
+  /** The categories' groups in display order (`category_groups`); absent on an older server: one flat list. */
+  categoryGroups?: CategoryGroup[]
+}
+
+export interface CategoryGroup {
+  id: string
+  label: string
+  sensitive: boolean
+  /** Category ids, in display order. */
+  categories: string[]
 }
 
 export interface QuoteRequest {
@@ -519,6 +531,7 @@ export function normaliseOptions(raw: unknown): Options {
       }
     : undefined
   const paidBudgets = normaliseChoices(o.paid_budgets)
+  const categoryGroups = normaliseGroups(o.category_groups, o.categories)
   // GET /api/options `handoff_policy`: read whichever name the server uses for the clips limit.
   const hp = o.handoff_policy && typeof o.handoff_policy === 'object' ? (o.handoff_policy as Record<string, unknown>) : null
   let directMaxClips: number | undefined
@@ -538,7 +551,36 @@ export function normaliseOptions(raw: unknown): Options {
     defaults,
     ...(directMaxClips !== undefined ? { directMaxClips } : {}),
     ...(paidBudgets.length ? { paidBudgets } : {}),
+    ...(categoryGroups.length ? { categoryGroups } : {}),
   }
+}
+
+/** `category_groups` with their category ids: the ids each group lists, then any category whose own `group` names it. */
+function normaliseGroups(raw: unknown, rawCategories: unknown): CategoryGroup[] {
+  if (!Array.isArray(raw)) return []
+  const ownGroup: { id: string; group: string }[] = []
+  if (Array.isArray(rawCategories)) {
+    for (const c of rawCategories) {
+      if (!c || typeof c !== 'object') continue
+      const r = c as Record<string, unknown>
+      const id = str(r.value) ?? str(r.id) ?? str(r.code) ?? str(r.key)
+      const group = str(r.group)
+      if (id && group) ownGroup.push({ id, group })
+    }
+  }
+  const seen = new Set<string>()
+  return raw
+    .map((g): CategoryGroup | null => {
+      if (!g || typeof g !== 'object') return null
+      const r = g as Record<string, unknown>
+      const id = str(r.id)
+      if (!id || seen.has(id)) return null
+      seen.add(id)
+      const listed = (Array.isArray(r.categories) ? r.categories : []).filter((x): x is string => typeof x === 'string' && x !== '')
+      const extra = ownGroup.filter((c) => c.group === id && !listed.includes(c.id)).map((c) => c.id)
+      return { id, label: str(r.label)?.trim() || id, sensitive: r.sensitive === true, categories: [...listed, ...extra] }
+    })
+    .filter((g): g is CategoryGroup => g !== null && g.categories.length > 0)
 }
 
 export function normaliseQuote(raw: unknown): Quote {
@@ -728,8 +770,55 @@ export function normaliseCaptions(raw: unknown): CaptionResult {
   return { captions, credit: str(o.credit)?.trim() || null, writtenBy: str(o.written_by)?.trim() || null }
 }
 
+// ---- "Ce ar schimba Claude": edits recommended for a montage (POST /api/assist/edits, added 12 Dec) ----
+
+export interface EditsRequest {
+  clip_path: string | null
+  song_id: string
+  account_id: string
+  category: string | null
+  target_length_s: number | null
+  /** The style in force, every key. */
+  current_style: Record<string, string>
+}
+
+export interface EditsResult {
+  edits: { id: string; label: string; reason: string | null; style: Record<string, unknown> }[]
+  framesUsed: boolean | null
+  note: string | null
+  writtenBy: string | null
+  /** Said with an empty list. */
+  message: string | null
+}
+
+/** Reads the edits answer: at most three cards, each with a label and a style object. */
+export function normaliseEdits(raw: unknown): EditsResult {
+  const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const list = Array.isArray(o.edits) ? o.edits : []
+  const edits = list
+    .map((e, i) => {
+      if (!e || typeof e !== 'object') return null
+      const r = e as Record<string, unknown>
+      const label = str(r.label)?.trim()
+      const style = r.style && typeof r.style === 'object' && !Array.isArray(r.style) ? (r.style as Record<string, unknown>) : null
+      if (!label || !style) return null
+      return { id: str(r.id) ?? `e${i}`, label, reason: str(r.reason)?.trim() || null, style }
+    })
+    .filter((e): e is EditsResult['edits'][number] => e !== null)
+    .slice(0, 3)
+  return {
+    edits,
+    framesUsed: typeof o.frames_used === 'boolean' ? o.frames_used : null,
+    note: str(o.note)?.trim() || null,
+    writtenBy: str(o.written_by)?.trim() || null,
+    message: str(o.message)?.trim() || null,
+  }
+}
+
 export const api = {
   uploadClip,
+  edits: async (req: EditsRequest, signal?: AbortSignal): Promise<EditsResult> =>
+    normaliseEdits(await request<unknown>('POST', '/api/assist/edits', req, signal)),
   caption: async (req: CaptionRequest, signal?: AbortSignal): Promise<CaptionResult> =>
     normaliseCaptions(await request<unknown>('POST', '/api/assist/caption', req, signal)),
   match: (req: MatchRequest, signal?: AbortSignal) => request<MatchResult>('POST', '/api/match', req, signal),

@@ -13,6 +13,7 @@ import base64
 import json
 import os
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -369,19 +370,32 @@ _PICK_FIELDS = (
     "words. A tempo is written like \"100 BPM\"."
 )
 
+# Directions for "other songs", written in the same answer (no second call); the phone offers them as buttons and
+# sends the one chosen back as the customer's words (`nudge`).
+MAX_DIRECTIONS = 3
+MAX_DIRECTION_CHARS = 32
+_PICK_DIRECTIONS = (
+    "\ndirections: up to three short directions, in Romanian, that the customer could ask for instead of the songs "
+    "you picked, judged from what the clip shows and from what you picked. Each one is a real alternative to the "
+    "set you chose (another energy, mood, tempo, language of the lyrics, or less known songs), never what the set "
+    "already is, and the three differ from each other. Each at most 32 characters, as a customer would ask: for "
+    "example \"Mai energic, de petrecere\", \"Mai cald, de seară\", \"Mai puțin cunoscut\". No song titles, no "
+    "artist names, no quotes, no exclamation marks. An empty list when the catalogue offers no real alternative."
+)
+
 # Without a look at the clip (no clip, or the look failed): the pick also reads the category from the brief.
-PICK_SYSTEM_PROMPT = _PICK_RULES + _PICK_CATEGORY_FIELD + _PICK_FIELDS
+PICK_SYSTEM_PROMPT = _PICK_RULES + _PICK_CATEGORY_FIELD + _PICK_FIELDS + _PICK_DIRECTIONS
 # After a look: the clip's category is known already, so the reply is the picks only (a shorter answer).
-PICK_SEEN_SYSTEM_PROMPT = _PICK_RULES + _PICK_FIELDS
+PICK_SEEN_SYSTEM_PROMPT = _PICK_RULES + _PICK_FIELDS + _PICK_DIRECTIONS
 
 PICK_JSON_RULE = (
     "\nReply with one JSON object only: no prose, no code fences. Its shape: "
     '{"category": {"id": "", "confidence": 0.0, "why": ""}, '
-    '"picks": [{"song_id": "...", "fit": 0.0, "reason": "..."}]}'
+    '"picks": [{"song_id": "...", "fit": 0.0, "reason": "..."}], "directions": ["..."]}'
 )
 PICK_SEEN_JSON_RULE = (
     "\nReply with one JSON object only: no prose, no code fences. Its shape: "
-    '{"picks": [{"song_id": "...", "fit": 0.0, "reason": "..."}]}'
+    '{"picks": [{"song_id": "...", "fit": 0.0, "reason": "..."}], "directions": ["..."]}'
 )
 
 CATEGORY_SCHEMA: dict[str, Any] = {
@@ -391,16 +405,18 @@ CATEGORY_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+DIRECTIONS_SCHEMA: dict[str, Any] = {"type": "array", "items": {"type": "string"}}
 PICK_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {"category": CATEGORY_SCHEMA, "picks": RESPONSE_SCHEMA["properties"]["songs"]},
-    "required": ["category", "picks"],
+    "properties": {"category": CATEGORY_SCHEMA, "picks": RESPONSE_SCHEMA["properties"]["songs"],
+                   "directions": DIRECTIONS_SCHEMA},
+    "required": ["category", "picks", "directions"],
     "additionalProperties": False,
 }
 PICK_SEEN_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {"picks": RESPONSE_SCHEMA["properties"]["songs"]},
-    "required": ["picks"],
+    "properties": {"picks": RESPONSE_SCHEMA["properties"]["songs"], "directions": DIRECTIONS_SCHEMA},
+    "required": ["picks", "directions"],
     "additionalProperties": False,
 }
 
@@ -475,10 +491,40 @@ def parse_category(data: Any, category_ids: set[str]) -> dict | None:
     return {"id": cid, "confidence": confidence, "why": why}
 
 
+def _plain_key(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
+
+
+def parse_directions(data: Any) -> list[str]:
+    """The model's directions for other songs, strictly: strings only, spaces collapsed, quotes and exclamation
+    marks and a final full stop taken off, at most MAX_DIRECTION_CHARS characters (cut at a word), empty ones and
+    repeats (no case, no diacritics) dropped, at most MAX_DIRECTIONS. Anything else, or nothing, gives []."""
+    if not isinstance(data, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in data:
+        if not isinstance(item, str):
+            continue
+        text = " ".join(item.replace("!", " ").split()).translate(_CEDILLA)
+        text = text.strip(" \"'„”“«».;:,-")
+        if len(text) > MAX_DIRECTION_CHARS:
+            cut = text[:MAX_DIRECTION_CHARS + 1].rsplit(" ", 1)[0]
+            text = (cut if cut and len(cut) <= MAX_DIRECTION_CHARS else text[:MAX_DIRECTION_CHARS]).rstrip(" ,;:-")
+        key = _plain_key(text)
+        if text and key not in seen:
+            seen.add(key)
+            out.append(text)
+        if len(out) == MAX_DIRECTIONS:
+            break
+    return out
+
+
 def parse_pick(text: str, song_ids: set[str], limit: int = 3, category_ids: set[str] | None = None) -> dict:
-    """{"clip_summary": str | None, "category": see parse_category, "picks": [{"song_id", "fit", "reason"}]} in
-    the model's order, unknown and repeated ids and empty reasons dropped, at most `limit`; raises ModelError when
-    no pick is usable."""
+    """{"clip_summary": str | None, "category": see parse_category, "picks": [{"song_id", "fit", "reason"}],
+    "directions": [str]} in the model's order, unknown and repeated ids and empty reasons dropped, at most `limit`;
+    raises ModelError when no pick is usable. "directions" (parse_directions) never fails the pick."""
     data = json_object_in(text)
     picks = data.get("picks")
     if not isinstance(picks, list):
@@ -489,4 +535,5 @@ def parse_pick(text: str, song_ids: set[str], limit: int = 3, category_ids: set[
         raise ModelError("no pick carries a reason")
     summary = " ".join(str(data.get("clip_summary") or "").split()).translate(_CEDILLA)[:240]
     return {"clip_summary": summary or None, "picks": out[:limit],
-            "category": parse_category(data.get("category"), category_ids or set())}
+            "category": parse_category(data.get("category"), category_ids or set()),
+            "directions": parse_directions(data.get("directions"))}

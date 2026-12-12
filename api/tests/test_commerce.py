@@ -72,7 +72,8 @@ def test_catalogue_joins_analysis(client):
     assert songs["t-hit"]["tempo_bpm"] == 100.0
     assert songs["t-hit"]["rights"] == "clear" and songs["t-hit"]["offered"] is True
     assert songs["t-cat"]["rights"] == "to_check" and songs["t-cat"]["offered"] is False
-    assert songs["t-hit"]["rules"]["refused_categories"] == ["betting", "alcohol"]
+    # the catalogue's list first, then the categories added on 12 Dec that start refused (labels.DEFAULT_MODES)
+    assert songs["t-hit"]["rules"]["refused_categories"] == ["betting", "alcohol", "adult", "weapons"]
     assert songs["t-hit"]["tier"] == "hit"
 
 
@@ -179,20 +180,82 @@ def test_licence_ids_increase_and_shape(client):
     assert [x["sale_id"] for x in listed] == [b["sale_id"], listed[1]["sale_id"], a["sale_id"]]
 
 
-def test_split_sums_to_one(client):
+SPLIT_NOTE = "Artistul este plătit din partea de master, după contractul lui cu casa de discuri. Împărțire exemplu."
+
+
+def test_split_is_master_and_composition_half_and_half_by_default(client):
+    # the artist is not a third slice: artist_share on a song's rules (0.2, 0.25, 0.15 here) is ignored
     for song in ["t-hit", "t-new", "t-cat-clear"]:
         s = sale(client, song=song)
-        assert abs(sum(s["split"].values()) - 1.0) < 1e-9
-        assert set(s["split"]) == {"master", "composition", "artist"}
-    assert sale(client, song="t-new")["split"]["artist"] == 0.25
-    assert sale(client, song="t-hit")["split"] == {"master": 0.5, "composition": 0.3, "artist": 0.2}
+        assert s["split"] == {"master": 0.5, "composition": 0.5}
+        assert s["split_note"] == SPLIT_NOTE
+    from api.commerce import labels
+    assert labels.SPLIT_PARTS == {"master": "Master (casa de discuri)",
+                                  "composition": "Compoziție (editori și autori)"}
+
+
+def test_split_from_the_songs_own_shares(client, tmp_path):
+    from api.commerce import rules
+    own = {"rules": {"master_share": 3, "composition_share": 1, "artist_share": 0.4}}
+    assert rules.split(own) == {"master": 0.75, "composition": 0.25}
+    assert rules.split({"rules": {"master_share": 0.6, "composition_share": 0.4}}) == {"master": 0.6,
+                                                                                       "composition": 0.4}
+    for odd in ({"master_share": 0.7}, {"master_share": "x", "composition_share": 1},
+                {"master_share": 0, "composition_share": 0}, {"master_share": -1, "composition_share": 1}, {}):
+        assert rules.split({"rules": odd}) == {"master": 0.5, "composition": 0.5}, odd
+    assert rules.split({}) == {"master": 0.5, "composition": 0.5}
+    cat = json.loads((tmp_path / "catalogue.json").read_text(encoding="utf-8"))
+    cat["songs"][0]["rules"].update({"master_share": 0.6, "composition_share": 0.4})
+    (tmp_path / "catalogue.json").write_text(json.dumps(cat), encoding="utf-8")
+    s = sale(client, song="t-hit")
+    assert s["split"] == {"master": 0.6, "composition": 0.4}
+    assert client.get(f"/api/sales/{s['sale_id']}").json()["split"] == {"master": 0.6, "composition": 0.4}
+
+
+def test_the_split_note_is_on_the_quote_the_sale_and_the_summary(client):
+    r = client.post("/api/quote", json={"customer_kind": "local_brand", "song_id": "t-hit", "use": {}})
+    assert r.status_code == 200
+    assert r.json()["split"] == {"master": 0.5, "composition": 0.5} and r.json()["split_note"] == SPLIT_NOTE
+    s = sale(client)
+    assert s["split_note"] == SPLIT_NOTE
+    assert client.get(f"/api/sales/{s['sale_id']}").json()["split_note"] == SPLIT_NOTE
+    assert all(x["split_note"] == SPLIT_NOTE for x in client.get("/api/sales").json())
+    summary = client.get("/api/summary").json()
+    assert summary["split_note"] == SPLIT_NOTE
+    half = s["price"]["amount"] / 2
+    assert summary["split_amounts"] == {"master": round(half, 2), "composition": round(half, 2)}  # no artist part
+
+
+def test_old_three_part_sales_and_new_sales_add_up_in_the_summary(client):
+    import sqlite3
+
+    from api.commerce import store
+    new = sale(client)  # two parts
+    old = {**new, "sale_id": "s_old", "licence_id": "SN-2025-0999",  # saved before the two-part split
+           "price": {"amount": 100, "currency": "EUR", "example": True},
+           "split": {"master": 0.5, "composition": 0.3, "artist": 0.2}}
+    old.pop("split_note")  # an API field, never stored
+    with sqlite3.connect(store.db_path()) as conn:
+        conn.execute("INSERT INTO sales (sale_id, licence_id, created_at, customer_kind, song_id, status, amount, "
+                     "data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     (old["sale_id"], old["licence_id"], old["created_at"], old["customer_kind"], old["song_id"],
+                      old["status"], 100, json.dumps(old, ensure_ascii=False)))
+    s = client.get("/api/summary").json()
+    amounts = s["split_amounts"]
+    assert list(amounts) == ["master", "composition", "artist"]
+    half = new["price"]["amount"] / 2
+    assert amounts == {"master": round(half + 50, 2), "composition": round(half + 30, 2), "artist": 20.0}
+    assert abs(sum(amounts.values()) - s["example_total"]["amount"]) < 0.05
+    assert client.get("/api/sales/s_old").json()["split"] == {"master": 0.5, "composition": 0.3, "artist": 0.2}
+    html = client.get("/licence/SN-2025-0999").text  # the old draft keeps its three parts on its page
+    assert "Artist</td>" in html and "Cota artistului: 20%." in html
 
 
 def test_sale_validation(client):
     r = client.post("/api/sales", json={"customer_kind": "agency", "customer_name": "  ", "category": "coffee",
                                         "song_id": "t-hit", "use": {}})
     assert r.status_code == 422
-    r = client.post("/api/sales", json={"customer_kind": "agency", "customer_name": "X", "category": "weapons",
+    r = client.post("/api/sales", json={"customer_kind": "agency", "customer_name": "X", "category": "fireworks",
                                         "song_id": "t-hit", "use": {}})
     assert r.status_code == 422
 
@@ -235,7 +298,9 @@ def test_licence_page(client):
     assert "draft" in low and "exemplu" in low
     assert "Cafeneaua &lt;Test&gt;" in html  # escaped
     assert "Piesa de test 0" in html and "Ton de probă" in html
-    assert "Împărțire" in html and "50%" in html and "20%" in html
+    assert "Împărțire" in html and "50%" in html and "20%" not in html
+    assert "Master (casa de discuri)" in html and "Compoziție (editori și autori)" in html
+    assert "Artistul este plătit din partea de master" in html and "Cota artistului" not in html
     assert "pariuri" in low  # the rule that applied
     assert "@media print" in html
     for word in FORBIDDEN:
@@ -283,8 +348,10 @@ def test_seed_and_reset(client):
     assert len(made) == 7  # what each example shows is checked in test_commerce_controls.py
     statuses = [m["status"] for m in made]
     assert "refused" in statuses and "pending_approval" in statuses and "draft_issued" in statuses
+    assert all(m["split"] == {"master": 0.5, "composition": 0.5} for m in made)  # the two-part split
     assert seed.seed() == []  # not twice
-    assert client.get("/api/summary").json()["counts"]["total"] == 7
+    summary = client.get("/api/summary").json()
+    assert summary["counts"]["total"] == 7 and "artist" not in summary["split_amounts"]
     seed.main(["--reset"])
     assert store.count() == 0
 

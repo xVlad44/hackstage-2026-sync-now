@@ -25,6 +25,23 @@ Everything stays an example: prices are examples, licences are drafts, and the s
 Starting values come from the catalogue (`rules.approval_categories`, `rules.refused_categories`; everything else
 is automatic). The example catalogue: betting, tobacco and alcohol need agreement; politics is never.
 
+**Groups and the categories added in the evening of 12 Dec.** The 34 categories sit in 7 groups, named the way ad
+platforms and music licensors group advertisers (`api/commerce/labels.py` `CATEGORY_GROUPS`; the shape of
+`GET /api/options` is in CONTRACTS.md): "Mâncare și băuturi", "Modă, frumusețe și sport", "Casă și cumpărături",
+"Tehnologie și servicii", "Călătorii, auto și evenimente", "Sănătate" and "Categorii sensibile" ("Categorii pe care
+platformele de reclame le tratează ca sensibile. Tu hotărăști pentru fiecare."); `other` ("Altele") is in no group
+and always last. New ids: `pets` "Animale de companie", `gaming` "Jocuri video", `education` "Educație și cursuri",
+`real_estate` "Imobiliare", `supplements` "Suplimente alimentare", `weight_loss` "Slăbit și diete", and in the
+sensitive group `adult` "Conținut pentru adulți", `weapons` "Arme", `religion` "Religie", `social_causes` "Cauze
+sociale și ONG-uri", `crypto` "Criptomonede și investiții". The catalogue does not name them, so a song with no stored
+rule for one answers that category's starting mode (`labels.DEFAULT_MODES`, read wherever a rule is read: quote,
+sale, `GET /api/rules`, the bulk save, the artist's common mode, the assist routes): `adult` and `weapons` refused;
+`religion`, `social_causes`, `crypto`, `supplements` and `weight_loss` approval; `pets`, `gaming`, `education`,
+`real_estate` automatic. Nothing is written to the database for this; a stored rule (and a catalogue list that names
+one of them) always wins. `PUT /api/rules` and `PUT /api/rules/{song_id}` take the new ids. The whole sensitive group
+is the engine's restricted set: it wins a tie of words, a doubt about it is put to the customer, and the look at the
+ad names it.
+
 **Brands.** `approved` (validated: goes through automatically even where the industry needs agreement; never
 overrides "niciodată") or `blocked` (always refused). Matched by name, ignoring case, accents and spaces. Scope:
 one song or all songs.

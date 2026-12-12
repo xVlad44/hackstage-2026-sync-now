@@ -4,10 +4,74 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { clips } from './format'
-import { LENGTHS, MAX_CLIPS, MAX_UPLOAD_BYTES, MIN_CLIP_SECONDS, initialsOf, type AccountState } from './model'
-import { ChipChoice, Notice } from './ui'
+import { LENGTHS, MAX_CLIPS, MAX_UPLOAD_BYTES, MIN_CLIP_SECONDS, fold, initialsOf, type AccountState } from './model'
+import { CheckIcon, ChipChoice, Notice } from './ui'
 
 const MAX_WORDS = 140
+
+/** "Adaugă un ton": words a chip adds to the field, or takes out of it. */
+const TONES = ['energic', 'relaxat', 'amuzant', 'premium', 'de vară', 'de sărbători', 'pentru tineri', 'lansare', 'reducere']
+
+/** The placeholder turns between these while the field is empty and not in use (only the first with reduced motion). */
+const EXAMPLES = [
+  'ex. suc de mere la doză, rece, de vară',
+  'ex. cafenea nouă în centru, relaxat, pentru tineri',
+  'ex. reducere de sărbători la adidași, energic',
+]
+const EXAMPLE_MS = 3500
+
+/** A word as compared: no case, no diacritics, no punctuation around it. */
+function bare(word: string): string {
+  return fold(word).replace(/[^a-z0-9-]/g, '')
+}
+
+/** Where the tone's words stand in a part of the field (as whole words, in order), or -1. */
+function runIn(tokens: string[], tone: string[]): number {
+  for (let i = 0; i + tone.length <= tokens.length; i++) {
+    if (tone.every((t, k) => bare(tokens[i + k] ?? '') === t)) return i
+  }
+  return -1
+}
+
+function toneWords(tone: string): string[] {
+  return tone.split(/\s+/).map(bare).filter(Boolean)
+}
+
+/** True when the tone's words are in the field. */
+function hasTone(text: string, tone: string): boolean {
+  const words = toneWords(tone)
+  return text.split(',').some((part) => runIn(part.trim().split(/\s+/).filter(Boolean), words) >= 0)
+}
+
+/** The field with the tone added at the end (comma separated), or taken out where it stands. */
+function toggleTone(text: string, tone: string): string {
+  const words = toneWords(tone)
+  if (!hasTone(text, tone)) {
+    const base = text.trim().replace(/[,\s]+$/, '')
+    return base ? `${base}, ${tone}` : tone
+  }
+  let done = false
+  const parts = text
+    .split(',')
+    .map((part) => {
+      if (done) return part.trim()
+      const tokens = part.trim().split(/\s+/).filter(Boolean)
+      const at = runIn(tokens, words)
+      if (at < 0) return part.trim()
+      done = true
+      return [...tokens.slice(0, at), ...tokens.slice(at + words.length)].join(' ')
+    })
+    .filter(Boolean)
+  return parts.join(', ')
+}
+
+function reducedMotion(): boolean {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  } catch {
+    return false
+  }
+}
 
 /** Uploads through the public https tunnel are capped by its provider at 100 MB: check against 95 MB. */
 const TUNNEL_MAX_BYTES = 95 * 1024 * 1024
@@ -101,6 +165,15 @@ export default function StartScreen({
   const [chosen, setChosen] = useState<Chosen[] | null>(null)
   const chosenRef = useRef<HTMLElement | null>(null)
   const chosenId = useId()
+  const tonesId = useId()
+  const [wordsFocused, setWordsFocused] = useState(false)
+  const [example, setExample] = useState(0)
+  const turning = !words && !wordsFocused
+  useEffect(() => {
+    if (!turning || reducedMotion()) return
+    const t = window.setInterval(() => setExample((n) => (n + 1) % EXAMPLES.length), EXAMPLE_MS)
+    return () => window.clearInterval(t)
+  }, [turning])
   const touch = useMemo(hasTouch, [])
   const headId = useId()
   const wordsId = useId()
@@ -284,13 +357,42 @@ export default function StartScreen({
             autoComplete="off"
             enterKeyHint="done"
             value={words}
-            placeholder="ex. suc de mere la doză, rece, vara"
+            placeholder={EXAMPLES[reducedMotion() ? 0 : example] ?? EXAMPLES[0]}
             aria-describedby={helpId}
+            onFocus={() => setWordsFocused(true)}
+            onBlur={() => setWordsFocused(false)}
             onChange={(e) => onWords(e.target.value)}
           />
           <p className="label" id={helpId}>
-            Aplicația recunoaște singură ce promovezi, din clip și din cuvintele tale.
+            Claude se uită la clip și citește cuvintele tale. Cu cât spui mai clar tonul, cu atât piesele se potrivesc
+            mai bine.
           </p>
+        </div>
+
+        <div className="field st-tones" role="group" aria-labelledby={tonesId}>
+          <span className="label" id={tonesId}>
+            Adaugă un ton
+          </span>
+          <div className="chips">
+            {TONES.map((tone) => {
+              const on = hasTone(words, tone)
+              return (
+                <button
+                  key={tone}
+                  type="button"
+                  aria-pressed={on}
+                  className={on ? 'chip is-on' : 'chip'}
+                  onClick={() => {
+                    const next = toggleTone(words, tone)
+                    if (next.length <= MAX_WORDS) onWords(next)
+                  }}
+                >
+                  {on && <CheckIcon />}
+                  {tone}
+                </button>
+              )
+            })}
+          </div>
         </div>
 
         <ChipChoice

@@ -372,7 +372,7 @@
   padding: 2px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-chip);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 /* with every industry open the song stays in view while the grid scrolls */
@@ -435,6 +435,163 @@
 
 .ru-more {
   align-self: flex-start;
+}
+
+/* ---------- the grid by category groups ----------
+   Budget at 1440 with only "Categorii sensibile" open (inner width about 1346px): song 200 + price 152 +
+   ten 58px category columns + six 56-60px group columns, about 1290px. Category and closed-group headers are
+   written upwards so a narrow column can carry a long name; cells keep 44px targets (the choices stack). */
+
+.ru-grid--groups .ru-song {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 176px;
+  min-width: 160px;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+}
+.ru-grid--groups th,
+.ru-grid--groups td {
+  padding: 10px 4px;
+}
+.ru-grid--groups .ru-song,
+.ru-grid--groups .ru-price {
+  padding: 12px;
+}
+.ru-grid--groups .ru-price {
+  min-width: 128px;
+}
+.ru-grid--groups .ru-input--price {
+  width: 84px;
+}
+.ru-grid--groups .ru-price__hint {
+  max-width: 140px;
+}
+.ru-grid--groups .ru-gstart {
+  border-left: 1px solid var(--line);
+}
+.ru-grid--groups thead th.ru-cat {
+  width: 44px;
+  text-align: center;
+}
+
+/* a name written upwards; two short lines when it is long */
+.ru-vert__text {
+  display: inline-block;
+  max-height: 150px;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  text-align: left;
+  white-space: normal;
+}
+
+/* a group's header: a pill button. Closed, it stands upright in its one column; open, it spans its categories. */
+.ru-ghead {
+  text-align: left;
+}
+.ru-ghead:not(.is-open) {
+  text-align: center;
+}
+.ru-gbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: var(--touch);
+  min-height: var(--touch);
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  background: linear-gradient(135deg, var(--glass-1), var(--glass-2));
+  box-shadow: inset 0 1px 0 var(--glass-hi);
+  color: var(--ink);
+  font: 600 13px/1.25 var(--body);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.3s;
+}
+.ru-gbtn:hover {
+  border-color: var(--muted);
+}
+.ru-gbtn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.ru-gbtn__n {
+  font-weight: 400;
+  color: var(--muted);
+}
+.ru-ghead:not(.is-open) .ru-gbtn {
+  flex-direction: column-reverse;
+  width: var(--touch);
+  padding: 12px 0;
+}
+.ru-ghead:not(.is-open) .ru-gbtn__label {
+  display: inline-block;
+  max-height: 150px;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+.ru-ghead:not(.is-open) .ru-gbtn__n {
+  color: var(--ink);
+}
+/* closed: the chevron points to where the columns open; open: back */
+.ru-gbtn__chev {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+.ru-ghead.is-open .ru-gbtn__chev {
+  transform: rotate(135deg);
+}
+
+/* a compact cell: the three choices stacked, the word for screen readers */
+.ru-cell--compact {
+  min-width: 0;
+  width: 44px;
+  text-align: center;
+}
+.ru-cell--compact .ru-seg {
+  flex-direction: column;
+  border-radius: 24px;
+}
+.ru-cell--compact .ru-cell__word {
+  justify-content: center;
+  min-height: 8px;
+}
+
+/* a closed group's cell: a shape and a count per rule */
+.ru-gcell {
+  min-width: 44px;
+}
+.ru-sum {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 500;
+}
+.ru-sum li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.ru-failures {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ru-failures .ru-msg {
+  margin-top: 0;
 }
 
 /* ---------- brands ---------- */

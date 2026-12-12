@@ -26,11 +26,13 @@ def clean_name(name: str) -> str:
 # ---------- modes ----------
 
 def starting_modes(refused_categories: list[str] | None, approval_categories: list[str] | None = None) -> dict:
-    """From the catalogue's lists: refused -> refused, approval -> approval, the rest auto. Refused wins when a
-    category is in both; a missing list is empty."""
+    """From the catalogue's lists: refused -> refused, approval -> approval, the rest the category's starting mode
+    (labels.default_mode: auto, except the categories added on 12 Dec that start under approval or refused). Refused
+    wins when a category is in both; a missing list is empty. Stored overrides go on top (catalogue._song_view)."""
     refused = set(refused_categories or [])
     approval = set(approval_categories or [])
-    return {c: REFUSED if c in refused else APPROVAL if c in approval else AUTO for c in labels.CATEGORIES}
+    return {c: REFUSED if c in refused else APPROVAL if c in approval else labels.default_mode(c)
+            for c in labels.CATEGORIES}
 
 
 def check_categories(categories: dict) -> dict[str, str]:

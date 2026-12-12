@@ -42,8 +42,20 @@ describe("console data readers", () => {
     expect(a[0]?.split?.artist).toBe(0.2);
   });
 
+  it("keeps only the split parts that are there, above zero, and the engine's note", () => {
+    const [two] = readSales([{ ...sale, split: { master: 0.5, composition: 0.5 }, split_note: "Împărțire exemplu." }]);
+    expect(two?.split).toEqual({ master: 0.5, composition: 0.5 });
+    expect(two?.split_note).toBe("Împărțire exemplu.");
+    const [zero] = readSales([{ ...sale, split: { master: 1, composition: 0, artist: null } }]);
+    expect(zero?.split).toEqual({ master: 1 });
+    const [old] = readSales([sale]);
+    expect(old?.split).toEqual({ master: 0.5, composition: 0.3, artist: 0.2 });
+    expect(old?.split_note).toBeNull();
+    expect(readSales([{ ...sale, split: { master: 0 } }])[0]?.split).toBeNull();
+  });
+
   it("survives missing and wrong fields", () => {
-    const [s] = readSales([{ sale_id: 7, price: "x", split: { master: 1 } }]);
+    const [s] = readSales([{ sale_id: 7, price: "x", split: { master: "x" } }]);
     expect(s?.sale_id).toBe("7");
     expect(s?.price).toBeNull();
     expect(s?.split).toBeNull();

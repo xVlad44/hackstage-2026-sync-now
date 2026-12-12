@@ -38,7 +38,7 @@ import {
   waitingFor,
   ArtistApiError,
 } from "./artistData";
-import type { AdLook, ArtistSource, BrandRule, Category, Mode, PendingSale, ProposedChange, Rules, RulesProposal, RulesSong, Today } from "./artistData";
+import type { AdLook, ArtistSource, BrandRule, Category, CategoryGroup, Mode, PendingSale, ProposedChange, Rules, RulesProposal, RulesSong, Today } from "./artistData";
 import { creditsInclude } from "./data";
 import { byLabel, fmtInt, fmtMoney, kindLabel, monthsLabel, platformLabel, plural, territoryLabel, videosLabel } from "./words";
 import { ClipPlayer } from "./requests/Clip";
@@ -182,6 +182,8 @@ function useArtist(source: ArtistSource, artist: string | null, example: boolean
   const [undoPaused, setUndoPaused] = useState(false);
   // the model's help: null until /api/health says, false on an older server (or after a 404)
   const [assist, setAssist] = useState<boolean | null>(null);
+  // the category groups (GET /api/options); null on an older server: the board stays flat
+  const [groups, setGroups] = useState<CategoryGroup[] | null>(null);
   const [looks, setLooks] = useState<Record<string, Look>>({});
 
   const rulesRef = useRef<Rules | null>(null);
@@ -275,6 +277,9 @@ function useArtist(source: ArtistSource, artist: string | null, example: boolean
     let alive = true;
     void source.assistReady().then((ready) => {
       if (alive) setAssist((now) => (now === false ? false : ready));
+    });
+    void source.groups().then((g) => {
+      if (alive) setGroups(g);
     });
     return () => {
       alive = false;
@@ -372,6 +377,7 @@ function useArtist(source: ArtistSource, artist: string | null, example: boolean
     ruleNowRefused,
     undo,
     assist,
+    groups,
     looks,
     example,
     say,
@@ -393,6 +399,41 @@ function useArtist(source: ArtistSource, artist: string | null, example: boolean
         return false;
       }
       offerUndo(`${song.title}: ai mutat ${label(cat)} la ${MODE_LABEL[mode]}`, prev === mode ? [] : [{ song_id: song.song_id, categories: { [cat]: prev } }]);
+      return true;
+    },
+
+    /** Several categories of one song in one save (a group card), with one undo. */
+    moveSongMany: async (song: RulesSong, cats: string[], mode: Mode, what: string): Promise<boolean> => {
+      const cur = now(song);
+      const back: Record<string, Mode> = {};
+      for (const c of cats) if (modeOf(cur, c) !== mode) back[c] = modeOf(cur, c);
+      const target = Object.fromEntries(cats.map((c) => [c, mode])) as Record<string, Mode>;
+      const r = await write(`${song.song_id}:many`, () => source.setSong(song.song_id, { categories: target }));
+      if (!r.ok) {
+        say(`Nu am putut muta ${what} la ${MODE_LABEL[mode]}: ${r.message}`);
+        return false;
+      }
+      offerUndo(`${song.title}: ai mutat ${what} la ${MODE_LABEL[mode]}`, Object.keys(back).length ? [{ song_id: song.song_id, categories: back }] : []);
+      return true;
+    },
+
+    /** Several categories for every song of the artist in one save (a group card on "Toate piesele mele"). */
+    moveAllMany: async (cats: string[], mode: Mode, what: string): Promise<boolean> => {
+      if (!artist) return false;
+      const target = Object.fromEntries(cats.map((c) => [c, mode])) as Record<string, Mode>;
+      const mine = songsOf(rulesRef.current?.songs ?? [], artist);
+      const restore: Restore[] = [];
+      for (const s of mine) {
+        const back: Record<string, Mode> = {};
+        for (const c of cats) if (modeOf(s, c) !== mode) back[c] = modeOf(s, c);
+        if (Object.keys(back).length) restore.push({ song_id: s.song_id, categories: back });
+      }
+      const r = await write(`all:many:${cats.join(",")}`, () => source.setAll(target, artist));
+      if (!r.ok) {
+        say(`Nu am putut muta ${what} la ${MODE_LABEL[mode]}: ${r.message}`);
+        return false;
+      }
+      offerUndo(`Ai mutat ${what} la ${MODE_LABEL[mode]}, la ${songsWord(r.value ?? mine.length)}`, restore);
       return true;
     },
 
@@ -1327,6 +1368,17 @@ function Songs({ a, rules, artist, mine, selected, onSelect }: { a: Artist; rule
     },
     [mine],
   );
+  const askAllMany = useCallback(
+    (cs: Category[], what: string, to: Mode, from: Mode | "mixed"): MoveQuestion => {
+      const n = mine.length;
+      const text =
+        from === "mixed"
+          ? `Piesele tale au acum reguli diferite la ${cs.length === 1 ? "această categorie" : "aceste categorii"}. Toate trec pe ${MODE_LABEL[to]}.`
+          : `Toate trec din ${MODE_LABEL[from]} pe ${MODE_LABEL[to]}.`;
+      return { title: `Schimbi regula pentru ${what} la ${songsWord(n)}.`, text, yes: "Schimbă la toate" };
+    },
+    [mine],
+  );
   const splitOf = useCallback((cat: string) => splitText(splitFor(mine, cat)), [mine]);
 
   return (
@@ -1372,6 +1424,9 @@ function Songs({ a, rules, artist, mine, selected, onSelect }: { a: Artist; rule
                 cats={cats}
                 modeOf={(c) => modeOf(song, c)}
                 onMove={(c, m) => a.moveSong(song, c, m)}
+                groups={a.groups}
+                sensitiveFirst
+                onMoveMany={(cs, m, what) => a.moveSongMany(song, cs, m, what)}
                 onHold={holdBoard}
               />
             ) : (
@@ -1382,6 +1437,9 @@ function Songs({ a, rules, artist, mine, selected, onSelect }: { a: Artist; rule
                 modeOf={(c) => modeForAll(mine, c)}
                 onMove={(c, m) => a.moveAll(c, m)}
                 confirmMove={askAll}
+                groups={a.groups}
+                onMoveMany={(cs, m, what) => a.moveAllMany(cs, m, what)}
+                confirmMoveMany={askAllMany}
                 splitOf={splitOf}
                 onHold={holdBoard}
               />

@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import type { CategoryGroup } from '../../api'
 import { ChipChoice } from '../ui'
+import CategoryList from './CategoryList'
 import type { CategoryView } from './read'
 import './results.css'
 
@@ -35,8 +37,11 @@ export default function CategoryBlock({
   onPick,
   askRef,
   onRestart,
+  groups = null,
 }: {
   view: CategoryView
+  /** The categories' groups from GET /api/options; null on an older server (one flat list). */
+  groups?: CategoryGroup[] | null
   onPick: (id: string) => void
   askRef: RefObject<HTMLHeadingElement | null>
   /** The way out when no list of industries reached the screen. */
@@ -107,7 +112,7 @@ export default function CategoryBlock({
           )}
           {others.length > 0 && (
             <div id={listId} className="rs-cat-list" hidden={!showAll} onKeyDown={closeOnEscape}>
-              <ChipChoice legend="Toate categoriile" options={others} value={null} onChange={pick} name="rs-cat-all" />
+              <CategoryList legend="Toate categoriile" options={others} groups={groups} value={null} onChange={pick} open={showAll} />
             </div>
           )}
           {view.suggestions.length === 0 && others.length === 0 && (
@@ -160,7 +165,7 @@ export default function CategoryBlock({
         ))}
         {view.all.length > 0 && (
           <div id={listId} className="panel rs-cat-list rs-cat-panel" hidden={!open} onKeyDown={closeOnEscape}>
-            <ChipChoice legend="Alege categoria" options={view.all} value={view.inForce} onChange={pick} name="rs-cat-change" />
+            <CategoryList legend="Alege categoria" options={view.all} groups={groups} value={view.inForce} onChange={pick} open={open} />
           </div>
         )}
       </div>

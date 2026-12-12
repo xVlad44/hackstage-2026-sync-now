@@ -219,7 +219,7 @@ function QueueCard({
   const screen = <AdScreenBlock sale={sale} assist={assist} withWarning={stage} />;
 
   return (
-    <li className={`cn-card${isNew ? " cn-card--new" : ""}`}>
+    <li id={`cn-card-${sale.sale_id}`} tabIndex={-1} className={`cn-card${isNew ? " cn-card--new" : ""}`}>
       <ClipPlayer src={clipUrl(sale)} title={`${brand}, ${title}`} autoPlay />
       <div className="cn-card__body">
         <div className="cn-card__head">

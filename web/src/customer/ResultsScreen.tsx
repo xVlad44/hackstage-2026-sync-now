@@ -1,8 +1,18 @@
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
-import { videoUrlOf, type CatalogueSong, type Choice, type ExplainResult } from '../api'
+import { videoUrlOf, type CatalogueSong, type CategoryGroup, type Choice, type ExplainResult } from '../api'
 import type { MatchMeta } from './contracts'
 import { bpm, firstSeconds, secs, span } from './format'
-import { LENGTHS, fromModel, type MoreState, type SongRule, type SongView } from './model'
+import {
+  DEFAULT_STYLE,
+  LENGTHS,
+  fromModel,
+  styleWords,
+  type EditAdvice,
+  type EditStyle,
+  type MoreState,
+  type SongRule,
+  type SongView,
+} from './model'
 import { ChipChoice, Notice, StatusChip } from './ui'
 import VideoPlayer from './VideoPlayer'
 import BeatDots from './results/BeatDots'
@@ -12,6 +22,7 @@ import SoundSwitch, { type SoundMode } from './results/SoundSwitch'
 import { createPlayhead } from './results/playhead'
 import { readCategory, rememberPick, ruleWords } from './results/read'
 import SongSearch from './results/SongSearch'
+import EditPanel from './results/EditPanel'
 import { refusalLine } from './commerce/commerceApi'
 import './results/results.css'
 
@@ -93,10 +104,24 @@ function endCardLine(s: SongView | null): string | null {
 const CATEGORY_HINT = 'Alege mai întâi categoria: regulile artistului țin cont de ea.'
 const MAX_NUDGE = 120
 
+/** What "Editează montajul" works on: the selected song, its style in force, Claude's recommendations for it. */
+export interface EditInput {
+  songId: string
+  title: string
+  style: EditStyle
+  advice: EditAdvice | null
+  adviceOff: boolean
+  onAdvice: () => void
+  onApply: (style: EditStyle) => void
+}
+
+type Panel = 'search' | 'length' | 'edit'
+
 /**
- * "Arată alte 3 piese" with its optional words, and "Caută o piesă anume" with its panel, after the cards (in the
- * scrolling part, so the video above stays in view). Each is off with its sentence when it cannot help; a failure
- * says the server's words and the set in view stays.
+ * "Arată alte 3 piese" with its optional words and the model's directions, then three quiet actions that each open
+ * one panel under the songs (in the scrolling part, so the video above stays in view): "Caută o piesă anume",
+ * "Altă durată", "Editează montajul". Each is off with its sentence when it cannot help; a failure says the
+ * server's words and the set in view stays.
  */
 function MoreSongs({
   more,
@@ -109,6 +134,8 @@ function MoreSongs({
   lengths,
   length,
   onLength,
+  nudges,
+  edit,
 }: {
   more: MoreState
   onMore: (nudge: string) => void
@@ -121,49 +148,60 @@ function MoreSongs({
   lengths: { value: string; label: string }[]
   length: string
   onLength: (seconds: number | null) => void
+  /** Directions the model wrote for this clip; [] for none. */
+  nudges: string[]
+  /** null when the selected song has no montage to edit. */
+  edit: EditInput | null
 }) {
   const [nudge, setNudge] = useState('')
-  const [searchOpen, setSearchOpen] = useState(false)
-  const [lengthOpen, setLengthOpen] = useState(false)
-  const searchToggle = useRef<HTMLButtonElement>(null)
-  const lengthToggle = useRef<HTMLButtonElement>(null)
-  const refocus = useRef(false)
-  const lengthRefocus = useRef(false)
-  const lengthId = useId()
+  const [panel, setPanel] = useState<Panel | null>(null)
+  const toggles = useRef<Record<Panel, HTMLButtonElement | null>>({ search: null, length: null, edit: null })
+  const refocus = useRef<Panel | null>(null)
   const nudgeId = useId()
   const noteId = useId()
+  const nudgesId = useId()
   const panelId = useId()
   const busy = more.state === 'loading' || pick.state === 'loading'
   const off = busy || more.state === 'done'
   const ask = () => {
     if (!off) onMore(nudge)
   }
-
-  // Closing the panel (Escape, "Închide", a chosen song) puts the keyboard back on its action.
-  useEffect(() => {
-    if (searchOpen || !refocus.current) return
-    refocus.current = false
-    searchToggle.current?.focus()
-  }, [searchOpen])
-  const closeSearch = () => {
-    refocus.current = true
-    setSearchOpen(false)
-  }
-  useEffect(() => {
-    if (lengthOpen || !lengthRefocus.current) return
-    lengthRefocus.current = false
-    lengthToggle.current?.focus()
-  }, [lengthOpen])
-  // Only one of the two panels is open at a time.
-  const openLength = () => {
-    setSearchOpen(false)
-    setLengthOpen(true)
-  }
-  const closeLength = () => {
-    lengthRefocus.current = true
-    setLengthOpen(false)
-  }
   const canLength = lengths.length > 1
+  const shown: Panel | null =
+    panel === 'search' && !canPick ? null : panel === 'length' && !canLength ? null : panel === 'edit' && !edit ? null : panel
+
+  // Closing a panel (Escape, "Închide", a choice) puts the keyboard back on its action.
+  useEffect(() => {
+    if (panel !== null || refocus.current === null) return
+    const back = refocus.current
+    refocus.current = null
+    toggles.current[back]?.focus()
+  }, [panel])
+  const close = () => {
+    refocus.current = panel
+    setPanel(null)
+  }
+  const toggle = (p: Panel) => {
+    if (busy) return
+    if (shown === p) close()
+    else setPanel(p)
+  }
+
+  const toggleButton = (p: Panel, words: string) => (
+    <button
+      ref={(el) => {
+        toggles.current[p] = el
+      }}
+      type="button"
+      className="btn btn-quiet rs-search-open"
+      aria-expanded={shown === p}
+      aria-controls={shown === p ? panelId : undefined}
+      aria-disabled={busy}
+      onClick={() => toggle(p)}
+    >
+      {words}
+    </button>
+  )
 
   return (
     <div className="rs-more-songs">
@@ -198,57 +236,22 @@ function MoreSongs({
         >
           {more.state === 'loading' ? 'Căutăm alte piese' : 'Arată alte 3 piese'}
         </button>
-        {canPick && (
-          <button
-            ref={searchToggle}
-            type="button"
-            className="btn btn-quiet rs-search-open"
-            aria-expanded={searchOpen}
-            aria-controls={searchOpen ? panelId : undefined}
-            aria-disabled={busy}
-            onClick={() => {
-              if (busy) return
-              if (searchOpen) closeSearch()
-              else {
-                setLengthOpen(false)
-                setSearchOpen(true)
-              }
-            }}
-          >
-            Caută o piesă anume
-          </button>
-        )}
-        {canLength && (
-          <button
-            ref={lengthToggle}
-            type="button"
-            className="btn btn-quiet rs-search-open"
-            aria-expanded={lengthOpen}
-            aria-controls={lengthOpen ? lengthId : undefined}
-            aria-disabled={busy}
-            onClick={() => {
-              if (busy) return
-              if (lengthOpen) closeLength()
-              else openLength()
-            }}
-          >
-            Altă durată
-          </button>
-        )}
+        {canPick && toggleButton('search', 'Caută o piesă anume')}
+        {canLength && toggleButton('length', 'Altă durată')}
+        {edit && toggleButton('edit', 'Editează montajul')}
       </div>
-      {lengthOpen && canLength && (
-        <div id={lengthId} className="rs-length">
-          <ChipChoice
-            legend="Durata montajului"
-            name="montage-length-again"
-            options={lengths}
-            value={length}
-            onChange={(v) => {
-              closeLength()
-              if (v === length) return
-              onLength(LENGTHS.find((l) => l.value === v)?.seconds ?? null)
-            }}
-          />
+      {nudges.length > 0 && more.state !== 'done' && (
+        <div className="field rs-nudges" role="group" aria-labelledby={nudgesId}>
+          <span className="label" id={nudgesId}>
+            Sau spune direcția
+          </span>
+          <div className="chips">
+            {nudges.map((n) => (
+              <button key={n} type="button" className="chip" aria-disabled={off} onClick={() => !off && onMore(n)}>
+                {n}
+              </button>
+            ))}
+          </div>
         </div>
       )}
       {more.state === 'done' && more.message && (
@@ -262,16 +265,55 @@ function MoreSongs({
         </Notice>
       )}
       {pick.state === 'error' && pick.message && <Notice tone="accent" title={pick.message.replace(/[.\s]+$/, '')} />}
-      {searchOpen && (
+      {shown === 'search' && (
         <div id={panelId}>
           <SongSearch
             catalogue={catalogue}
             category={category}
-            onClose={closeSearch}
+            onClose={close}
             onChoose={(id) => {
-              closeSearch()
+              close()
               onPickSong(id)
             }}
+          />
+        </div>
+      )}
+      {shown === 'length' && (
+        <div
+          id={panelId}
+          className="rs-length"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation()
+              close()
+            }
+          }}
+        >
+          <ChipChoice
+            legend="Durata montajului"
+            name="montage-length-again"
+            options={lengths}
+            value={length}
+            onChange={(v) => {
+              close()
+              if (v === length) return
+              onLength(LENGTHS.find((l) => l.value === v)?.seconds ?? null)
+            }}
+          />
+        </div>
+      )}
+      {shown === 'edit' && edit && (
+        <div id={panelId}>
+          <EditPanel
+            key={edit.songId}
+            title={edit.title}
+            style={edit.style}
+            busy={busy}
+            advice={edit.advice}
+            adviceOff={edit.adviceOff}
+            onAdvice={edit.onAdvice}
+            onApply={edit.onApply}
+            onClose={close}
           />
         </div>
       )}
@@ -364,7 +406,26 @@ export default function ResultsScreen({
   onPickSong,
   onLength,
   joined,
+  categoryGroups = null,
+  edited = {},
+  onEdit,
+  advice = {},
+  adviceGone = false,
+  onAdvice,
+  nudges = [],
 }: {
+  /** Songs of the set in view rendered again with the customer's style (the first render kept for going back). */
+  edited?: Record<string, { style: EditStyle }>
+  /** "Aplică editarea": the song rendered again with this style; the default style puts the first render back. */
+  onEdit: (songId: string, style: EditStyle) => void
+  /** "Ce ar schimba Claude" per song, and whether the server has the route at all. */
+  advice?: Record<string, EditAdvice>
+  adviceGone?: boolean
+  onAdvice: (songId: string) => void
+  /** Directions the model wrote for this clip (`nudge_suggestions`). */
+  nudges?: string[]
+  /** The categories' groups for the list behind "Schimbă"; null on an older server (one flat list). */
+  categoryGroups?: CategoryGroup[] | null
   /** Which set of songs is in view, of how many ("Setul 2 din 2"), what it is in words ("aceleași piese, 30 s"), and
    *  its montage length against the clip's (the answer's word; null when the whole clip is used or unknown). */
   sets: { index: number; count: number; note: string | null; target: number | null; clipLength: number | null }
@@ -545,6 +606,21 @@ export default function ResultsScreen({
   const firstOnly = joined !== null && joined.asked > 1 && joined.parts === null
   const parts = joined && joined.parts !== null && joined.parts > 1 ? joined.parts : null
   const lengthValue = sets.target === 15 ? '15' : sets.target === 30 ? '30' : 'clip'
+  // The selected song's edits: the style in force and the line that names it.
+  const currentEdit = current ? edited[current.candidate.song_id] : undefined
+  const editedWords = currentEdit && showing === 'song' ? styleWords(currentEdit.style) : ''
+  const editInput: EditInput | null =
+    current && !currentRefusal && (current.job?.status === 'done' || currentEdit)
+      ? {
+          songId: current.candidate.song_id,
+          title: current.title,
+          style: currentEdit?.style ?? DEFAULT_STYLE,
+          advice: advice[current.candidate.song_id] ?? null,
+          adviceOff: adviceGone,
+          onAdvice: () => onAdvice(current.candidate.song_id),
+          onApply: (style) => onEdit(current.candidate.song_id, style),
+        }
+      : null
 
   const lead =
     songs.length === 1 ? 'O piesă pentru clipul tău.' : `${songs.length} piese pentru clipul tău. Atinge una ca să vezi montajul ei.`
@@ -587,8 +663,23 @@ export default function ResultsScreen({
             )}
             {showing === 'original' && <p className="label rs-beats-caption rs-original-note">{originalWords}</p>}
           </div>
-          {(shorter || endCard) && (
+          {(shorter || endCard || editedWords) && (
             <div className="rs-notes">
+              {editedWords && current && (
+                <div className="rs-edited">
+                  <p className="label">Editat: {editedWords}</p>
+                  <button
+                    type="button"
+                    className="btn btn-quiet rs-revert"
+                    aria-disabled={searching}
+                    onClick={() => {
+                      if (!searching) onEdit(current.candidate.song_id, DEFAULT_STYLE)
+                    }}
+                  >
+                    Revino la montajul inițial
+                  </button>
+                </div>
+              )}
               {shorter && <p className="label">{shorter}</p>}
               {endCard && <p className="label">{endCard}</p>}
             </div>
@@ -609,6 +700,7 @@ export default function ResultsScreen({
         {cat && (
           <CategoryBlock
             view={cat}
+            groups={categoryGroups}
             askRef={askRef}
             onRestart={onRestart}
             onPick={(id) => {
@@ -686,6 +778,8 @@ export default function ResultsScreen({
           lengths={lengthChoices(sets.clipLength)}
           length={lengthValue}
           onLength={onLength}
+          nudges={nudges}
+          edit={editInput}
         />
         <p className="visually-hidden" aria-live="polite">
           {newSaid}

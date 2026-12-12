@@ -120,7 +120,8 @@ def options() -> dict:
     policy = handoff_policy.load_policy()
     return {
         "customer_kinds": [{"id": k, **v} for k, v in labels.CUSTOMER_KINDS.items()],
-        "categories": [{"id": k, "label": v[0]} for k, v in labels.CATEGORIES.items()],
+        "categories": labels.category_options(),  # {"id", "label", "group", "sensitive"}, group by group, other last
+        "category_groups": labels.group_options(),
         "platforms": [{"id": k, "label": v} for k, v in labels.PLATFORMS.items()],
         "territories": [{"id": k, "label": v} for k, v in labels.TERRITORIES.items()],
         "videos": list(range(pricing.VIDEOS_MIN, (handoff_policy.limit("videos_over_max", policy) or
@@ -153,7 +154,7 @@ def quote(body: QuoteIn) -> dict:
         preview = store.outcome_preview(store.evaluate_request(song, category, q,
                                                                account["account_id"] if account else None))
     return {**q, "account_id": account["account_id"] if account else None, "category": category,
-            "outcome_preview": preview}
+            "outcome_preview": preview, "split": rules.split(song), "split_note": labels.SPLIT_NOTE}
 
 
 def rule_now(sale: dict, songs: dict[str, dict] | None = None) -> str | None:
@@ -167,8 +168,9 @@ def rule_now(sale: dict, songs: dict[str, dict] | None = None) -> str | None:
 
 def _view(sale: dict, songs: dict[str, dict] | None = None) -> dict:
     """A sale as the API shows it: `rule_now` on a waiting sale (the rule may have changed since the request came
-    in), null on every other."""
-    return {**sale, "rule_now": rule_now(sale, songs) if sale.get("status") == "pending_approval" else None}
+    in), null on every other; `split_note` beside the split (a sale saved earlier keeps its three-part split)."""
+    return {**sale, "rule_now": rule_now(sale, songs) if sale.get("status") == "pending_approval" else None,
+            "split_note": labels.SPLIT_NOTE}
 
 
 def _one(sale: dict) -> dict:
@@ -240,7 +242,8 @@ def decide_sale(sale_id: str, body: DecisionIn) -> dict:
                 "message": f"„{accounts._short(body.artist)}” nu este artist al piesei. Artiștii piesei: "
                            f"{', '.join(credited) or 'niciunul'}."})
     if approve and current.get("status") == "pending_approval" and rule_now(current) == rules.REFUSED:
-        category = (current.get("category_label") or labels.category_label(current.get("category") or "")).lower()
+        category = labels.lower_first(current.get("category_label")
+                                      or labels.category_label(current.get("category") or ""))
         title = current.get("song_title") or current.get("song_id")
         raise HTTPException(409, detail={
             "error": "rule_now_refused",
@@ -315,7 +318,8 @@ def get_rules(artist: str | None = None) -> dict:
     songs = _songs_for(artist)
     return {
         "example": True,
-        "categories": [{"id": k, "label": v[0]} for k, v in labels.CATEGORIES.items()],
+        "categories": [{"id": k, "label": v[0], "group": labels.category_group(k)}
+                       for k, v in labels.CATEGORIES.items()],
         "modes": [{"id": k, "label": v} for k, v in controls.MODES.items()],
         "songs": [_rules_entry(s) for s in songs],
         "brands": controls.list_brands(artist),
@@ -399,7 +403,7 @@ def _how_issued(sale: dict, category_label: str) -> str:
     label's in the artist's name), or because the brand is validated. Sales stored before decisions existed were
     all issued automatically."""
     decision = sale.get("decision") or {"by": "rules", "rule": "auto"}
-    by, rule, cat = decision.get("by"), decision.get("rule"), category_label.lower()
+    by, rule, cat = decision.get("by"), decision.get("rule"), labels.lower_first(category_label)
     if by in labels.DECIDERS:
         who = rules.ACTOR[by]
         if rule == "rights":
@@ -441,22 +445,25 @@ def _licence_context(sale: dict, request: Request) -> dict[str, Any]:
     use = sale["use"]
     start, end = _term(sale)
     amount = sale["price"]["amount"]
-    split_rows = [{"label": labels.SPLIT_PARTS.get(k, k), "pct": _pct(v),
+    split_rows = [{"label": labels.split_part_label(k), "pct": _pct(v),
                    "amount": pricing.eur(int(round(amount * v)))} for k, v in sale["split"].items()]
     applied = sale.get("rules_applied") or {}
     refused_labels = applied.get("refused_labels") or []
     rules_rows = []
     if refused_labels:
-        rules_rows.append(f"Artistul nu acceptă: {', '.join(lbl.lower() for lbl in refused_labels)}.")
+        refused_text = ', '.join(labels.lower_first(lbl) for lbl in refused_labels)
+        rules_rows.append(f"Artistul nu acceptă: {refused_text}.")
     else:
         rules_rows.append("Artistul nu a exclus nicio categorie.")
     approval_labels = applied.get("approval_labels") or []
     if approval_labels:
-        rules_rows.append(f"Doar cu acordul artistului: {', '.join(lbl.lower() for lbl in approval_labels)}.")
+        approval_text = ', '.join(labels.lower_first(lbl) for lbl in approval_labels)
+        rules_rows.append(f"Doar cu acordul artistului: {approval_text}.")
     category_label = sale.get("category_label") or labels.category_label(sale["category"])
-    rules_rows.append(f"Categoria cerută, {category_label.lower()}, nu este pe lista refuzată.")
+    rules_rows.append(f"Categoria cerută, {labels.lower_first(category_label)}, nu este pe lista refuzată.")
     rules_rows.append(_how_issued(sale, category_label))
-    rules_rows.append(f"Cota artistului: {_pct(float(applied.get('artist_share', sale['split']['artist'])))}.")
+    if "artist" in (sale.get("split") or {}):  # a sale saved before the two-part split
+        rules_rows.append(f"Cota artistului: {_pct(float(sale['split']['artist']))}.")
     if sale.get("price_source") == "artist" and sale.get("artist_price"):
         rules_rows.append(f"Preț de pornire stabilit de artist: {pricing.eur(int(sale['artist_price']))} "
                           f"pentru un brand local (exemplu).")
@@ -480,6 +487,7 @@ def _licence_context(sale: dict, request: Request) -> dict[str, Any]:
         "term": f"{_date_ro(start)} – {_date_ro(end)}",
         "price": pricing.eur(amount) if amount else "Gratuit",
         "split_rows": split_rows,
+        "split_note": labels.SPLIT_NOTE,
         "rules_rows": rules_rows,
         "qr_url": f"/api/licences/{sale['licence_id']}/qr.svg",
         "page_url": _absolute_licence_url(request, sale["licence_id"]),

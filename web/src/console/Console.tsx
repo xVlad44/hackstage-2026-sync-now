@@ -1,4 +1,5 @@
-// The label's console: the requests waiting for agreement (read on their own, oldest first), the big campaigns
+// The label's console: "Tocmai acum" (the newest request of the last ten minutes, whatever happened to it), the
+// requests waiting for agreement (read on their own, oldest first), the big campaigns
 // prepared for the partnerships team right under them, today's measured figures, the list of requests and drafts
 // (search, status filters, 25 rows at a time; each row opens to its montage, trail and actions), customer kinds
 // since the start, demand, the artists' rules and brands, the songs' rights and the song finder.
@@ -23,7 +24,7 @@ import {
   CUSTOMER_KINDS,
   SALES_LIMIT,
 } from "./data";
-import type { CatalogueSong, CustomerKind, Money, Sale, Source, Split, Summary } from "./data";
+import type { CatalogueSong, CustomerKind, Sale, Source, Summary } from "./data";
 import {
   DASH,
   categoryLabel,
@@ -36,9 +37,7 @@ import {
   kindPlural,
   personDecisionText,
   plural,
-  refusalText,
   rightsLabel,
-  statusText,
   tierLabel,
 } from "./words";
 import { useSaleActions } from "./requests/actions";
@@ -49,9 +48,11 @@ import type { Assist } from "./requests/Assist";
 import { SaleDetailPanel } from "./requests/Detail";
 import { describeUse, saleCategory, songArtist, songTitle } from "./requests/describe";
 import { LeadsSection } from "./requests/Leads";
+import { NowStrip, arrivalText } from "./requests/Now";
+import { SplitCell, SplitLegend } from "./requests/Split";
 import { QueueSection, noteText } from "./requests/Queue";
 import type { DecideHandlers } from "./requests/Queue";
-import { NewTabIcon, Notice, Retry, StatusChip } from "./requests/ui";
+import { NewTabIcon, Notice, Retry, StatusChip, useReducedMotion } from "./requests/ui";
 import TodaySection from "./sections/TodaySection";
 import DemandSection from "./sections/DemandSection";
 import RulesSection from "./sections/RulesSection";
@@ -173,12 +174,9 @@ function useNewRows(sales: Sale[] | null) {
     added.forEach((s) => seen.add(s.sale_id));
     const ids = added.map((s) => s.sale_id);
     setFresh((prev) => new Set([...prev, ...ids]));
-    const first = added[0];
-    if (first) {
-      setAnnounce(
-        `Cerere nouă: ${first.customer_name ?? "client"}, ${first.status === "refused" ? refusalText(first.refusal_reason) : statusText(first.status)}`,
-      );
-    }
+    // Said once, politely, in the words of "Tocmai acum" ("Cerere nouă: Băuturi Exemplu, emis pe loc").
+    const first = added.find((s) => !s.seed);
+    if (first) setAnnounce(arrivalText(first));
     window.setTimeout(() => {
       setFresh((prev) => {
         const next = new Set(prev);
@@ -192,50 +190,6 @@ function useNewRows(sales: Sale[] | null) {
 }
 
 // ---------- small pieces ----------
-
-const SPLIT_PARTS: { key: keyof Split; name: string }[] = [
-  { key: "master", name: "master" },
-  { key: "composition", name: "compoziție" },
-  { key: "artist", name: "artist" },
-];
-
-function SplitLegend() {
-  return (
-    <ul className="cn-legend" aria-label="Legendă împărțire">
-      {SPLIT_PARTS.map((p) => (
-        <li key={p.key}>
-          <span className={`cn-swatch cn-swatch--${p.key}`} aria-hidden="true" />
-          {p.name}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function SplitCell({ split, price }: { split: Split | null; price: Money | null }) {
-  if (!split) return <span className="cn-muted">{DASH}</span>;
-  const amounts = SPLIT_PARTS.map((p) => {
-    const share = split[p.key];
-    return `${p.name} ${fmtPct(share)}${price ? `, ${fmtMoney(price.amount * share, price.currency)} exemplu` : ""}`;
-  }).join("; ");
-  return (
-    <div className="cn-split" title={amounts}>
-      <div className="cn-split__bar" aria-hidden="true">
-        {SPLIT_PARTS.filter((p) => split[p.key] > 0).map((p) => (
-          <span key={p.key} className={`cn-split__seg cn-swatch--${p.key}`} style={{ flexGrow: split[p.key] }} />
-        ))}
-      </div>
-      <div className="cn-split__vals" aria-hidden="true">
-        {SPLIT_PARTS.map((p) => (
-          <span key={p.key}>
-            {p.name} <span className="cn-num">{fmtPct(split[p.key])}</span>
-          </span>
-        ))}
-      </div>
-      <span className="cn-sr">Împărțire: {amounts}</span>
-    </div>
-  );
-}
 
 function SearchField({
   label,
@@ -350,6 +304,7 @@ export function SalesSection({
   gone,
   artist,
   assist,
+  reveal,
 }: {
   sales: Sale[] | null;
   /** The server's list stopped at SALES_LIMIT rows: there are older ones. */
@@ -366,7 +321,10 @@ export function SalesSection({
   gone: Set<string>;
   artist: string | null;
   assist: Assist;
+  /** "Arată cererea" in "Tocmai acum": show this row, open, in view. */
+  reveal: { id: string; key: number } | null;
 }) {
+  const reduced = useReducedMotion();
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterId>("all");
@@ -385,6 +343,23 @@ export function SalesSection({
   useEffect(() => {
     setShown(PAGE);
   }, [query, filter, artist]);
+
+  // "Arată cererea": clear the search and the filter (the row is the newest, so it is on the first page), open it,
+  // bring it into view and put the focus on its button.
+  useEffect(() => {
+    if (!reveal) return;
+    setQuery("");
+    setFilter("all");
+    setOpen((prev) => new Set(prev).add(reveal.id));
+    const t = window.setTimeout(() => {
+      const el = document.getElementById(`cn-open-${reveal.id}`);
+      if (!el) return;
+      el.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+      el.focus({ preventScroll: true });
+    }, 80);
+    return () => window.clearTimeout(t);
+    // Only a new press (a new key) reveals; the motion setting is read as it is then.
+  }, [reveal?.key]);
 
   // After "Arată încă 25" the focus goes to the first row that was added.
   useEffect(() => {
@@ -409,6 +384,7 @@ export function SalesSection({
   const matched = useMemo(() => searched?.filter((s) => passes(s, filter)) ?? null, [searched, filter]);
   const visible = matched ? matched.slice(0, shown) : null;
   const narrowed = query.trim() !== "" || filter !== "all";
+  const splitNote = sales?.find((s) => s.split_note)?.split_note ?? null;
 
   return (
     <section className="cn-section" aria-labelledby="cn-sales-h">
@@ -420,7 +396,13 @@ export function SalesSection({
             decizie. Fiecare preț este un exemplu, fiecare document emis este un draft de licență.
           </p>
         </div>
-        <SplitLegend />
+        {sales && sales.length > 0 && (
+          <div className="cn-split-key">
+            <SplitLegend sales={sales} />
+            {/* The engine's note, once for the list (each opened request repeats it under its own split). */}
+            {splitNote && <p className="cn-small">{splitNote}</p>}
+          </div>
+        )}
       </div>
 
       {failed && sales && (
@@ -917,6 +899,28 @@ export default function Console() {
   }, [run, cancel, send, songs]);
   const revoke = useCallback((s: Sale) => run(s, "revoke"), [run]);
 
+  // "Arată cererea" in "Tocmai acum": a waiting request or a big campaign is a card above; everything else is a
+  // row of the list, which opens.
+  const reduced = useReducedMotion();
+  const [reveal, setReveal] = useState<{ id: string; key: number } | null>(null);
+  const revealSale = useCallback(
+    (s: Sale) => {
+      const card =
+        s.status === "pending_approval" || s.status === "lead" ? document.getElementById(`cn-card-${s.sale_id}`) : null;
+      if (card) {
+        card.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+        card.focus({ preventScroll: true });
+        card.classList.remove("cn-card--found");
+        void card.offsetWidth;
+        card.classList.add("cn-card--found");
+        window.setTimeout(() => card.classList.remove("cn-card--found"), 1600);
+        return;
+      }
+      setReveal({ id: s.sale_id, key: Date.now() });
+    },
+    [reduced],
+  );
+
   const nothingYet = !sales.data && !pending.data && !summary.data && !catalogue.data;
   const allFailed = sales.failed && pending.failed && summary.failed;
   const otherScreen = (path: string) => (mock ? `${path}?mock=1` : path);
@@ -986,6 +990,8 @@ export default function Console() {
             </div>
           )}
 
+          <NowStrip sales={mine} songs={songs} onReveal={revealSale} />
+
           <QueueSection
             items={queue}
             loading={!pending.data && !pending.failed}
@@ -1030,6 +1036,7 @@ export default function Console() {
             gone={gone}
             artist={artist}
             assist={assist}
+            reveal={reveal}
           />
 
           {!stage && (

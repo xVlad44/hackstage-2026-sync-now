@@ -12,11 +12,13 @@ and nothing the model wrote reaches a screen before that. Nothing here saves, se
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import os
 import re
 import threading
 import time
+import unicodedata
 from typing import Any
 
 from songbrain import llm, llm_cli
@@ -385,15 +387,22 @@ def parse_rules(text: str, categories: list[dict], song_modes: list[dict]) -> di
 # ------------------------------------------------------------------------------------------ 2. the post's text
 
 CAPTION_SYSTEM = (
-    "You write the text of a short video post (TikTok, Instagram Reels) for a brand that put a song from a music "
-    "label's catalogue on its product clip. You get the brand's name and what kind of business it is, the ad's "
-    "category, the song's title and artist, sometimes the song's moods, sometimes what the clip shows and sometimes "
-    "the brand's own words.\n"
-    "Write three different captions in Romanian, each at most 140 characters, natural, like a person posting, each "
-    "from its own angle (the product, the moment, the music). Name only the product and facts given here and make "
-    "no claim about the product beyond them: no superlatives such as \"cel mai bun\", no health, price or "
-    "ingredient claims. Never mention licences, rights, prices or the app. You may name the song or the artist. "
-    "Moods are said in Romanian words, never the English labels.\n"
+    "You write the text of a brand's short video post (TikTok, Instagram Reels), in the brand's own voice, to its "
+    "followers. The brand put a song from a music label's catalogue on its product clip. You get the brand's name "
+    "and what kind of business it is, the ad's category, the song's title, sometimes a few words on the song's tone, "
+    "sometimes what the clip shows and sometimes the brand's own words.\n"
+    "Write three captions in Romanian, each at most 140 characters, each from a different angle: an invitation (come "
+    "by, try it, join us), an occasion (a moment of the day or the season that fits the product), a feeling the "
+    "product brings. Speak as the brand to its followers, warm and positive: this is the text of the post.\n"
+    "What the clip shows is background only, so you know what is promoted. Never retell or describe the footage: "
+    "never mention the camera, the frame, the shot, the light or lighting, furniture, the background, or the image "
+    "or picture.\n"
+    "The song: mention it in at most one of the three captions, by its title only. Never describe the song, its "
+    "sound, its lyrics or its mood.\n"
+    "Say nothing negative about the product, the brand or the picture (nothing like \"nu se întâmplă nimic\").\n"
+    "Name only the product and facts given here and make no claim about the product beyond them: no superlatives "
+    "such as \"cel mai bun\", no health, price or ingredient claims. Never mention licences, rights, prices or the "
+    "app.\n"
     "For each caption give up to four hashtags: a # then letters, digits or underscore only, no spaces, at most 30 "
     "characters, never another brand's name.\n" + QUOTED_RULE + WORDS_RULE
 )
@@ -413,26 +422,49 @@ CAPTION_SCHEMA: dict[str, Any] = {
 _HASHTAG = re.compile(r"^#\w+$")
 _COMMERCE_WORDS = re.compile(r"licen[țţt]|\bpre[țţt]|\bpret\b|\beur\b|€|\blei\b|gratuit|drepturi|\bcopyright",
                              re.IGNORECASE)
+# A caption that retells the footage (the camera, the frame, the lighting, "the image").
+_FOOTAGE_WORDS = re.compile(r"\bcadr(u|ul|ului|e|ele|elor)\b|\bcamer(ă|a|ei|e|ele|elor)\b|\blumin[ăa]\s+slab"
+                            r"|\biluminat|\bimagin(e|ea|ii|ile|ilor)\b|\bfilmat", re.IGNORECASE)
+# A caption that comments on the song's lyrics or a dark mood, or speaks badly of the product or the picture.
+_GLOOM_WORDS = re.compile(r"\bversur|\bmelancol|\bamar|\bamăr|\btrist|\bsumbr|\bîntunecat|\bîntunecos"
+                          r"|nu se întâmplă nimic|\bplictis|\bstă pe loc", re.IGNORECASE)
+_SONG_CUES = re.compile(r"[\"„”“«»]|\bpies[aăe]|\bmelodi|\bmuzic", re.IGNORECASE)
 
 
 def caption_prompt(facts: dict, clip_summary: str | None, words: str | None) -> str:
-    """`facts`: {"brand", "brand_kind", "brand_about", "category_label", "title", "artist", "moods": [str],
-    "lyric_mood": [str]}."""
+    """`facts`: {"brand", "brand_kind", "brand_about", "category_label", "title", "artist", "moods": [str]}. The
+    song's moods only set the tone; the mood of its lyrics is never sent (the captions must not comment on it)."""
     lines = [
         f"Brand: {clean_input(facts.get('brand'), NAME_MAX)} ({clean_input(facts.get('brand_kind'), 60)}"
         + (f"; {clean_input(facts['brand_about'], 120)}" if facts.get("brand_about") else "") + ").",
         f"Category of the ad: {facts.get('category_label') or 'not given'}.",
-        f"Song: \"{clean_input(facts.get('title'), 120)}\" by {clean_input(facts.get('artist'), 120)}.",
+        f"Song title (mention it in at most one caption, by title only): \"{clean_input(facts.get('title'), 120)}\".",
     ]
     if facts.get("moods"):
-        lines.append("Moods of the sound: " + ", ".join(clean_input(m, 30) for m in facts["moods"][:6]) + ".")
-    if facts.get("lyric_mood"):
-        lines.append("Mood of the words: " + ", ".join(clean_input(m, 30) for m in facts["lyric_mood"][:5]) + ".")
-    lines.append("What the clip shows: " + (quoted(clip_summary, CLIP_SUMMARY_MAX) if clean_input(clip_summary, 1)
-                                             else "not given."))
+        lines.append("Tone of the music, only to set the tone of the text, never to be described: "
+                     + ", ".join(clean_input(m, 30) for m in facts["moods"][:6]) + ".")
+    lines.append("What is promoted, from a look at the clip (background only, never retell it): "
+                 + (quoted(clip_summary, CLIP_SUMMARY_MAX) if clean_input(clip_summary, 1) else "not given."))
     lines.append("The brand's own words: " + (quoted(words, CAPTION_WORDS_MAX) if clean_input(words, 1)
                                               else "none."))
     return "\n".join(lines)
+
+
+def mentions_song(text: str, title: str | None, artist: str | None) -> bool:
+    """True when the caption names the song: the artist's name, or the title as a phrase when the title has two or
+    more words or the caption points at it (quotes, "piesa", "melodia", "muzica"). A one-word title such as "Aici"
+    alone is too common a word to count."""
+    folded = " " + " ".join(re.findall(r"\w+", _fold(text))) + " "
+
+    def has(phrase: str | None) -> bool:
+        words = re.findall(r"\w+", _fold(phrase or ""))
+        return bool(words) and f" {' '.join(words)} " in folded
+
+    if has(artist):
+        return True
+    if not has(title):
+        return False
+    return len(re.findall(r"\w+", title or "")) >= 2 or bool(_SONG_CUES.search(text))
 
 
 def clean_hashtags(value: Any) -> list[str]:
@@ -453,20 +485,28 @@ def clean_hashtags(value: Any) -> list[str]:
     return out
 
 
-def parse_captions(text: str) -> list[dict]:
+def parse_captions(text: str, song: dict | None = None) -> list[dict]:
     """Up to three {"text", "hashtags"}: a caption is dropped when it is empty, longer than 160 characters after
-    cleaning, repeats another, or mentions licences, rights or prices. Raises AssistUnavailable("bad_answer") when
-    none is left."""
+    cleaning, repeats another, mentions licences, rights or prices, retells the footage (the camera, the frame, the
+    lighting, the image), comments on the song's lyrics or a dark mood, speaks badly of the product or the picture,
+    or names the song (`song`: {"title", "artist"}) after an earlier caption already did. Raises
+    AssistUnavailable("bad_answer") when none is left."""
     data = read_json(text)
     out: list[dict] = []
     seen: set[str] = set()
+    song_named = False
     for item in data.get("captions") if isinstance(data.get("captions"), list) else []:
         if not isinstance(item, dict):
             continue
         body = clean_out(item.get("text"), CAPTION_LEN * 4)
         key = " ".join(re.sub(r"[\W_]+", " ", body.casefold()).split()) if body else ""
-        if not key or len(body) > CAPTION_LEN or _COMMERCE_WORDS.search(body) or key in seen:
+        if (not key or len(body) > CAPTION_LEN or key in seen or _COMMERCE_WORDS.search(body)
+                or _FOOTAGE_WORDS.search(body) or _GLOOM_WORDS.search(body)):
             continue
+        names_song = bool(song) and mentions_song(body, song.get("title"), song.get("artist"))
+        if names_song and song_named:
+            continue
+        song_named = song_named or names_song
         seen.add(key)
         out.append({"text": body, "hashtags": clean_hashtags(item.get("hashtags"))})
         if len(out) == CAPTIONS:
@@ -547,8 +587,10 @@ SCREEN_SYSTEM = (
     "marks or text.\n"
     "seen: the ids, from the restricted list given, of every restricted category whose product or sign is clearly "
     "visible (for example a bottle of beer or wine for alcohol; a betting slip, odds or a betting logo for betting; "
-    "cigarettes or a vape for tobacco; a party logo or an election poster for politics). Empty when none is clearly "
-    "visible; never guess from a colour or a mood.\n"
+    "cigarettes or a vape for tobacco; a party logo or an election poster for politics; a gun, a knife sold as a "
+    "weapon or ammunition for weapons; a coin logo or a crypto exchange screen for crypto; a church or a religious "
+    "symbol for religion; a charity or NGO logo or a call to donate for social_causes; an erotic product or an "
+    "adults-only sign for adult). Empty when none is clearly visible; never guess from a colour or a mood.\n"
     "fits_declared: true when what is visible fits the category the request declares, false when the frames clearly "
     "show something else.\n" + WORDS_RULE
 )
@@ -607,3 +649,238 @@ def screen_warning(seen: list[dict], declared: dict) -> str | None:
     which = "categoria" if len(other) == 1 else "categoriile"
     return (f"Montajul arată elemente din {which} {names}, deși cererea declară categoria "
             f"{_lower_first(declared['label'])}.")
+
+
+# ------------------------------------------------------------------------------- 5. edits for the montage
+
+# The renderer's `style`: these keys and values only. A title is {"text": at most 40 characters}, or None.
+STYLE_VALUES: dict[str, tuple[str, ...]] = {
+    "pace": ("calm", "normal", "fast"),
+    "zoom": ("off", "soft", "strong"),
+    "look": ("natural", "warm", "cool", "contrast", "mono"),
+    "format": ("9:16", "4:5", "1:1"),
+}
+STYLE_KEYS = ("pace", "zoom", "look", "title", "format")
+DEFAULT_STYLE: dict[str, Any] = {"pace": "normal", "zoom": "soft", "look": "natural", "title": None,
+                                 "format": "9:16"}
+TITLE_LEN = 40
+TARGET_LENGTHS = (15, 30)
+EDITS_WORDS_MAX = 200
+EDITS_MAX, EDIT_KEYS_MAX, EDIT_LABEL_LEN, EDIT_REASON_LEN = 3, 3, 40, 140
+
+# The label written by code when the model's own cannot be used (Romanian, what changes).
+STYLE_WORDS: dict[str, dict[str, str]] = {
+    "pace": {"calm": "tăieturi mai rare", "normal": "ritm normal", "fast": "tăieturi mai dese"},
+    "zoom": {"off": "fără zoom", "soft": "zoom discret", "strong": "zoom puternic"},
+    "look": {"natural": "culori naturale", "warm": "ton cald", "cool": "ton rece", "contrast": "contrast",
+             "mono": "alb-negru"},
+    "format": {"9:16": "format 9:16", "4:5": "format 4:5", "1:1": "format 1:1"},
+}
+TITLE_ON, TITLE_OFF = "titlu la început", "fără titlu"
+
+
+class StyleError(ValueError):
+    """A style the renderer does not take. The message is plain Romanian, for the phone."""
+
+
+def _fold(text: str) -> str:
+    """Casefold and strip diacritics: "Băuturi" and "bauturi" are one word."""
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+
+def title_words(*sources: str | None) -> set[str]:
+    """The words a title may use: those of the brand's name and of the customer's own words."""
+    return {w for s in sources if s for w in re.findall(r"\w+", _fold(s))}
+
+
+def check_style(value: Any) -> dict:
+    """The current style from the phone: the default with the given keys on top. Keys the renderer does not know are
+    ignored; a known key with a value it does not take raises StyleError."""
+    if value is None:
+        return dict(DEFAULT_STYLE)
+    if not isinstance(value, dict):
+        raise StyleError("Stilul curent trebuie să fie un obiect.")
+    style = dict(DEFAULT_STYLE)
+    for key, allowed in STYLE_VALUES.items():
+        if key in value and value[key] is not None:
+            if value[key] not in allowed:
+                raise StyleError(f"Valoare necunoscută pentru {key}: {str(value[key])[:20]}. "
+                                 f"Valori: {', '.join(allowed)}.")
+            style[key] = value[key]
+    title = value.get("title")
+    if title is not None:
+        text = title.get("text") if isinstance(title, dict) else None
+        if not isinstance(text, str):
+            raise StyleError("Titlul este un obiect cu „text”.")
+        text = " ".join(text.split())
+        if len(text) > TITLE_LEN:
+            raise StyleError(f"Titlul are cel mult {TITLE_LEN} de caractere.")
+        style["title"] = {"text": text} if text else None
+    return style
+
+
+def _clean_title(value: Any, allowed: set[str]) -> dict | None:
+    """{"text"} when the model's title is text of at most 40 characters made only of allowed words; else None."""
+    if not isinstance(value, dict) or not allowed:
+        return None
+    text = clean_out(value.get("text"), TITLE_LEN * 3)
+    text = text.strip(" \"'„”“«»") if text else None
+    if not text or len(text) > TITLE_LEN:
+        return None
+    words = re.findall(r"\w+", _fold(text))
+    return {"text": text} if words and all(w in allowed for w in words) else None
+
+
+def clean_style(value: Any, current: dict, allowed_title: set[str]) -> tuple[dict, bool]:
+    """(the keys of a recommended style that are valid and differ from the current style, whether anything the model
+    put in it was dropped)."""
+    if not isinstance(value, dict):
+        return {}, True
+    out: dict[str, Any] = {}
+    for key, raw in value.items():
+        if key == "title":
+            if raw is None and current.get("title") is not None:
+                out["title"] = None  # take the current title away
+                continue
+            title = _clean_title(raw, allowed_title)
+            if title is not None and title != current.get("title"):
+                out["title"] = title
+            continue
+        if key in STYLE_VALUES and isinstance(raw, str):
+            v = raw.strip().lower()
+            if v in STYLE_VALUES[key] and v != current.get(key):
+                out[key] = v
+    ordered = {k: out[k] for k in STYLE_KEYS if k in out}
+    return ordered, len(ordered) != len(value)
+
+
+def style_label(style: dict) -> str:
+    """"Tăieturi mai dese și zoom puternic", from the validated keys, at most 40 characters."""
+    parts = []
+    for key in STYLE_KEYS:
+        if key not in style:
+            continue
+        parts.append((TITLE_ON if style[key] else TITLE_OFF) if key == "title" else STYLE_WORDS[key][style[key]])
+    text = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " și " + parts[-1]
+    return _cap(text[:1].upper() + text[1:], EDIT_LABEL_LEN)
+
+
+EDITS_SYSTEM = (
+    "You recommend edits that would make a brand's short product montage better: the brand's phone clip cut to a "
+    "song from a music label's catalogue. The renderer takes a style with these keys and values only:\n"
+    "pace: calm | normal | fast (how often the picture cuts);\n"
+    "zoom: off | soft | strong (the punch-in between pieces);\n"
+    "look: natural | warm | cool | contrast | mono (one colour treatment);\n"
+    "title: {\"text\": at most 40 characters} (an opening title over the first seconds);\n"
+    "format: 9:16 | 4:5 | 1:1 (the output frame).\n"
+    "You get the clip's measurements (length, shots, movement, brightness and warmth from 0 to 1), sometimes a few "
+    "frames of it, the song's title, artist, tempo and moods, sometimes the brand and the category, the target "
+    "length and the current style.\n"
+    "Recommend up to three edits that differ from each other and from the current style. Each changes one to three "
+    "keys, only with the values listed. label: at most 32 characters, Romanian, what changes (for example "
+    "\"Tăieturi mai dese și zoom puternic\"). reason: one Romanian sentence of at most 20 words that names what in "
+    "the clip or the song motivates it (the tempo, the movement, the light, the number of shots, what the frames "
+    "show). A title's text may use only the brand's name as given or words from the customer's words; when the "
+    "facts say no title may be proposed, never propose one. Never describe, guess at or mention people.\n"
+    + QUOTED_RULE + WORDS_RULE
+)
+EDITS_JSON_RULE = (
+    "\nReply with one JSON object only: no prose, no code fences. Its shape: "
+    '{"edits": [{"label": "", "reason": "", "style": {"pace": "fast", "zoom": "strong"}}]}'
+)
+_TITLE_SCHEMA = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"],
+                 "additionalProperties": False}
+EDITS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"edits": {"type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "label": {"type": "string"}, "reason": {"type": "string"},
+            "style": {"type": "object",
+                      "properties": {**{k: {"type": "string", "enum": list(v)} for k, v in STYLE_VALUES.items()},
+                                     "title": _TITLE_SCHEMA},
+                      "additionalProperties": False}},
+        "required": ["label", "reason", "style"], "additionalProperties": False}}},
+    "required": ["edits"],
+    "additionalProperties": False,
+}
+
+
+def _style_text(style: dict) -> str:
+    title = style.get("title")
+    return (f"pace {style['pace']}, zoom {style['zoom']}, look {style['look']}, "
+            f"title {json.dumps(title['text'], ensure_ascii=False) if title else 'none'}, format {style['format']}")
+
+
+def edits_prompt(facts: dict) -> str:
+    """`facts`: {"frame_count", "clip": measurements or None, "target_length_s", "title", "artist", "tempo_bpm",
+    "moods", "brand", "brand_kind", "category_label", "current_style", "words", "title_allowed": bool}."""
+    clip = facts.get("clip")
+    lines = []
+    if facts.get("frame_count"):
+        lines.append(f"{facts['frame_count']} frame(s) of the clip are attached above.")
+    else:
+        lines.append("No frames are attached: only the clip's measurements are known.")
+    if clip:
+        lines.append("Clip (measured locally): length {d:.1f} s, {n} shot(s), movement {m:.2f}, brightness {b:.2f}, "
+                     "warmth {w:.2f}.".format(d=float(clip.get("duration") or 0.0),
+                                              n=len(clip.get("shots") or []) or 1,
+                                              m=float(clip.get("motion", 0.5)), b=float(clip.get("brightness", 0.5)),
+                                              w=float(clip.get("warmth", 0.5))))
+    else:
+        lines.append("The clip's measurements are not known.")
+    target = facts.get("target_length_s")
+    lines.append(f"Target length of the montage: {target} s." if target else "Target length: not set.")
+    song = f"Song: \"{clean_input(facts.get('title'), 120)}\" by {clean_input(facts.get('artist'), 120)}"
+    if facts.get("tempo_bpm"):
+        song += f", tempo {float(facts['tempo_bpm']):.0f} BPM"
+    if facts.get("moods"):
+        song += ", moods: " + ", ".join(clean_input(m, 30) for m in facts["moods"][:6])
+    lines.append(song + ".")
+    if facts.get("brand"):
+        kind = clean_input(facts.get("brand_kind"), 60)
+        lines.append(f"Brand: {clean_input(facts['brand'], NAME_MAX)}" + (f" ({kind})." if kind else "."))
+    else:
+        lines.append("Brand: not given.")
+    lines.append(f"Category of the ad: {facts.get('category_label') or 'not given'}.")
+    lines.append(f"Current style: {_style_text(facts.get('current_style') or DEFAULT_STYLE)}.")
+    if facts.get("words"):
+        lines.append(f"The customer's words: {quoted(facts['words'], EDITS_WORDS_MAX)}")
+    if facts.get("title_allowed"):
+        lines.append("A title may use only the brand's name as given above and words from the customer's words.")
+    else:
+        lines.append("No title may be proposed: neither a brand name nor customer words are given.")
+    return "\n".join(lines)
+
+
+def edits_content(frames: list[bytes], facts: dict) -> list[dict]:
+    return _content(edits_prompt({**facts, "frame_count": len(frames)}), frames)
+
+
+def parse_edits(text: str, current: dict, allowed_title: set[str]) -> list[dict]:
+    """Up to three {"id", "label", "reason", "style"}. A recommendation is dropped when its style is empty after
+    validation (only known keys and values, a title made of allowed words), changes more than three keys, repeats an
+    earlier one, or has no reason. The model's label is kept when it fits in 40 characters and nothing was dropped
+    from its style; else the label is written from the style. Raises AssistUnavailable("bad_answer") when the answer
+    has no list of edits."""
+    data = read_json(text)
+    raw = data.get("edits")
+    if not isinstance(raw, list):
+        raise AssistUnavailable("bad_answer", "no edit list")
+    out: list[dict] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        style, dropped = clean_style(item.get("style"), current, allowed_title)
+        if not style or len(style) > EDIT_KEYS_MAX or any(e["style"] == style for e in out):
+            continue
+        reason = clean_out(item.get("reason"), EDIT_REASON_LEN)
+        if not reason:
+            continue
+        own = clean_out(item.get("label"), EDIT_LABEL_LEN * 3)
+        label = own if own and len(own) <= EDIT_LABEL_LEN and not dropped else style_label(style)
+        out.append({"id": f"e{len(out) + 1}", "label": label, "reason": reason, "style": style})
+        if len(out) == EDITS_MAX:
+            break
+    return out

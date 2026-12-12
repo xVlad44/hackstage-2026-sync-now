@@ -15,6 +15,17 @@ How the picture is made (one ffmpeg run):
               faded in. The length and the music do not change. The result says `"end_card": true | false`.
   encode      h264_videotoolbox (libx264 veryfast as fallback), yuv420p, AAC 160 kb/s, +faststart
 
+Style (`job["style"]`, every key optional; without it the graph and the command are exactly as before):
+  pace     calm (every four beats, pieces >= 1.6 s) | normal | fast (every beat, >= 0.4 s); on the customer's own
+           shots, fast splits the long ones every two beats with punch-ins
+  zoom     off (full frame; one-take pieces leave a small jump in the take) | soft (115%) | strong (zoompan from
+           124% to 136% through each punched piece)
+  look     natural | warm | cool (colortemperature) | contrast (eq) | mono (hue s=0 + eq), over the montage
+  title    {"text" <= 40 chars, "seconds" 1.0..2.5}: a Pillow PNG over the first seconds, light dim, fades out;
+           skipped when it would overlap the end card
+  format   9:16 | 4:5 | 1:1: the output frame at the job's width (1080), a centred crop
+The result carries "style" (what was applied) and "output" (the frame); a skipped request is named in "note".
+
 sync/join.py uses the same normalise helpers and encoders to join several clips into one source clip.
 
 The edit decision list:
@@ -50,6 +61,21 @@ MIN_SHOT_PIECE = 0.4  # multi-shot pieces
 SPEED_MIN, SPEED_MAX = 0.8, 1.25
 GUARD = 1  # frames kept away from a detected shot change, so no stray frame of the neighbour shot shows
 SHIFTS = [(0.0, -0.35), (0.4, 0.15), (-0.4, 0.2), (0.25, -0.3), (-0.3, -0.1)]  # punched crop-centre offsets
+
+# style (job["style"]): every key optional; a job without one renders exactly as before
+PACES = {"calm": (4, 1.6), "normal": (2, MIN_PIECE), "fast": (1, MIN_SHOT_PIECE)}  # first step (beats), shortest
+ZOOM_STRONG = (1.24, 1.36)  # the strong punch-in pushes slowly inward from 124% to 136% during its piece
+ZOOMS = ("off", "soft", "strong")
+LOOKS = {  # one treatment over the whole montage, before the title and the end card are laid on
+    "natural": "",
+    "warm": "colortemperature=temperature=5800:mix=0.8:pl=1",
+    "cool": "colortemperature=temperature=7400:mix=0.8:pl=1",
+    "contrast": "eq=contrast=1.08:saturation=1.12",
+    "mono": "hue=s=0,eq=contrast=1.1",
+}
+FORMATS = {"9:16": (9, 16), "4:5": (4, 5), "1:1": (1, 1)}
+JUMP = 6  # frames skipped between one-take pieces when no punch-in marks the cut (zoom "off")
+SUB_MIN = MIN_PIECE  # fast pace on the customer's own shots: long shots split every two beats, never shorter
 
 
 # --------------------------------------------------------------------------------------------- cut helpers
@@ -92,18 +118,20 @@ def _fit_length(cut: dict, clip_dur: float) -> tuple[float, str | None]:
 
 
 # ------------------------------------------------------------------------------------------- edit planning
-def _piece_bounds_onetake(cut: dict, length: float) -> list[float]:
-    """Output cut times (seconds, from 0 to length) on the beat grid, each piece at least MIN_PIECE long."""
+def _piece_bounds_onetake(cut: dict, length: float, pace: str = "normal") -> list[float]:
+    """Output cut times (seconds, from 0 to length) on the beat grid, each piece at least the pace's shortest
+    (normal: every two beats and MIN_PIECE; calm: every four beats, 1.6 s; fast: every beat, 0.4 s)."""
+    first_step, min_piece = PACES.get(pace, PACES["normal"])
     beats = sorted(float(b) for b in cut.get("beats") or [] if -1e-6 <= float(b) < length)
     downs = sorted(float(d) for d in cut.get("downbeats") or [] if -1e-6 <= float(d) < length)
     if len(beats) < 2:
-        n = max(1, int(length // 1.2))
+        n = max(1, int(length // {"calm": 2.4, "fast": 0.6}.get(pace, 1.2)))
         return [length * k / n for k in range(n + 1)]
     period = _beat_period(beats)
     bar = _bar_period(cut)
     per_bar = max(1, int(round(bar / period)))
-    step = 2
-    while step * period < MIN_PIECE and step < 4 * per_bar:
+    step = first_step
+    while step * period < min_piece and step < 4 * per_bar:
         step *= 2
     # index of the first downbeat in the beat list: count steps from there so cuts sit on downbeats/half-bars
     first_down = downs[0] if downs else beats[0]
@@ -115,7 +143,7 @@ def _piece_bounds_onetake(cut: dict, length: float) -> list[float]:
         cands = [c for c in cands if c >= bar - 1e-3 and c <= length - bar + 1e-3]
     bounds = [0.0]
     for c in cands:
-        if c - bounds[-1] >= MIN_PIECE - 1e-3 and length - c >= MIN_PIECE - 1e-3:
+        if c - bounds[-1] >= min_piece - 1e-3 and length - c >= min_piece - 1e-3:
             bounds.append(c)
     bounds.append(length)
     return bounds
@@ -145,8 +173,10 @@ def _shot_ranges(shots: list[dict], n_src: int) -> list[tuple[int, int]]:
     return out
 
 
-def _place_windows(sizes: list[int], ranges: list[tuple[int, int]], motion: np.ndarray) -> list[int] | None:
-    """Source start frame per piece, in order, not overlapping, each inside one shot, most motion in total."""
+def _place_windows(sizes: list[int], ranges: list[tuple[int, int]], motion: np.ndarray,
+                   gap: int = 0) -> list[int] | None:
+    """Source start frame per piece, in order, not overlapping (at least `gap` frames apart), each inside one shot,
+    most motion in total."""
     n_src = len(motion)
     m = len(sizes)
     pref = np.concatenate([[0.0], np.cumsum(motion)])
@@ -178,7 +208,7 @@ def _place_windows(sizes: list[int], ranges: list[tuple[int, int]], motion: np.n
                 cur, cur_i = prev[q], q
             arg[q] = cur_i
         f_prev = sizes[j - 1]
-        lim = pos - f_prev
+        lim = pos - f_prev - gap
         has = lim >= 0
         cand = np.full(n_src + 1, neg)
         cand[has] = run[lim[has]]
@@ -194,8 +224,16 @@ def _place_windows(sizes: list[int], ranges: list[tuple[int, int]], motion: np.n
     return starts
 
 
-def _plan_onetake(cut: dict, length: float, desc: dict, motion: np.ndarray) -> list[dict]:
-    frames = _to_frames(_piece_bounds_onetake(cut, length))
+def _punch(zoom: str, dx: float, dy: float) -> dict:
+    """The framing fields of a punched piece for a zoom style."""
+    if zoom == "strong":
+        return {"zoom": ZOOM_STRONG[0], "push": ZOOM_STRONG, "dx": dx, "dy": dy}
+    return {"zoom": PUNCH, "dx": dx, "dy": dy}
+
+
+def _plan_onetake(cut: dict, length: float, desc: dict, motion: np.ndarray, pace: str = "normal",
+                  zoom: str = "soft") -> list[dict]:
+    frames = _to_frames(_piece_bounds_onetake(cut, length, pace))
     sizes = [b - a for a, b in zip(frames[:-1], frames[1:])]
     n_src = len(motion)
     ranges = _shot_ranges(desc["shots"], n_src)
@@ -204,7 +242,11 @@ def _plan_onetake(cut: dict, length: float, desc: dict, motion: np.ndarray) -> l
         mot = mot / (np.percentile(mot, 95) + 1e-6)
         mot = np.clip(mot, 0, 1.5) + 0.05  # a little credit for any footage, so still takes spread out evenly
     speed = 1.0
-    starts = _place_windows(sizes, ranges, mot)
+    starts = None
+    if zoom == "off" and len(sizes) > 1:  # no punch-in marks the cut: a small jump in the take does, if it fits
+        starts = _place_windows(sizes, ranges, mot, gap=JUMP)
+    if starts is None:
+        starts = _place_windows(sizes, ranges, mot)
     if starts is None:  # not enough footage inside the shots at normal speed: slow down to 0.8x at most
         speed = SPEED_MIN
         src_sizes = [max(1, int(math.ceil(s * speed))) for s in sizes]
@@ -215,14 +257,43 @@ def _plan_onetake(cut: dict, length: float, desc: dict, motion: np.ndarray) -> l
     k_punch = 0
     for j, (f0, f1) in enumerate(zip(frames[:-1], frames[1:])):
         src_len = max(1, int(math.ceil((f1 - f0) * speed)))
-        punched = j % 2 == 1
-        dx, dy = (0.0, 0.0)
+        punched = j % 2 == 1 and zoom != "off"
+        piece = {"src0": starts[j], "src1": starts[j] + src_len, "dst0": f0, "dst1": f1, "zoom": 1.0,
+                 "dx": 0.0, "dy": 0.0}
         if punched:
-            dx, dy = SHIFTS[k_punch % len(SHIFTS)]
+            piece.update(_punch(zoom, *SHIFTS[k_punch % len(SHIFTS)]))
             k_punch += 1
-        pieces.append({"src0": starts[j], "src1": starts[j] + src_len, "dst0": f0, "dst1": f1,
-                       "zoom": PUNCH if punched else 1.0, "dx": dx, "dy": dy})
+        pieces.append(piece)
     return pieces
+
+
+def _subdivide(pieces: list[dict], cut: dict, length: float, zoom: str) -> list[dict]:
+    """Fast pace on the customer's own shots: a long shot is split every two beats (no piece under SUB_MIN), the
+    parts alternating full and punched framing so each new cut shows. Shot changes stay where they were."""
+    beats = sorted({int(round(float(b) * FPS)) for b in cut.get("beats") or [] if 0.0 < float(b) < length})
+    min_f = int(round(SUB_MIN * FPS))
+    out: list[dict] = []
+    k_punch = 0
+    for p in pieces:
+        inner = [b for b in beats if p["dst0"] < b < p["dst1"]]
+        cuts, last = [], p["dst0"]
+        for i, b in enumerate(inner):
+            if i % 2 == 1 and b - last >= min_f and p["dst1"] - b >= min_f:
+                cuts.append(b)
+                last = b
+        if not cuts:
+            out.append(p)
+            continue
+        bounds = [p["dst0"], *cuts, p["dst1"]]
+        ratio = (p["src1"] - p["src0"]) / (p["dst1"] - p["dst0"])
+        src = [p["src0"] + int(round((b - p["dst0"]) * ratio)) for b in bounds[:-1]] + [p["src1"]]
+        for j in range(len(bounds) - 1):
+            sub = {**p, "src0": src[j], "src1": src[j + 1], "dst0": bounds[j], "dst1": bounds[j + 1]}
+            if j % 2 == 1:
+                sub.update(_punch(zoom, *SHIFTS[k_punch % len(SHIFTS)]))
+                k_punch += 1
+            out.append(sub)
+    return out
 
 
 def _plan_multishot(cut: dict, length: float, desc: dict, n_src: int) -> list[dict] | None:
@@ -342,13 +413,16 @@ def _normalise_steps(info: dict, rw: int, rh: int, hdr_mode: str) -> list[str]:
     return chain
 
 
-def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: int, hdr_mode: str) -> str:
-    """The filter chain from [0:v] to [vout]."""
+def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: int, hdr_mode: str,
+                 look: str = "", push: bool = True) -> str:
+    """The filter chain from [0:v] to [vout]. `look` is a filter chain laid over the finished montage; pieces with
+    a "push" (strong zoom) move inward during the piece when `push` is on, and stand at their start zoom if not."""
     rot = info["rotation"]
     W, H = info["width"], info["height"]
     # pre-scale so the punched framing is about native output resolution; never upscale here
     cover = max(out_w / W, out_h / H)
-    s = min(1.0, cover * PUNCH)
+    zmax = max([PUNCH] + [p.get("push", (0.0, p["zoom"]))[1] for p in pieces])
+    s = min(1.0, cover * zmax)
     sw, sh = _even(W * s), _even(H * s)
     # sizes in the raw (unrotated) orientation, for the scaler that runs before the transpose
     rw, rh = (sh, sw) if rot in (90, 270) else (sw, sh)
@@ -380,12 +454,37 @@ def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: 
     else:
         cw, ch = sw, _even(sw * out_h / out_w)
     cw, ch = min(cw, sw), min(ch, sh)
-    full = f"crop={cw}:{ch}:{(sw - cw) // 2}:{(sh - ch) // 2},scale={out_w}:{out_h}:flags=bicubic"
+    full_crop = f"crop={cw}:{ch}:{(sw - cw) // 2}:{(sh - ch) // 2}"
+    full = f"{full_crop},scale={out_w}:{out_h}:flags=bicubic"
     punched = [p for p in pieces if p["zoom"] > 1.0]
     base = ",".join(chain)
+    tail = f"{look},format=yuv420p[vout]" if look else "format=yuv420p[vout]"
     if not punched:
-        return f"[0:v]{base},{full},format=yuv420p[vout]"
-    zw, zh = _even(cw / PUNCH), _even(ch / PUNCH)
+        return f"[0:v]{base},{full},{tail}"
+    enable = "+".join(f"between(n,{p['dst0']},{p['dst1'] - 1})" for p in punched)
+    if push and any("push" in p for p in punched):
+        # zoompan inside the full framing: the zoom grows linearly through each punched piece (`in` is the output
+        # frame number here), the window's centre is shifted like the static punch-in
+        zs, xs = [], []
+        for p in punched:
+            za, zb = p.get("push", (p["zoom"], p["zoom"]))
+            span = max(1, p["dst1"] - p["dst0"] - 1)
+            cond = f"between(in,{p['dst0']},{p['dst1'] - 1})"
+            zs.append((cond, f"{za:.4f}+{zb - za:.4f}*(in-{p['dst0']})/{span}"))
+            xs.append((cond, f"{1 + p['dx']:.4f}"))
+        ys = [(c, f"{1 + p['dy']:.4f}") for (c, _), p in zip(xs, punched)]
+        ze = _nested_if(zs, f"{ZOOM_STRONG[0]:.4f}")
+        xe = f"(iw-iw/zoom)/2*{_nested_if(xs, '1')}"
+        ye = f"(ih-ih/zoom)/2*{_nested_if(ys, '1')}"
+        return (
+            f"[0:v]{base},split=2[va][vb];"
+            f"[va]{full}[vfull];"
+            f"[vb]{full_crop},zoompan=z='{ze}':x='{xe}':y='{ye}':d=1:s={out_w}x{out_h}:fps={FPS},"
+            f"setsar=1[vzoom];"
+            f"[vfull][vzoom]overlay=0:0:enable='{enable}':eof_action=pass,{tail}"
+        )
+    zf = max(p["zoom"] for p in punched)  # PUNCH for the soft zoom
+    zw, zh = _even(cw / zf), _even(ch / zf)
     xs, ys = [], []
     for p in punched:
         x = (sw - zw) / 2 + p["dx"] * (cw - zw) / 2
@@ -397,12 +496,11 @@ def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: 
         ys.append((cond, str(y)))
     xe = _nested_if(xs, str((sw - zw) // 2))
     ye = _nested_if(ys, str((sh - zh) // 2))
-    enable = "+".join(f"between(n,{p['dst0']},{p['dst1'] - 1})" for p in punched)
     return (
         f"[0:v]{base},split=2[va][vb];"
         f"[va]{full}[vfull];"
         f"[vb]crop={zw}:{zh}:x='{xe}':y='{ye}',scale={out_w}:{out_h}:flags=bicubic[vzoom];"
-        f"[vfull][vzoom]overlay=0:0:enable='{enable}':eof_action=pass,format=yuv420p[vout]"
+        f"[vfull][vzoom]overlay=0:0:enable='{enable}':eof_action=pass,{tail}"
     )
 
 
@@ -641,20 +739,124 @@ def _card_graph(graph: str, card_input: int, n_out: int, n_card: int) -> str:
     )
 
 
+# ------------------------------------------------------------------------------------------------- style
+TITLE_SECONDS, TITLE_MIN, TITLE_MAX = 1.6, 1.0, 2.5
+TITLE_MAX_CHARS = 40
+TITLE_DIM_ALPHA = 80  # a light dim: the picture keeps about two thirds of its brightness under the title
+
+
+def _seconds(value, default: float, lo: float, hi: float) -> float:
+    try:
+        x = float(value if value is not None else default)
+    except (TypeError, ValueError):
+        x = default
+    if not math.isfinite(x):
+        x = default
+    return min(hi, max(lo, x))
+
+
+def _title_text(raw) -> tuple[str, bool]:
+    """The title trimmed to at most TITLE_MAX_CHARS, shortened at a word with an ellipsis (second value True)."""
+    text = " ".join(str(raw or "").split())
+    if len(text) <= TITLE_MAX_CHARS:
+        return text, False
+    words, kept = text.split(" "), ""
+    for w in words:
+        if len(f"{kept} {w}".strip()) > TITLE_MAX_CHARS - 1:
+            break
+        kept = f"{kept} {w}".strip()
+    if not kept:
+        kept = text[: TITLE_MAX_CHARS - 1]
+    return kept.rstrip(" ,.;:-") + "…", True
+
+
+def _style_request(job: dict) -> tuple[dict, list[str]]:
+    """The job's style with unknown keys and values dropped, and notes for what was adjusted."""
+    raw = job.get("style")
+    style: dict = {}
+    notes: list[str] = []
+    if not isinstance(raw, dict):
+        return style, notes
+    if raw.get("pace") in PACES:
+        style["pace"] = raw["pace"]
+    if raw.get("zoom") in ZOOMS:
+        style["zoom"] = raw["zoom"]
+    if raw.get("look") in LOOKS:
+        style["look"] = raw["look"]
+    if raw.get("format") in FORMATS:
+        style["format"] = raw["format"]
+    title = raw.get("title")
+    if isinstance(title, str):
+        title = {"text": title}
+    if isinstance(title, dict):
+        text, shortened = _title_text(title.get("text"))
+        if text:
+            style["title"] = {"text": text,
+                              "seconds": _seconds(title.get("seconds"), TITLE_SECONDS, TITLE_MIN, TITLE_MAX)}
+            if shortened:
+                notes.append(f"title shortened to {TITLE_MAX_CHARS} characters")
+    return style, notes
+
+
+def _output_size(output: dict, fmt: str | None) -> tuple[int, int]:
+    """The output frame: the job's width (1080 by default) at the format's shape, or the job's size as before."""
+    out_w = int(output.get("width") or 1080)
+    if fmt in FORMATS:
+        fw, fh = FORMATS[fmt]
+        return out_w, _even(out_w * fh / fw)
+    return out_w, int(output.get("height") or 1920)
+
+
+def draw_title(text: str, width: int, height: int, fonts: tuple[str, str] | None = None):
+    """The opening title as an RGBA image at the output size: a light dim over the frame and the text large, white,
+    centred in the upper middle, wrapped inside the side margins. None when no usable font exists."""
+    from PIL import Image, ImageDraw
+
+    fonts = fonts or card_fonts([text])
+    if fonts is None:
+        return None
+    unit = min(width, height)
+    margin = int(round(width * 0.09))
+    font, rows = _fit_line(text, fonts[0], int(unit * 0.1), int(unit * 0.055), width - 2 * margin)
+    asc, desc = font.getmetrics()
+    lh = int(round((asc + desc) * 1.08))
+    y = int(round(height * 0.36 - len(rows) * lh / 2))
+    layer = Image.new("RGBA", (width, height), (255, 255, 255, 0))
+    draw = ImageDraw.Draw(layer)
+    for row in rows:
+        draw.text((width / 2, y), row, font=font, fill=(255, 255, 255, 255), anchor="ma")
+        y += lh
+    return Image.alpha_composite(Image.new("RGBA", (width, height), (0, 0, 0, TITLE_DIM_ALPHA)), layer)
+
+
+def _title_graph(graph: str, title_input: int, n_title: int) -> str:
+    """Lay the title (input `title_input`, a looped PNG) over the first `n_title` frames of [vout], fading out."""
+    assert graph.endswith("[vout]")
+    fade = min(CARD_FADE_FRAMES, max(1, n_title - 1))
+    return (
+        f"{graph[:-len('[vout]')]}[vtbase];"
+        f"[{title_input}:v]format=rgba,trim=end_frame={n_title},"
+        f"fade=t=out:s={n_title - fade}:n={fade}:alpha=1,settb=1/{FPS},setpts=N[title];"
+        f"[vtbase][title]overlay=0:0:eof_action=pass,format=yuv420p[vout]"
+    )
+
+
 # ------------------------------------------------------------------------------------------------ render
 def render(job: dict) -> dict:
     """A RenderJob request in, the result out (CONTRACTS section 3)."""
     t0 = time.perf_counter()
     job_id = str(job.get("job_id") or f"r_{uuid.uuid4().hex[:8]}")
     result = {"job_id": job_id, "status": "failed", "video_path": None, "duration": None, "shots": [],
-              "elapsed_s": None, "error": None, "end_card": False}
+              "elapsed_s": None, "error": None, "end_card": False, "style": {}}
     tmp = None
     card_png = None
+    title_png = None
     try:
         cut = job["cut"]
         output = job.get("output") or {}
-        out_w = int(output.get("width") or 1080)
-        out_h = int(output.get("height") or 1920)
+        style, style_notes = _style_request(job)
+        out_w, out_h = _output_size(output, style.get("format"))
+        result["output"] = {"width": out_w, "height": out_h, "fps": FPS}
         if int(output.get("fps") or FPS) != FPS:
             result["note"] = f"output fps fixed at {FPS}"
         clip = resolve(job["clip_path"])
@@ -667,13 +869,20 @@ def render(job: dict) -> dict:
 
         length, note = _fit_length(cut, clip_dur)
         n_out = int(round(length * FPS))
+        pace, zoom = style.get("pace", "normal"), style.get("zoom", "soft")
         pieces = None
         mode = "onetake"
         if len(desc["shots"]) >= 3:
             pieces = _plan_multishot(cut, length, desc, n_src)
             mode = "multishot" if pieces else "onetake"
+            if pieces and pace == "fast":
+                if zoom == "off":  # a split inside one shot would not show without a punch-in
+                    style.pop("pace")
+                    style_notes.append("fast pace skipped: the customer's shots stay whole with zoom off")
+                else:
+                    pieces = _subdivide(pieces, cut, length, zoom)
         if pieces is None:
-            pieces = _plan_onetake(cut, length, desc, motion)
+            pieces = _plan_onetake(cut, length, desc, motion, pace, zoom)
 
         out_rel = output.get("path") or job.get("output_path") or f"renders/{job_id}.mp4"
         out_abs = to_abs(out_rel)
@@ -704,22 +913,58 @@ def render(job: dict) -> dict:
                 img.save(card_png, compress_level=1)
                 n_card = min(n_out, int(round(card_secs * FPS)))
 
+        # the opening title: over the first seconds, never over the end card
+        title_note = None
+        n_title = 0
+        if "title" in style:
+            n_title = min(n_out, int(round(style["title"]["seconds"] * FPS)))
+            img = None
+            if card_png is not None and n_title > n_out - n_card:
+                title_note = f"title skipped: it would overlap the end card on a {n_out / FPS:.1f} s montage"
+            else:
+                try:
+                    img = draw_title(style["title"]["text"], out_w, out_h)
+                    if img is None:
+                        title_note = "title skipped: no font with Romanian diacritics found (set SYNC_NOW_CARD_FONT)"
+                except Exception as exc:  # noqa: BLE001 - a title problem never fails the render
+                    title_note = f"title skipped: {type(exc).__name__}: {exc}"
+            if img is not None:
+                title_png = out_abs.with_name(f".{out_abs.stem}.{uuid.uuid4().hex}.title.png")
+                img.save(title_png, compress_level=1)
+            else:
+                style.pop("title")
+
+        # what to try, in order: everything; without the overlays; the plain picture (look and push-in dropped)
+        look = LOOKS.get(style.get("look", "natural"), "")
+        has_push = any("push" in p for p in pieces)
+        variants = [(True, look, True)]
+        if card_png or title_png:
+            variants.append((False, look, True))
+        if look or has_push:
+            variants.append((False, "", False))
         last_err = ""
         done = False
-        used_card = False
-        for with_card in ([True, False] if card_png else [False]):
+        used = variants[0]
+        for overlays, v_look, v_push in variants:
             for hdr_mode in _hdr_modes(info["hdr"]):
-                graph = _video_graph(pieces, info, out_w, out_h, n_out, hdr_mode)
-                c_args: list[str] = []
-                if with_card:
-                    graph = _card_graph(graph, 2, n_out, n_card)
-                    c_args = ["-loop", "1", "-framerate", str(FPS), "-t", f"{(n_card + 3) / FPS:.6f}",
-                              "-i", str(card_png)]
+                graph = _video_graph(pieces, info, out_w, out_h, n_out, hdr_mode, v_look, v_push)
+                o_args: list[str] = []
+                next_in = 2
+                for png, n_frames, kind in ((title_png, n_title, "title"), (card_png, n_card, "card")):
+                    if not overlays or png is None:
+                        continue
+                    if kind == "title":
+                        graph = _title_graph(graph, next_in, n_frames)
+                    else:
+                        graph = _card_graph(graph, next_in, n_out, n_frames)
+                    o_args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{(n_frames + 3) / FPS:.6f}",
+                               "-i", str(png)]
+                    next_in += 1
                 graph += f";[1:a]{a_filter}[aout]"
                 v_in = _hw_input_args(hdr_mode)
                 for enc in _encoders():
                     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-                           "-noautorotate", *v_in, "-i", str(clip), *a_args, *c_args,
+                           "-noautorotate", *v_in, "-i", str(clip), *a_args, *o_args,
                            "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]",
                            *enc, "-pix_fmt", "yuv420p", "-r", str(FPS),
                            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
@@ -728,7 +973,7 @@ def render(job: dict) -> dict:
                     proc = subprocess.run(cmd, capture_output=True, text=True)
                     if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
                         done = True
-                        used_card = with_card
+                        used = (overlays, v_look, v_push)
                         result["pipeline"] = f"{hdr_mode}/{enc[1]}"
                         break
                     last_err = (proc.stderr or "").strip()[-600:]
@@ -736,16 +981,29 @@ def render(job: dict) -> dict:
                     break
             if done:
                 break
-            if with_card:
-                card_note = f"end card skipped: ffmpeg could not lay it on ({last_err[-200:]})"
         if not done:
             raise RuntimeError(f"ffmpeg failed: {last_err}")
         os.replace(tmp, out_abs)
         tmp = None
-        result["end_card"] = used_card
+
+        overlays, v_look, v_push = used
+        if not overlays:
+            why = f"ffmpeg could not lay it on ({last_err[-200:]})"
+            if card_png is not None:
+                card_note = f"end card skipped: {why}"
+            if title_png is not None:
+                title_note = f"title skipped: {why}"
+                style.pop("title", None)
+        if look and not v_look:
+            style.pop("look", None)
+            style_notes.append("look skipped: ffmpeg could not apply it")
+        if has_push and not v_push:
+            style_notes.append("strong zoom held still: the push-in could not be drawn")
+        result["end_card"] = bool(overlays and card_png is not None)
+        result["style"] = style
 
         dur = _probe_duration(out_abs)
-        notes = [x for x in (note, a_note, result.get("note"), card_note) if x]
+        notes = [x for x in (note, a_note, result.get("note"), *style_notes, title_note, card_note) if x]
         result.update({
             "status": "done",
             "video_path": to_rel(out_abs),
@@ -760,7 +1018,7 @@ def render(job: dict) -> dict:
         result["status"] = "failed"
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:
-        for leftover in (tmp, card_png):
+        for leftover in (tmp, card_png, title_png):
             if leftover is not None and leftover.exists():
                 try:
                     leftover.unlink()

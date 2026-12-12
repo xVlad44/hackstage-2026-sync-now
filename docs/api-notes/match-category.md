@@ -234,3 +234,11 @@ usual look and pick calls); no other call is added.
 ### End card (`account_id`, `end_card`)
 
 With `account_id` (an id from `GET /api/accounts`) each candidate carries `end_card_lines`: `[<the account's name>, "Muzică: <artist>, <title>"]` (the second line only when the song has a credit); null without an account, for an unknown one, or with `end_card: false`. `POST /api/match-and-render` puts `end_card: {"lines": end_card_lines, "seconds": 1.6}` into each RenderJob that has lines; `POST /api/render` passes an `end_card` object through unchanged. `GET /api/jobs/{id}` says `end_card: true` when the renderer drew the card, `false` otherwise (no card asked, or it could not draw it).
+
+### Montage style (`style`)
+
+`POST /api/match-and-render` and `POST /api/render` take `style: {"pace": "calm"|"normal"|"fast", "zoom": "off"|"soft"|"strong", "look": "natural"|"warm"|"cool"|"contrast"|"mono", "title": {"text", "seconds"}, "format": "9:16"|"4:5"|"1:1"}`, every key optional. It is checked lightly: unknown keys and values are dropped (enum values in any case), the title's text is spaces-collapsed and cut to 40 characters (a plain string is taken as the text; an empty text drops the title), `seconds` is kept only from 0.5 to 6. The cleaned object (or null when nothing is left) goes into every RenderJob of the request and comes back as `style` in the answer. `GET /api/jobs/{id}` passes the renderer's own `style` (what it applied) and `output` through untouched. A style never changes the pick, the pin lookup or the cut; with `song_ids` it re-renders the same song with an edit, with no model call.
+
+### Directions for other songs (`nudge_suggestions`)
+
+When the model picks the songs live (not a saved run, not `song_ids`), it also writes, in the same answer, up to three short Romanian directions the customer could ask for instead ("Mai cald, de seară"). The answer carries them as `nudge_suggestions: [str]`: strings only, trimmed, quotes and exclamation marks taken off, at most 32 characters each (cut at a word), repeats dropped, at most three. It is `[]` for a pin replay, a pick by audio measurements (no model, or the model failed or ran out of time), songs the customer chose, or a model that sent none. The phone sends the chosen one back as `nudge`.

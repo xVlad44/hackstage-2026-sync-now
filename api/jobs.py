@@ -118,12 +118,13 @@ class JobStore:
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="render")
 
     def submit(self, clip_path: str, cut: dict, output: dict | None = None, after: str | None = None,
-               end_card: dict | None = None) -> str:
+               end_card: dict | None = None, style: dict | None = None) -> str:
         """Queue a render. Raises SeatUnavailable at once if sync.render does not import. With `after` (a job id
         that has not finished yet), the render waits, "queued" with "waits_for", and starts once that job is done or
         failed: the first montage over a long clip then has the machine to itself. `end_card` ({"lines",
         "seconds"}) goes into the RenderJob as it is; the job's "end_card" is then what the renderer reports (true
-        when it drew the card), false otherwise."""
+        when it drew the card), false otherwise. `style` (the cleaned montage style) goes into the RenderJob as it
+        is; the job result carries the renderer's own "style" (what it applied) and "output" untouched."""
         load_seat("sync.render", "render")
         job_id = "r_" + uuid.uuid4().hex[:10]
         request = {
@@ -134,6 +135,8 @@ class JobStore:
         }
         if isinstance(end_card, dict):
             request["end_card"] = copy.deepcopy(end_card)
+        if isinstance(style, dict):
+            request["style"] = copy.deepcopy(style)
         record = {
             "job_id": job_id,
             "status": "queued",

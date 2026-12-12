@@ -1148,3 +1148,8 @@
 .btn.st-many {
   min-height: var(--touch);
 }
+
+/* a montage that is not 9:16 (4:5, 1:1) is shown whole inside the same 9:16 box: the layout never jumps */
+.player.is-letterbox video {
+  object-fit: contain;
+}

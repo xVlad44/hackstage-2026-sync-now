@@ -13,11 +13,11 @@ export interface Money {
   currency: string;
 }
 
-export interface Split {
-  master: number;
-  composition: number;
-  artist: number;
-}
+export type SplitKey = "master" | "composition" | "artist";
+
+/** The parts the engine sent with a value above zero: master and composition now; an older sale may also carry
+ *  artist. A part that is missing is not there. */
+export type Split = Partial<Record<SplitKey, number>>;
 
 export interface SaleUse {
   platforms: string[];
@@ -53,6 +53,8 @@ export interface Sale {
   use: SaleUse | null;
   price: Money | null;
   split: Split | null;
+  /** The engine's sentence beside every split ("Artistul este plătit din partea de master…"); null on an older server. */
+  split_note: string | null;
   status: string | null;
   refusal_reason: string | null;
   // Added 12 Dec (artist controls, sale lifecycle); older rows may lack any of them.
@@ -211,9 +213,13 @@ export function readSale(item: unknown, i = 0): Sale | null {
   if (!o) return null;
   const u = obj(o.use);
   const sp = obj(o.split);
-  const master = sp ? num(sp.master) : null;
-  const composition = sp ? num(sp.composition) : null;
-  const artistShare = sp ? num(sp.artist) : null;
+  let split: Split | null = null;
+  if (sp) {
+    for (const k of ["master", "composition", "artist"] as const) {
+      const v = num(sp[k]);
+      if (v !== null && v > 0) split = { ...(split ?? {}), [k]: v };
+    }
+  }
   return {
     sale_id: str(o.sale_id) ?? str(o.licence_id) ?? `rand-${i}`,
     licence_id: str(o.licence_id),
@@ -235,10 +241,8 @@ export function readSale(item: unknown, i = 0): Sale | null {
         }
       : null,
     price: money(o.price),
-    split:
-      master !== null && composition !== null && artistShare !== null
-        ? { master, composition, artist: artistShare }
-        : null,
+    split,
+    split_note: str(o.split_note) ?? (sp ? str(sp.note) : null),
     status: str(o.status),
     refusal_reason: str(o.refusal_reason),
     pending_reason: str(o.pending_reason),
@@ -714,13 +718,13 @@ export function countKinds(sales: Sale[]): Partial<Record<CustomerKind, number>>
 const MOCK_CATALOGUE = {
   songs: [
     { song_id: "demo-01", title: "Demo 1", artist: "Ana Exemplu", rights: "clear", tier: "hit", tempo_bpm: 100,
-      rules: { refused_categories: ["politics"], artist_share: 0.2 } },
+      rules: { refused_categories: ["politics"] } },
     { song_id: "demo-02", title: "Demo 2", artist: "Trupa Demo x Ana Exemplu", rights: "clear", tier: "new_release",
-      tempo_bpm: 124, rules: { refused_categories: ["politics"], artist_share: 0.25 } },
+      tempo_bpm: 124, rules: { refused_categories: ["politics"] } },
     { song_id: "demo-03", title: "Demo 3", artist: "DJ Probă", rights: "to_check", tier: "catalogue", tempo_bpm: 84,
-      rules: { refused_categories: [], artist_share: 0.2 } },
+      rules: { refused_categories: [] } },
     { song_id: "demo-04", title: "Demo 4", artist: "Trupa Demo", rights: "excluded", tier: "catalogue", tempo_bpm: 92,
-      rules: { refused_categories: ["politics", "tobacco"], artist_share: 0.3 } },
+      rules: { refused_categories: ["politics", "tobacco"] } },
   ],
 };
 
@@ -787,11 +791,10 @@ const MOCK_TEMPLATES: MockTemplate[] = [
     customerLine: "Brand validat pentru piesele lui Ana Exemplu: draftul s-a emis fără așteptare." },
 ];
 
-const MOCK_SPLIT: Record<string, Split> = {
-  "demo-01": { master: 0.5, composition: 0.3, artist: 0.2 },
-  "demo-02": { master: 0.45, composition: 0.3, artist: 0.25 },
-  "demo-03": { master: 0.5, composition: 0.3, artist: 0.2 },
-};
+// Two parts, as the engine sends them now, with its note.
+const MOCK_SPLIT: Split = { master: 0.5, composition: 0.5 };
+const MOCK_SPLIT_NOTE =
+  "Artistul este plătit din partea de master, după contractul lui cu casa de discuri. Împărțire exemplu.";
 
 const pad = (n: number, w: number) => String(n).padStart(w, "0");
 
@@ -815,7 +818,8 @@ function mockSale(n: number, at: Date, seed: boolean): Obj {
     artist: song?.artist ?? null,
     use: { platforms: t.platforms, paid: t.paid, territory: t.territory, videos: t.videos, months: 12 },
     price: refused ? null : { amount: t.amount, currency: "EUR", example: true },
-    split: refused ? null : MOCK_SPLIT[t.song] ?? null,
+    split: refused ? null : MOCK_SPLIT,
+    split_note: refused ? null : MOCK_SPLIT_NOTE,
     status: revoked ? "revoked" : t.status,
     refusal_reason: refused ? t.reason ?? null : null,
     pending_reason: t.status === "pending_approval" ? t.reason ?? null : null,

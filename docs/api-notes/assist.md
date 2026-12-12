@@ -1,6 +1,6 @@
 # Assist API: the model proposes, people decide
 
-Four endpoints where the model takes work off the artist, the brand and the label. Router: `api/routes_assist.py`
+Five endpoints where the model takes work off the artist, the brand and the label. Router: `api/routes_assist.py`
 (`router`, no prefix; included by `main.py` as an optional router, reported under `extras.routes_assist` in
 `GET /api/health`). Prompts, the call and the validation: `songbrain/assist.py`. Names below are made-up examples.
 
@@ -68,20 +68,31 @@ The text of the post, ready to copy.
 ```
 
 `category`, `clip_summary` (at most 300 characters) and `words` (at most 200) are optional. The model gets the
-brand's name, kind and what it does (the account), the category label, the song's title and artist, its moods when
-the catalogue has them, and the clip description and the brand's words as quoted data.
+brand's name, kind and what it does (the account), the category label, the song's title, the music's moods (only to
+set the tone; the mood of the lyrics is never sent), and the clip description and the brand's words as quoted data.
+
+The captions speak in the brand's own voice to its followers, as the text of the post, from three angles: an
+invitation, an occasion, a feeling the product brings. The clip description is background, so the model knows what
+is promoted; it is never retold. The song is named in at most one caption, by title only, and never described.
 
 ```json
 {"captions": [
-   {"text": "Prima doză rece a verii, pe ritmul piesei Cola Song.", "hashtags": ["#vara", "#racoritoare"]},
-   {"text": "…", "hashtags": ["#…"]},
+   {"text": "Treceți pe la noi, vara e în pahar.", "hashtags": ["#vara", "#racoritoare"]},
+   {"text": "Pauza de prânz cere ceva rece, pe ritmul piesei Cola Song.", "hashtags": ["#…"]},
    {"text": "…", "hashtags": []}],
  "credit": "Muzică: Ana Exemplu, Cola Song", "written_by": "Claude", "elapsed_s": 5.2}
 ```
 
-- Up to three captions, each at most 160 characters; a caption that mentions a licence, rights or a price, or repeats
-  another, is dropped. Hashtags: `#` then letters, digits or underscore, at most 30 characters, up to 4 per caption
-  (a missing `#` is added). No usable caption: `503` with `reason: "bad_answer"`.
+- Up to three captions, each at most 160 characters. A caption is dropped when it:
+  - mentions a licence, rights or a price;
+  - repeats another;
+  - retells the footage ("cadru", "cameră", "lumină slabă", "iluminat", "imagine", "filmat");
+  - comments on the lyrics or a dark mood ("versuri", "melancolic", "amar", "trist", "sumbru", "întunecat");
+  - speaks badly of the product or the picture ("nu se întâmplă nimic", "plictisitor", "stă pe loc");
+  - names the song (its artist, or its title; a one-word title only when the caption points at it with quotes,
+    "piesa", "melodia" or "muzica") after an earlier caption already did.
+- Hashtags: `#` then letters, digits or underscore, at most 30 characters, up to 4 per caption (a missing `#` is
+  added). No usable caption: `503` with `reason: "bad_answer"`.
 - `credit` is written by the code from the catalogue, never by the model.
 - `404 unknown_account`, `404 unknown_song`, `422` for an unknown category or a text over its limit.
 - Model off: `503` with `credit` too, and the message "Modelul nu răspunde acum. Poți scrie textul postării singur;
@@ -141,3 +152,60 @@ face, or frames the check could not clear, are never sent.
 - `404 unknown_sale`; `409 no_video` when the Sale has no video, or its file is gone ("nu mai există").
 - Model off: `503` (checked before any frame is taken), "Modelul nu răspunde acum. Urmărește montajul din cerere
   înainte să decizi."
+
+## 5. POST /api/assist/edits
+
+Which style edits would make this montage better. The renderer takes a `style` with these keys and values only, and
+nothing else is ever recommended:
+
+| Key | Values | What it changes | Default |
+|---|---|---|---|
+| `pace` | `calm`, `normal`, `fast` | how often the picture cuts | `normal` |
+| `zoom` | `off`, `soft`, `strong` | the punch-in between pieces | `soft` |
+| `look` | `natural`, `warm`, `cool`, `contrast`, `mono` | one colour treatment | `natural` |
+| `title` | `{"text": "..."}` (at most 40 characters) or null | an opening title over the first seconds | none |
+| `format` | `9:16`, `4:5`, `1:1` | the output frame | `9:16` |
+
+```json
+{"clip_path": "clips/c_0e7032f2e2.mp4", "song_id": "cola-song", "account_id": "bauturi_exemplu",
+ "category": "soft_drinks", "target_length_s": 15, "current_style": {"pace": "normal", "look": "natural"},
+ "words": "vara începe cu noi"}
+```
+
+`account_id`, `category`, `target_length_s` (15, 30 or null), `current_style` (missing keys take the default; keys
+the renderer does not know are ignored) and `words` (the customer's own words, at most 200 characters, quoted data)
+are optional. The model gets:
+
+- up to four frames of the clip, through the engine's face guard (`songbrain.explain.clip_inputs`). With a face, or
+  a face check that could not run, no frame is sent and the prompt says only the measurements are known;
+- the clip's measurements the engine already takes (`sync.clipinfo` through the matcher): length, number of shots,
+  movement, brightness, warmth;
+- the song's title, artist, tempo and moods; the brand's name and kind when an account is given; the category
+  label; the target length; the current style.
+
+```json
+{"edits": [
+   {"id": "e1", "label": "Tăieturi mai dese și zoom puternic",
+    "reason": "Tempoul de 124 BPM și cele trei cadre cer tăieturi mai dese.",
+    "style": {"pace": "fast", "zoom": "strong"}},
+   {"id": "e2", "label": "Ton cald", "reason": "Lumina clipului e deja caldă.", "style": {"look": "warm"}}],
+ "frames_used": true, "note": null, "message": null, "written_by": "Claude", "elapsed_s": 6.8}
+```
+
+- `style` holds only the keys that change, one to three, each with a value from the table. A recommendation is
+  dropped when nothing valid is left in its style, when it changes more than three keys, when it equals the current
+  style, when it repeats an earlier one, or when it has no reason. Up to three are kept, ids `e1`, `e2`, `e3`.
+- A title's words must all come from the brand's name (the account), the customer's `words` or the current title;
+  with none of these, no title is kept. A title over 40 characters is dropped.
+- `label` (at most 40 characters) is the model's when it fits and nothing was dropped from its style; else it is
+  written by code from the style (for example "Tăieturi mai dese și zoom puternic"). `reason` at most 140 characters.
+- `frames_used` false and `note` the engine's note (for example "Cadrele clipului nu au fost trimise modelului: în
+  ele apare o față.") when no frame was sent; the model still answers from the measurements and the song.
+- None left: `200` with `edits: []` and `message`: "Modelul nu a găsit o schimbare care să îmbunătățească montajul.
+  Îl poți ajusta oricând de mână, din controalele de stil."
+- Nothing is rendered or applied: the phone applies a chosen `style` with the renderer's own controls.
+- `404 unknown_song`, `404 unknown_account`; `409 no_clip` when `clip_path` is empty, outside `data/clips/` or the
+  file is gone; `422` for an unknown category, a target length other than 15 or 30, a style value the renderer does
+  not take, or `words` over 200 characters.
+- Model off or on its time limit: `503` (checked before any frame is taken), "Modelul nu răspunde acum. Poți ajusta
+  montajul de mână, din controalele de stil."

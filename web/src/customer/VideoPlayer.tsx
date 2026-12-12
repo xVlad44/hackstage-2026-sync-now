@@ -28,6 +28,8 @@ export default function VideoPlayer({
   const [playing, setPlaying] = useState(false)
   const [failed, setFailed] = useState(false)
   const [progress, setProgress] = useState(0)
+  // A montage that is not 9:16 (4:5, 1:1, a landscape clip) is shown whole inside the same box, with bars.
+  const [letterbox, setLetterbox] = useState(false)
   const onTimeRef = useRef(onTime)
 
   useEffect(() => {
@@ -43,6 +45,7 @@ export default function VideoPlayer({
     setPlaying(false)
     setFailed(false)
     setProgress(0)
+    setLetterbox(false)
     onTimeRef.current?.(0, 0)
   }, [src])
 
@@ -89,7 +92,7 @@ export default function VideoPlayer({
   }
 
   return (
-    <div className="player">
+    <div className={letterbox ? 'player is-letterbox' : 'player'}>
       <video
         ref={ref}
         src={src}
@@ -97,6 +100,11 @@ export default function VideoPlayer({
         preload="auto"
         aria-label={ariaLabel ?? `Montaj cu ${title}`}
         onClick={toggle}
+        onLoadedMetadata={(e) => {
+          const v = e.currentTarget
+          const ratio = v.videoWidth > 0 && v.videoHeight > 0 ? v.videoWidth / v.videoHeight : 9 / 16
+          setLetterbox(Math.abs(ratio - 9 / 16) > 0.03)
+        }}
         onPlay={() => setPlaying(true)}
         onPause={(e) => {
           setPlaying(false)

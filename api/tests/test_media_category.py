@@ -765,3 +765,52 @@ def test_the_tool_pins_a_product_changes_its_words_and_clears_it(client, seats, 
     capsys.readouterr()
     assert tool.main(["list"]) == 0 and "product: none" in capsys.readouterr().out
     assert tool.main(["product", "nu exista", "--words", "a"]) == 1
+
+
+# ------------------------------------------------------------- style and nudge_suggestions through the real matcher
+
+DIRECTIONS = ["Mai cald, de seară", "Mai energic, de petrecere"]
+
+
+def test_the_models_directions_come_back_as_nudge_suggestions(client, seats):
+    seats.explainer = FakeExplainer(pick={"ok": True, "model": "claude-fake", "elapsed_s": 0.4, "category": None,
+                                          "directions": DIRECTIONS,
+                                          "picks": [{"song_id": "s-mid", "fit": 0.9, "reason": "Veselă."}]})
+    for body in both(client, {"brief": "cafea", **LIVE}):
+        assert body["picked_by"] == "model" and body["nudge_suggestions"] == DIRECTIONS
+    seats.explainer = FakeExplainer()  # a model that sent none
+    assert client.post("/api/match", json={"brief": "cafea"}).json()["nudge_suggestions"] == []
+
+
+def test_no_nudge_suggestions_for_a_pin_features_or_chosen_songs(client, seats, data):
+    save_pin(data, "Cafenea de cartier", "clips/own.mp4", None, WEAK_COFFEE)
+    seats.explainer = FakeExplainer(pick={"ok": True, "model": "claude-fake", "elapsed_s": 0.4, "category": None,
+                                          "directions": DIRECTIONS,
+                                          "picks": [{"song_id": "s-mid", "fit": 0.9, "reason": "Veselă."}]})
+    pinned = client.post("/api/match", json={"brief": "cafenea de cartier", **LIVE}).json()
+    chosen = client.post("/api/match", json={"brief": "cafea", "song_ids": ["s-warm"]}).json()
+    seats.explainer = None
+    features = client.post("/api/match", json={"brief": "cafea"}).json()
+    seats.explainer = FakeExplainer(pick={"ok": False, "failure": "timeout", "note": "Prea lent.", "picks": [],
+                                          "directions": DIRECTIONS, "elapsed_s": 8.0})
+    failed = client.post("/api/match", json={"brief": "cafea"}).json()
+    assert (pinned["pinned"], chosen["picked_by"], features["picked_by"], failed["picked_by"]) == (
+        True, "customer", "features", "features")
+    assert all(b["nudge_suggestions"] == [] for b in (pinned, chosen, features, failed))
+
+
+def test_a_style_never_touches_the_pin_or_the_chosen_songs(client, seats, data):
+    save_pin(data, "Cafenea de cartier", "clips/own.mp4", None, WEAK_COFFEE)
+    ask = {"brief": "cafenea de cartier", **LIVE, "style": {"pace": "calm", "look": "warm"}}
+    body = client.post("/api/match-and-render", json=ask).json()
+    wait_jobs(client, body)
+    assert body["pinned"] is True and body["style"] == {"pace": "calm", "look": "warm"}  # same pin key
+    seats.explainer = FakeExplainer()
+    plain = client.post("/api/match-and-render", json={"brief": "cafea", "song_ids": ["s-warm"]}).json()
+    edit = client.post("/api/match-and-render", json={"brief": "cafea", "song_ids": ["s-warm"],
+                                                      "style": {"zoom": "strong", "format": "1:1"}}).json()
+    wait_jobs(client, plain)
+    wait_jobs(client, edit)
+    assert edit["candidates"][0]["cut"] == plain["candidates"][0]["cut"]  # the same cut, re-rendered
+    assert edit["style"] == {"zoom": "strong", "format": "1:1"} and edit["picked_by"] == "customer"
+    assert seats.explainer.look_calls == [] and seats.explainer.pick_calls == []

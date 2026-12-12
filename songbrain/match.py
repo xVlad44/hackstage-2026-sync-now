@@ -201,13 +201,31 @@ CATEGORY_WORDS: dict[str, tuple[str, ...]] = {
                 "ruleta", "loterie", "jackpot", "cote", "jocuri de noroc", "joc de noroc", "gambling"),
     "politics": ("politic", "partid", "alegeri", "vot", "votul", "votati", "candidat", "election", "primar",
                  "parlament", "electoral", "vote"),
+    # The categories added on 12 Dec with the groups (api.commerce.labels.CATEGORY_GROUPS). Conservative words only;
+    # a word that also means something else is weak (CATEGORY_WEAK), so alone it asks the customer.
+    "pets": ("animale de companie", "pet shop", "petshop", "pet food", "hrana pentru caini", "hrana pentru pisici",
+             "hrana pentru animale", "veterinar"),
+    # "gaming" and "consol" also stay under tech: "laptopuri de gaming" is tech (two words), "gaming" alone is gaming
+    # (CATEGORY_SPECIFICITY)
+    "gaming": ("jocuri video", "joc video", "video games", "gaming", "gamer", "consol", "playstation", "xbox",
+               "nintendo", "esport"),
+    "education": ("curs", "cursuri", "scoal", "universit", "facultat", "educati"),
+    "real_estate": ("imobiliar", "apartament", "garsonier", "ansamblu rezidential", "real estate"),
+    "supplements": ("supliment", "suplimente", "supliment alimentar", "suplimente alimentare", "vitamin",
+                    "multivitamin", "supplement"),
+    "weight_loss": ("slabit", "slabire", "slabeste", "slabesti", "dieta", "diete", "weight loss"),
+    "adult": ("pentru adulti", "continut pentru adulti", "erotic", "sex shop"),
+    "weapons": ("arme", "armele", "arma", "munitie", "weapon", "firearm"),
+    "religion": ("biseric", "parohi", "religi", "manastir", "church"),
+    "social_causes": ("ong", "ngo", "donati", "campanie sociala", "fundati", "caritabil", "charity", "nonprofit"),
+    "crypto": ("cripto", "crypto", "bitcoin", "ethereum", "blockchain", "trading", "nft"),
 }
 CATEGORY_EXACT = {"cola", "soda", "doza", "shop", "market", "mall", "casa", "home", "living", "mobila", "lampa",
                   "event", "show", "targ", "party", "baton", "medic",
                   "moda", "auto", "car", "cars", "sala", "yoga", "card", "cont", "slot", "food", "meniu", "bebe",
                   "zbor", "primar", "app", "gym", "ruj", "bet", "gin", "vot", "bere", "tech", "cafe", "pariu",
                   "cote", "meal", "dress", "shoes", "phone", "phones", "loan", "toys", "store", "sofa", "vote",
-                  "sweets", "flight"}
+                  "sweets", "flight", "curs", "supliment", "arme", "arma"}
 # Words that name a category only now and then ("o cafea delicioasă", "sala de concert", "pun pariu că", "rețea
 # socială"). One of them alone is a guess the customer is asked to confirm; any other word of the list is sure.
 CATEGORY_WEAK: dict[str, frozenset[str]] = {
@@ -226,12 +244,21 @@ CATEGORY_WEAK: dict[str, frozenset[str]] = {
     "soft_drinks": frozenset({"doza"}),
     "betting": frozenset({"pariu", "slot", "bet", "ruleta", "jackpot", "cote"}),
     "politics": frozenset({"politic", "candidat", "alegeri", "vot", "votul", "votati", "primar", "vote"}),
+    "gaming": frozenset({"consol"}),
+    "education": frozenset({"curs"}),  # "în curs de livrare"
+    "weight_loss": frozenset({"dieta", "diete"}),  # "o dietă echilibrată" in a food brief
+    "adult": frozenset({"pentru adulti"}),  # "cursuri pentru adulți"
+    "weapons": frozenset({"arma"}),  # "arma secretă a bucătăriei"
+    "social_causes": frozenset({"fundati"}),  # "fundația casei"
+    "crypto": frozenset({"trading"}),  # also stocks and forex
 }
 # When the words name two categories: the more specific one first (a restricted one always wins, see
 # detect_by_words); broad ones (food, sport, events, shops) last.
-CATEGORY_SPECIFICITY = ("betting", "tobacco", "alcohol", "politics", "energy_drinks", "soft_drinks", "coffee",
-                        "snacks", "health", "beauty", "fashion", "automotive", "telecom", "tech", "finance", "travel",
-                        "kids", "home", "food", "fitness", "events", "retail", "other")
+CATEGORY_SPECIFICITY = ("betting", "tobacco", "alcohol", "politics", "adult", "weapons", "crypto", "religion",
+                        "social_causes", "energy_drinks", "soft_drinks", "coffee", "snacks", "supplements",
+                        "weight_loss", "health", "beauty", "fashion", "automotive", "gaming", "telecom", "tech",
+                        "finance", "real_estate", "education", "pets", "travel", "kids", "home", "food", "fitness",
+                        "events", "retail", "other")
 
 # How well a song mood answers a wanted mood (wanted -> {song mood: weight}).
 AFFINITY: dict[str, dict[str, float]] = {
@@ -877,10 +904,11 @@ def detect_by_words(brief: str | None) -> dict | None:
     """{"id", "words": [as typed], "sure": bool, "confidence"} for the category the brief's words name; None when
     they name none.
 
-    When the words name several categories, the order is: a restricted one (RESTRICTED_CATEGORIES: betting,
-    alcohol, tobacco, politics) named by a sure word, whatever the counts ("Pariuri sportive", "sala de pariuri",
-    "aplicație de pariuri" are betting, never sport or tech); then any category named by a sure word; then a
-    restricted one named only by weak words (CATEGORY_WEAK: "pun pariu că", "alegeri sănătoase"); then the rest.
+    When the words name several categories, the order is: a restricted one (RESTRICTED_CATEGORIES: the sensitive
+    group, betting, alcohol, tobacco, politics, adult, weapons, religion, social causes, crypto) named by a sure
+    word, whatever the counts ("Pariuri sportive", "sala de pariuri", "aplicație de pariuri" are betting, never
+    sport or tech; "pariuri și jocuri video" is betting, never gaming); then any category named by a sure word;
+    then a restricted one named only by weak words (CATEGORY_WEAK: "pun pariu că", "alegeri sănătoase"); then the rest.
     Within a rank: more words first, then the more specific category (CATEGORY_SPECIFICITY: coffee before food, a
     soft drink before sport).
 
@@ -965,9 +993,11 @@ CONFLICT_CONFIDENCE = 0.6
 # The category used when nothing was sent and nothing could be told: the customer is asked (category_confirm).
 OTHER_CATEGORY = "other"
 MAX_SUGGESTIONS = 3
-# Industries an artist may hold back (the example catalogue's approval and refusal lists): offered as a
-# suggestion only behind the others, unless detected.
-RESTRICTED_CATEGORIES = frozenset({"alcohol", "tobacco", "betting", "politics"})
+# The sensitive group of categories (api.commerce.labels.CATEGORY_GROUPS, "Categorii sensibile"): they win a tie of
+# words, a doubt about them is handed to the customer, and the look at the ad names them. songbrain never imports
+# api, so the set is kept here; api/tests/test_category_groups.py fails when it differs from the sensitive group.
+RESTRICTED_CATEGORIES = frozenset({"alcohol", "tobacco", "betting", "politics", "adult", "weapons", "religion",
+                                   "social_causes", "crypto"})
 
 
 def restricted_categories(entries: list[dict] | None = None) -> set[str]:
@@ -995,7 +1025,7 @@ def restricted_categories(entries: list[dict] | None = None) -> set[str]:
 def suggest_categories(detected: dict | None, texts: list[str | None] | tuple = (),
                        categories: list[dict] | None = None, restricted: set[str] | None = None) -> list[dict]:
     """Up to MAX_SUGGESTIONS [{"id", "label"}] to ask the customer with: restricted categories first (`restricted`,
-    default restricted_categories(): alcohol, tobacco, betting, politics and whatever the catalogue holds back),
+    default restricted_categories(): the sensitive group and whatever the catalogue holds back),
     so a betting or alcohol brand cannot slip through under a lenient category; then the detected category; then
     the other categories the texts' words name (rank_by_words). Within each group the detected one comes first,
     then the order of rank_by_words. With a category list, ids outside it are left out."""
@@ -1243,8 +1273,10 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
           category_confirmed: bool = False, exclude: list[str] | None = None, nudge: str | None = None,
           song_ids: list[str] | None = None, look_hook: Any = None) -> dict:
     """The Match result (CONTRACTS.md shape 4): up to three clear songs, best first, each with a CutSpec, plus
-    "detected_category", "category_used", "category_conflict", "category_confirm" and "more_available" (a song
-    on offer for the category used would remain after this answer).
+    "detected_category", "category_used", "category_conflict", "category_confirm", "more_available" (a song
+    on offer for the category used would remain after this answer) and "nudge_suggestions" (up to three short
+    Romanian directions for other songs, written by the model in the pick's own answer; [] for every answer the
+    model did not pick).
 
     Songs the customer chose: `song_ids` (one to three catalogue ids, clean_song_ids) are the candidates, in that
     order, with no model and no ranking (chosen_candidates); `exclude` and `nudge` are ignored, the clip's
@@ -1310,6 +1342,8 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
                                                       from_clip=from_clip)
         result["more_available"] = more_available([c["song_id"] for c in result["candidates"]],
                                                   result["category_used"], songs=songs)
+        # Directions for other songs come only from a model pick (the same answer); every other answer has none.
+        result.setdefault("nudge_suggestions", [])
         return result
 
     clip_abs = None
@@ -1446,8 +1480,9 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     explain_rec.update(status="done", source="model",
                        songs=[{"song_id": p["song_id"], "fit": round(float(p["fit"]), 2), "reason": p["reason"]}
                               for p in picks])
-    return finish({"candidates": candidates, "explain": explain_rec}, detected, used, conflict,
-                  from_clip=from_look is not None and detected is from_look)
+    suggestions = [d for d in outcome.get("directions") or [] if isinstance(d, str) and d.strip()][:3]
+    return finish({"candidates": candidates, "explain": explain_rec, "nudge_suggestions": suggestions}, detected,
+                  used, conflict, from_clip=from_look is not None and detected is from_look)
 
 
 def candidates_from_picks(picks: list[dict], brief: str | None = None, clip_path: str | None = None,

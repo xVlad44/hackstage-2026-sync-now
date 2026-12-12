@@ -400,7 +400,8 @@ def _pick_once(backend: str, brief: str | None, customer_kind: str, category: st
         text = llm.ask(system, schema, content, timeout=remaining)
     parsed = llm.parse_pick(text, {o["song_id"] for o in offers},
                             category_ids={c["id"] for c in categories or [] if c.get("id")})
-    return {"model": model, "picks": parsed["picks"], "category": None if seen else parsed["category"]}
+    return {"model": model, "picks": parsed["picks"], "category": None if seen else parsed["category"],
+            "directions": parsed.get("directions") or []}
 
 
 def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = None, customer_kind: str = "agency",
@@ -413,8 +414,9 @@ def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = 
     what they want instead. Both go to the model as text (llm.build_user_content).
 
     Hard wall-clock cap: `timeout` or SYNC_NOW_PICK_TIMEOUT (default 8 s). Returns {"ok", "picks", "backend",
-    "model", "category", "note", "failure", "elapsed_s"}; never raises. "failure" is None, "timeout" or "error";
-    on failure "picks" is empty and "note" says why.
+    "model", "category", "directions", "note", "failure", "elapsed_s"}; never raises. "failure" is None, "timeout"
+    or "error"; on failure "picks" and "directions" are empty and "note" says why. "directions" are up to three
+    short Romanian directions for other songs, written in the same answer (llm.parse_directions).
     `seen` is what look() found ({"clip_summary", "product", "ad_needs", "category": text}); it goes to the model as
     text and the reply is the picks only ("category" None). Without it the model also reports the category from
     the brief, out of `categories` ([{"id", "label"}]; see llm.parse_category). `recent`: song ids shown to the
@@ -432,7 +434,7 @@ def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = 
     value, exc = _capped(lambda: _pick_once(backend, brief, customer_kind, category, info, offers, deadline,
                                             recent_ids, categories, seen, declined, nudge), cap, deadline)
     out: dict[str, Any] = {"ok": False, "picks": [], "backend": backend, "model": None, "note": None,
-                           "failure": None, "category": None}
+                           "failure": None, "category": None, "directions": []}
     if exc is None:
         out.update(value, ok=True)
     else:

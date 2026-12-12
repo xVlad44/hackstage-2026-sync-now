@@ -886,7 +886,20 @@
   scrollbar-width: thin;
 }
 
-.ac-lane--mixed .ac-lane-list {
+/* a grouped lane holds a few cards: it grows with the groups that are open instead of scrolling inside */
+.ac-lanes--grouped .ac-lane-list {
+  max-height: none;
+  overflow: visible;
+}
+
+.ac-lanes--grouped .ac-lane--mixed .ac-lane-list {
+  display: flex;
+  flex-direction: column;
+  max-height: none;
+  overflow: visible;
+}
+
+.ac-lanes:not(.ac-lanes--grouped) .ac-lane--mixed .ac-lane-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
   align-items: start;
@@ -1034,6 +1047,110 @@
   color: var(--muted);
 }
 
+/* ---------- a group card: a handle that moves the group, a button that opens its categories in this lane ---------- */
+
+.ac-gcard-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+/* the handle: the whole 44px is the target; the dots are only its sign */
+.ac-gcard-handle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  margin-right: -10px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-card) 0 0 var(--radius-card);
+  background: transparent;
+  color: var(--ink);
+  transition: background-color 0.2s;
+}
+
+.ac-gcard-handle:hover {
+  background: color-mix(in srgb, var(--a) 8%, transparent);
+}
+
+.ac-gcard-handle[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--a) 12%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root .ac-gcard-handle {
+    cursor: grab;
+  }
+}
+
+.ac .ac-gcard-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-left: 8px;
+  align-items: flex-start;
+}
+
+.ac-gcard-main .ac-card-label {
+  overflow-wrap: anywhere;
+}
+
+.ac-gcard-count {
+  flex: none;
+  padding-top: 1px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* a chevron drawn from two borders: down when closed, up when open */
+.ac-chevron {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 5px 2px 0 2px;
+  border-right: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+  transform: rotate(45deg);
+  transition: transform 0.3s var(--ease-out);
+}
+
+.ac-gcard-main[aria-expanded='true'] .ac-chevron {
+  margin-top: 9px;
+  transform: rotate(-135deg);
+}
+
+/* the open group's categories in this lane: indented under their card, on the flat lane (glass stays two deep) */
+.ac-gcard-rows {
+  display: grid;
+  gap: 6px;
+  margin: -2px 0 2px 14px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--line);
+  animation: sn-pop 0.3s var(--spring) backwards;
+}
+
+.ac-gcard-desc {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 0 4px;
+}
+
+.ac-gcard-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.ac-card--row .ac-card-main {
+  font-weight: 500;
+}
+
 /* the grip: two columns of three dots */
 .ac-grip {
   flex: none;
@@ -1054,6 +1171,10 @@
 @media (hover: none) and (pointer: coarse) {
   .ac-grip {
     display: none;
+  }
+
+  .ac-gcard-handle .ac-grip {
+    display: block;
   }
 }
 
@@ -1544,7 +1665,7 @@
     overflow: visible;
   }
 
-  .ac-lane:not(.is-all) .ac-lane-list > li:nth-child(n + 7):not(.is-kept) {
+  .ac-lanes:not(.ac-lanes--grouped) .ac-lane:not(.is-all) .ac-lane-list > li:nth-child(n + 7):not(.is-kept) {
     display: none;
   }
 

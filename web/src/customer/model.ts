@@ -51,6 +51,108 @@ export interface RunSet {
   clipLength?: number | null
   /** What the set is, in words, for "Setul 3 din 3: aceleași piese, 30 s"; null for a set of new songs. */
   note?: string | null
+  /** Songs of this set rendered again with the customer's edits: the first render and the style in force. */
+  edited?: Record<string, { original: RenderedCandidate; style: EditStyle }>
+  /** Directions the model wrote for this clip (`nudge_suggestions`), offered under "Arată alte 3 piese". */
+  nudges?: string[]
+}
+
+// ---- "Editează montajul": the style a montage is rendered with ----
+
+export type Pace = 'calm' | 'normal' | 'fast'
+export type Zoom = 'off' | 'soft' | 'strong'
+export type Look = 'natural' | 'warm' | 'cool' | 'contrast' | 'mono'
+export type Format = '9:16' | '4:5' | '1:1'
+
+export interface EditStyle {
+  pace: Pace
+  zoom: Zoom
+  look: Look
+  format: Format
+  /** A short title at the start; '' for none. */
+  title: string
+}
+
+export const DEFAULT_STYLE: EditStyle = { pace: 'normal', zoom: 'soft', look: 'natural', format: '9:16', title: '' }
+
+export const MAX_TITLE = 40
+
+export const PACES: { value: Pace; label: string; words: string }[] = [
+  { value: 'calm', label: 'Calm', words: 'ritm calm' },
+  { value: 'normal', label: 'Normal', words: 'ritm normal' },
+  { value: 'fast', label: 'Alert', words: 'ritm alert' },
+]
+export const ZOOMS: { value: Zoom; label: string; words: string }[] = [
+  { value: 'off', label: 'Fără', words: 'fără zoom' },
+  { value: 'soft', label: 'Ușor', words: 'zoom ușor' },
+  { value: 'strong', label: 'Puternic', words: 'zoom puternic' },
+]
+export const LOOKS: { value: Look; label: string; words: string }[] = [
+  { value: 'natural', label: 'Naturală', words: 'culoare naturală' },
+  { value: 'warm', label: 'Caldă', words: 'culoare caldă' },
+  { value: 'cool', label: 'Rece', words: 'culoare rece' },
+  { value: 'contrast', label: 'Contrast', words: 'contrast' },
+  { value: 'mono', label: 'Alb-negru', words: 'alb-negru' },
+]
+export const FORMATS: { value: Format; label: string; words: string }[] = [
+  { value: '9:16', label: '9:16 Reels și TikTok', words: 'format 9:16' },
+  { value: '4:5', label: '4:5 Feed', words: 'format 4:5' },
+  { value: '1:1', label: '1:1 Pătrat', words: 'format 1:1' },
+]
+
+/** A style from anything: the known keys with known values over `base`; the rest ignored. */
+export function readStyle(raw: unknown, base: EditStyle = DEFAULT_STYLE): EditStyle {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base
+  const o = raw as Record<string, unknown>
+  const one = <T extends string>(v: unknown, list: { value: T }[], fallback: T): T =>
+    typeof v === 'string' && list.some((x) => x.value === v) ? (v as T) : fallback
+  const title = typeof o.title === 'string' ? o.title.trim().slice(0, MAX_TITLE) : base.title
+  return {
+    pace: one(o.pace, PACES, base.pace),
+    zoom: one(o.zoom, ZOOMS, base.zoom),
+    look: one(o.look, LOOKS, base.look),
+    format: one(o.format, FORMATS, base.format),
+    title,
+  }
+}
+
+/** Only the keys that differ from the default: what `style` sends. */
+export function styleDiff(s: EditStyle): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (s.pace !== DEFAULT_STYLE.pace) out.pace = s.pace
+  if (s.zoom !== DEFAULT_STYLE.zoom) out.zoom = s.zoom
+  if (s.look !== DEFAULT_STYLE.look) out.look = s.look
+  if (s.format !== DEFAULT_STYLE.format) out.format = s.format
+  if (s.title.trim()) out.title = s.title.trim()
+  return out
+}
+
+export function sameStyle(a: EditStyle, b: EditStyle): boolean {
+  return a.pace === b.pace && a.zoom === b.zoom && a.look === b.look && a.format === b.format && a.title.trim() === b.title.trim()
+}
+
+/** "ritm alert, culoare caldă, format 4:5": what differs from the default, in words; '' for none. */
+export function styleWords(s: EditStyle): string {
+  const parts: string[] = []
+  const words = <T extends string>(v: T, list: { value: T; words: string }[]) => list.find((x) => x.value === v)?.words
+  if (s.pace !== DEFAULT_STYLE.pace) parts.push(words(s.pace, PACES) ?? '')
+  if (s.zoom !== DEFAULT_STYLE.zoom) parts.push(words(s.zoom, ZOOMS) ?? '')
+  if (s.look !== DEFAULT_STYLE.look) parts.push(words(s.look, LOOKS) ?? '')
+  if (s.format !== DEFAULT_STYLE.format) parts.push(words(s.format, FORMATS) ?? '')
+  if (s.title.trim()) parts.push(`titlu „${s.title.trim()}”`)
+  return parts.filter(Boolean).join(', ')
+}
+
+/** "Ce ar schimba Claude" for one song: the cards, or why there are none. */
+export interface EditAdvice {
+  state: 'idle' | 'loading' | 'error' | 'done'
+  edits: { id: string; label: string; reason: string | null; style: Record<string, unknown> }[]
+  /** False when the model could not look at the clip's frames; then `note` says what it used. */
+  framesUsed: boolean | null
+  note: string | null
+  writtenBy: string | null
+  /** The server's words: an empty list, or a failure. */
+  message: string | null
 }
 
 /** The "Arată alte 3 piese" action: idle, asking, failed (the set in view stays), or off with its sentence. */
@@ -101,6 +203,8 @@ export interface Run {
   uploadTrimmedTo?: number | null
   /** Several clips: how many the server joined (`parts` on the upload answer); null when it did not say. */
   parts?: number | null
+  /** The clip the renders use, as the match answered it (`clip_path`), for "Ce ar schimba Claude". */
+  clipPath?: string | null
 }
 
 /** A run of several clips (two to six chosen together). */

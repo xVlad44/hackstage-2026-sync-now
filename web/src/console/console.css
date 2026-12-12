@@ -561,13 +561,29 @@
   min-width: 2px;
   border-radius: var(--radius);
 }
+/* one part per line: the labels are long ("Compoziție (editori și autori)") */
 .cn-split__vals {
   display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
+  flex-direction: column;
+  gap: 2px;
   margin-top: 6px;
   font-size: 13px;
   color: var(--muted);
+}
+/* the list's legend with the engine's note under it, once */
+.cn-split-key {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 460px;
+  text-align: right;
+}
+@media (max-width: 860px) {
+  .cn-split-key {
+    align-items: flex-start;
+    text-align: left;
+  }
 }
 .cn-split__vals .cn-num {
   color: var(--ink);
@@ -1028,6 +1044,65 @@
   gap: 8px;
 }
 
+/* "Tocmai acum": the newest request, at the very top. A new one pops in with the page's arrival motion (sn-pop,
+   none under reduced motion). The montage is a small muted preview; only its play button shows. */
+.cn-now {
+  gap: 10px;
+}
+.cn .cn-now__h {
+  font-size: 16px;
+}
+.cn-now__item {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 20px;
+  animation: sn-pop 0.6s var(--spring) backwards;
+}
+.cn-now__item--noclip {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.cn-now__clip .cn-clip {
+  border-radius: var(--radius);
+}
+.cn-now__clip .cn-clip__bar .cn-btn--icon + .cn-btn--icon {
+  display: none;
+}
+.cn-now__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.cn-now__brand {
+  font-size: 18px;
+}
+.cn-now__song,
+.cn-now__outcome {
+  font-size: 15px;
+}
+.cn-now__outcome .cn-status {
+  font-weight: 600;
+}
+.cn-now__none {
+  font-size: 15px;
+  color: var(--muted);
+}
+.cn.cn--stage .cn-now {
+  padding: 12px 18px;
+}
+
+/* a card reached from "Tocmai acum": focus without a ring (programmatic), one flash to find it */
+.cn-card:focus {
+  outline: none;
+}
+/* the arrival pop stays first in the list, so adding or removing the flash never replays it */
+.cn-cards > .cn-card--found {
+  animation:
+    sn-pop 0.6s var(--spring) backwards,
+    sn-flash 1.6s var(--ease-out);
+}
+
 /* what the model prepared (a campaign summary, what the ad shows): a quiet action, then the answer, flat inside
    the card (two glass layers at most) */
 .cn-assist-wrap {
@@ -1319,6 +1394,15 @@
   .cn-decide,
   .cn-decide__btns {
     align-self: stretch;
+  }
+  .cn-now__item {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+  .cn-now__item--noclip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cn-now__go {
+    grid-column: 1 / -1;
   }
   .cn-decide__btns .cn-btn {
     flex: 1 1 auto;

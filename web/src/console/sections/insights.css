@@ -96,6 +96,20 @@
   padding: 4px 8px;
   border-radius: var(--radius);
 }
+/* a category group's name, quiet, above its first bar (only when the server sends groups) */
+.in-group {
+  padding: 12px 8px 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.in-table__group th {
+  padding-top: 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  text-align: left;
+}
+
 .in-row:hover,
 .in-row.is-on {
   background: var(--panel);

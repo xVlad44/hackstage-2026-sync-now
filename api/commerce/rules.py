@@ -5,14 +5,13 @@ brand_blocked, rights (the song's rights are to be checked), rights_approval (bo
 artist's agreement for the category), handoff (a lead for the label's team)."""
 from __future__ import annotations
 
+import math
+
 from . import labels
 
 AUTO, APPROVAL, REFUSED = "auto", "approval", "refused"
 WAITING_RULES = ("approval", "rights", "rights_approval")
 RIGHTS_RULES = ("rights", "rights_approval")
-
-# Master and composition share what the artist does not take, 5 to 3 (0.5 / 0.3 next to an artist share of 0.2).
-MASTER_WEIGHT, COMPOSITION_WEIGHT = 5, 3
 
 REASON_EXCLUDED = "Refuzat: piesa este scoasă din catalog de casa de discuri"
 PENDING_RIGHTS = "Așteaptă verificarea drepturilor piesei de către casa de discuri"
@@ -24,7 +23,7 @@ ACTOR = {"artist": "artist", "label": "casa de discuri"}
 
 
 def _cat(category: str) -> str:
-    return labels.category_label(category).lower()
+    return labels.lower_first(labels.category_label(category))
 
 
 def pending_for_category(category: str) -> str:
@@ -88,8 +87,8 @@ def decide(song: dict, category: str, brand_status: str | None = None, brand_row
     "doar cu acord" without a validated brand; otherwise auto. Every refusal is checked before any wait, so a
     request the rules refuse never lands in the approval queue."""
     mode = (song["rules"].get("categories") or {}).get(category)
-    if mode is None:  # an old-style song view without modes
-        mode = REFUSED if category in song["rules"].get("refused_categories", []) else AUTO
+    if mode is None:  # an old-style song view without modes: the category's starting mode (labels.DEFAULT_MODES)
+        mode = REFUSED if category in song["rules"].get("refused_categories", []) else labels.default_mode(category)
 
     def out(status: str, rule: str, refusal: str | None = None, pending: str | None = None) -> dict:
         return {"status": status, "refusal_reason": refusal, "pending_reason": pending, "rule": rule}
@@ -112,16 +111,23 @@ def decide(song: dict, category: str, brand_status: str | None = None, brand_row
     return out("draft_issued", "auto")
 
 
+def _share(value) -> float | None:
+    """A share from the catalogue: a finite number of 0 or more, else None."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
+
+
 def split(song: dict) -> dict:
-    """Master, composition and artist shares from the rules. They sum to 1."""
-    rules = song["rules"]
-    artist = round(min(max(float(rules.get("artist_share", 0.2)), 0.0), 1.0), 4)
-    rest = 1.0 - artist
-    if "master_share" in rules and "composition_share" in rules:
-        m, c = float(rules["master_share"]), float(rules["composition_share"])
-        total = (m + c) or 1.0
-        master = round(rest * m / total, 4)
-    else:
-        master = round(rest * MASTER_WEIGHT / (MASTER_WEIGHT + COMPOSITION_WEIGHT), 4)
-    composition = round(1.0 - artist - master, 4)
-    return {"master": master, "composition": composition, "artist": artist}
+    """The sync fee's two sides: {"master": m, "composition": c}, summing to 1. From the song's `master_share` and
+    `composition_share` when both are there (in proportion), else half and half, as a sync fee is usually split
+    between the recording and the publishing side. The artist is not a third slice: the label pays the artist out
+    of the master side under the recording contract (labels.SPLIT_NOTE). A song's `artist_share` is ignored here."""
+    rules = song.get("rules") or {}
+    m, c = _share(rules.get("master_share")), _share(rules.get("composition_share"))
+    if m is None or c is None or m + c <= 0:
+        m, c = 1.0, 1.0
+    master = round(m / (m + c), 4)
+    return {"master": master, "composition": round(1.0 - master, 4)}

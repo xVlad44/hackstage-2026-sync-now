@@ -116,7 +116,7 @@ def test_starting_modes_from_catalogue(client):
     assert body["modes"] == [{"id": "auto", "label": "Automat"}, {"id": "approval", "label": "Doar cu acord"},
                              {"id": "refused", "label": "Niciodată"}]
     cats = {c["id"]: c["label"] for c in body["categories"]}
-    assert cats["alcohol"] == "Alcool" and cats["coffee"] == "Cafea" and len(cats) == 23
+    assert cats["alcohol"] == "Alcool" and cats["coffee"] == "Cafea" and len(cats) == 34
     assert cats["soft_drinks"] == "Băuturi răcoritoare" and cats["other"] == "Altele"
     assert body["brands"] == []
     songs = {s["song_id"]: s for s in body["songs"]}
@@ -124,28 +124,37 @@ def test_starting_modes_from_catalogue(client):
     hit = songs["t-hit"]
     assert hit["title"] == "Piesa de test 0" and hit["artist"] == "Șerban Probă" and hit["rights"] == "clear"
     assert set(hit["categories"]) == set(cats)
-    assert {c for c, m in hit["categories"].items() if m == "approval"} == {"betting", "tobacco", "alcohol"}
-    assert {c for c, m in hit["categories"].items() if m == "refused"} == {"politics"}
+    # the catalogue's lists, plus the categories added on 12 Dec that start otherwise (labels.DEFAULT_MODES)
+    assert {c for c, m in hit["categories"].items() if m == "approval"} == {
+        "betting", "tobacco", "alcohol", "religion", "social_causes", "crypto", "supplements", "weight_loss"}
+    assert {c for c, m in hit["categories"].items() if m == "refused"} == {"politics", "adult", "weapons"}
     assert hit["categories"]["finance"] == "auto" and hit["categories"]["coffee"] == "auto"
     new = ("soft_drinks", "snacks", "retail", "home", "health", "events", "other")
     assert all(hit["categories"][c] == "auto" for c in new)  # added categories start automatic
     both = songs["t-cat-clear"]["categories"]
     assert both["betting"] == "refused" and both["alcohol"] == "approval" and both["tobacco"] == "auto"
-    assert set(songs["t-out"]["categories"].values()) == {"auto"}
+    # no lists: every category automatic, except the ones added on 12 Dec that start otherwise (labels.DEFAULT_MODES)
+    out_modes = songs["t-out"]["categories"]
+    assert {c for c, m in out_modes.items() if m == "refused"} == {"adult", "weapons"}
+    assert {c for c, m in out_modes.items() if m == "approval"} == {"religion", "social_causes", "crypto",
+                                                                  "supplements", "weight_loss"}
     assert songs["t-cat"]["rights"] == "to_check"
 
 
 def test_catalogue_carries_modes_and_derived_refusals(client):
     cat = {s["song_id"]: s for s in client.get("/api/catalogue").json()["songs"]}
-    assert cat["t-hit"]["rules"]["refused_categories"] == ["politics"]
-    assert cat["t-hit"]["rules"]["approval_categories"] == ["alcohol", "tobacco", "betting"]  # labels' order
+    assert cat["t-hit"]["rules"]["refused_categories"] == ["politics", "adult", "weapons"]
+    assert cat["t-hit"]["rules"]["approval_categories"] == ["supplements", "weight_loss", "alcohol", "tobacco",
+                                                            "betting", "religion", "social_causes",
+                                                            "crypto"]  # labels' order
     assert cat["t-hit"]["rules"]["categories"]["alcohol"] == "approval"
     assert cat["t-hit"]["price"] == {"base": 168, "currency": "EUR", "source": "grid"}
     client.put("/api/rules/t-hit", json={"categories": {"alcohol": "refused", "betting": "auto"}})
     rules = {s["song_id"]: s for s in client.get("/api/catalogue").json()["songs"]}["t-hit"]["rules"]
-    assert rules["refused_categories"] == ["politics", "alcohol"]
-    assert rules["refused_labels"] == ["Politică", "Alcool"]
-    assert rules["approval_categories"] == ["tobacco"]
+    assert rules["refused_categories"] == ["politics", "alcohol", "adult", "weapons"]
+    assert rules["refused_labels"] == ["Politică", "Alcool", "Conținut pentru adulți", "Arme"]
+    assert rules["approval_categories"] == ["supplements", "weight_loss", "tobacco", "religion", "social_causes",
+                                            "crypto"]
     assert rules["categories"]["betting"] == "auto"
 
 
@@ -185,8 +194,8 @@ def test_put_rules_for_all_and_by_artist(client):
 def test_rules_validation(client):
     r = client.put("/api/rules/nope", json={"categories": {"coffee": "auto"}})
     assert r.status_code == 404
-    r = client.put("/api/rules/t-new", json={"categories": {"weapons": "auto"}})
-    assert r.status_code == 422 and "Categorie necunoscută: weapons" in r.json()["detail"]["message"]
+    r = client.put("/api/rules/t-new", json={"categories": {"fireworks": "auto"}})
+    assert r.status_code == 422 and "Categorie necunoscută: fireworks" in r.json()["detail"]["message"]
     r = client.put("/api/rules/t-new", json={"categories": {"coffee": "maybe"}})
     assert r.status_code == 422 and "maybe" in r.json()["detail"]["message"]
     r = client.put("/api/rules", json={"categories": {"coffee": "auto", "alcohol": "sometimes"}})
@@ -408,7 +417,8 @@ def test_approve_issues_next_licence_id(client):
     html = client.get("/licence/SN-2026-0003").text
     assert "după acordul dat de casa de discuri în numele artistului" in html
     assert "după acordul artistului" not in html and "Reguli exemplu pentru demo" in html
-    assert "Doar cu acordul artistului: alcool, tutun și vape, pariuri și jocuri de noroc." in html
+    assert ("Doar cu acordul artistului: suplimente alimentare, slăbit și diete, alcool, tutun și vape, pariuri și "
+            "jocuri de noroc, religie, cauze sociale și ONG-uri, criptomonede și investiții.") in html
     for word in FORBIDDEN:
         assert word not in html.lower()
     c = sale(client, category="tech")

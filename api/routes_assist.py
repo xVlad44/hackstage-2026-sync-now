@@ -5,6 +5,7 @@
     POST /api/assist/caption               the post's text for the brand, ready to copy
     POST /api/assist/lead-brief/{sale_id}  a summary of a big campaign for the partnerships team
     POST /api/assist/screen/{sale_id}      what the ad visibly shows, for the person who decides
+    POST /api/assist/edits                 up to three style edits the renderer can apply to a montage
 
 This module gathers the facts from the commerce half (catalogue, rules, accounts, sales, pricing) and hands them to
 songbrain.assist, which owns the prompts, the one model call and the validation. Nothing here saves, sends or applies
@@ -184,13 +185,12 @@ def assist_caption(body: CaptionIn) -> dict:
              "brand_about": account.get("about"),
              "category_label": labels.category_label(category) if category else None,
              "title": song.get("title"), "artist": song.get("artist"),
-             "moods": list(song.get("moods") or tags.get("moods") or []),
-             "lyric_mood": list(tags.get("lyric_mood") or [])}
+             "moods": list(song.get("moods") or tags.get("moods") or [])}  # never the lyrics' mood
     prompt = assist.caption_prompt(facts, clip_summary or None, words or None)
     try:
         answer = assist.ask(assist.CAPTION_SYSTEM, assist.CAPTION_JSON_RULE, assist.CAPTION_SCHEMA,
                             assist.content_text(prompt))
-        captions = assist.parse_captions(answer["text"])
+        captions = assist.parse_captions(answer["text"], {"title": song.get("title"), "artist": song.get("artist")})
     except assist.AssistUnavailable as exc:
         raise _unavailable(exc, INSTEAD_CAPTION.format(credit=credit), credit=credit) from None
     return _done(started, {"captions": captions, "credit": credit})
@@ -374,3 +374,106 @@ def assist_screen(sale_id: str) -> dict:
         raise _unavailable(exc, INSTEAD_SCREEN) from None
     return _done(started, {"checked": True, "note": None, **seen, "declared_category": declared,
                            "warning": assist.screen_warning(seen["seen_categories"], declared)})
+
+
+# -------------------------------------------------------------------------------------------------- 5. the edits
+
+INSTEAD_EDITS = "Poți ajusta montajul de mână, din controalele de stil."
+EDITS_NONE = ("Modelul nu a găsit o schimbare care să îmbunătățească montajul. Îl poți ajusta oricând de mână, din "
+              "controalele de stil.")
+CLIP_FOLDER = "clips"
+
+
+class EditsIn(BaseModel):
+    clip_path: Any = None
+    song_id: Any = None
+    account_id: Any = None
+    category: Any = None
+    target_length_s: Any = None
+    current_style: Any = None
+    words: Any = None  # the customer's own words: a title may use them (optional, at most 200 characters)
+
+
+def clip_file(raw: Any) -> tuple[str | None, str]:
+    """(the clip's path relative to data/, "") when it is a file under data/clips; else (None, why) with why "none",
+    "outside" or "missing". The path comes from the phone and is never followed outside data/clips."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None, "none"
+    base = data_dir().resolve()
+    target = (base / raw.strip()).resolve()
+    if not target.is_relative_to(base):
+        return None, "outside"
+    rel = target.relative_to(base)
+    if len(rel.parts) < 2 or rel.parts[0] != CLIP_FOLDER:
+        return None, "outside"
+    if not target.is_file():
+        return None, "missing"
+    return rel.as_posix(), ""
+
+
+def _target_length(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value not in assist.TARGET_LENGTHS:
+        raise Fail(422, "bad_request", "Lungimea montajului poate fi 15 sau 30 de secunde, sau nesetată.")
+    return int(value)
+
+
+@router.post("/api/assist/edits")
+@answers
+def assist_edits(body: EditsIn) -> dict:
+    """Up to three style edits (pace, zoom, look, title, format) that would make the montage better. Frames go
+    through the engine's face guard; without frames the model gets the clip's measurements only. Nothing is
+    rendered or applied: the phone applies a chosen edit with the renderer's own controls."""
+    started = time.monotonic()
+    song_id = _text_field(body.song_id, 128, "Piesa nu este în catalog.", required="Alege piesa.")
+    account_id = _text_field(body.account_id, 64, "Contul nu există.") or None
+    category = _text_field(body.category, 64, "Categorie necunoscută.") or None
+    words = _text_field(body.words, assist.EDITS_WORDS_MAX,
+                        f"Cuvintele tale au cel mult {assist.EDITS_WORDS_MAX} de caractere. Scurtează-le.")
+    target = _target_length(body.target_length_s)
+    try:
+        current = assist.check_style(body.current_style)
+    except assist.StyleError as err:
+        raise Fail(422, "bad_request", str(err)) from None
+    if category is not None and category not in labels.CATEGORIES:
+        raise Fail(422, "bad_request", f"Categorie necunoscută: {_short(category)}.")
+    song = get_song(song_id)
+    if song is None:
+        raise Fail(404, "unknown_song", f"Piesa {_short(song_id)} nu este în catalog.")
+    account = None
+    if account_id is not None:
+        account = find_account(account_id)
+        if account is None:
+            raise Fail(404, "unknown_account", f"Contul „{_short(account_id)}” nu există. Alege un cont din listă.")
+    rel, why = clip_file(body.clip_path)
+    if rel is None:
+        message = {"none": "Alege clipul montajului.",
+                   "missing": "Clipul nu mai există pe acest laptop. Încarcă-l din nou."}.get(
+            why, "Clipul trebuie să fie unul încărcat în aplicație.")
+        raise Fail(409, "no_clip", message)
+    if assist.backend() is None:
+        raise _unavailable(assist.AssistUnavailable("off"), INSTEAD_EDITS)
+    try:
+        from songbrain.explain import clip_inputs  # the engine's measurements, frames and face guard
+        measured, frames, note = clip_inputs(rel)
+    except Exception:  # noqa: BLE001 - nothing could be read from the clip: nothing is sent
+        raise _unavailable(assist.AssistUnavailable("error"), INSTEAD_EDITS) from None
+    current_title = (current.get("title") or {}).get("text")
+    allowed = assist.title_words(account["name"] if account else None, words, current_title)
+    facts = {"clip": measured, "target_length_s": target, "title": song.get("title"), "artist": song.get("artist"),
+             "tempo_bpm": song.get("tempo_bpm"),
+             "moods": list(song.get("moods") or (song.get("tags") or {}).get("moods") or []),
+             "brand": account["name"] if account else None,
+             "brand_kind": (account.get("kind_label") or labels.kind_label(account["customer_kind"])) if account
+             else None,
+             "category_label": labels.category_label(category) if category else None,
+             "current_style": current, "words": words or None, "title_allowed": bool(allowed)}
+    try:
+        answer = assist.ask(assist.EDITS_SYSTEM, assist.EDITS_JSON_RULE, assist.EDITS_SCHEMA,
+                            assist.edits_content(frames, facts))
+        edits = assist.parse_edits(answer["text"], current, allowed)
+    except assist.AssistUnavailable as exc:
+        raise _unavailable(exc, INSTEAD_EDITS) from None
+    return _done(started, {"edits": edits, "frames_used": bool(frames), "note": None if frames else note,
+                           "message": None if edits else EDITS_NONE})

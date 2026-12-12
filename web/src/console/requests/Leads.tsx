@@ -75,7 +75,7 @@ function LeadCard({ sale, songs, assist }: { sale: Sale; songs: Map<string, Cata
   const credit = songArtist(sale, songs);
   const use = describeUse(sale);
   return (
-    <li className="cn-card">
+    <li id={`cn-card-${sale.sale_id}`} tabIndex={-1} className="cn-card">
       <ClipPlayer src={clipUrl(sale)} title={`${brand}, ${title}`} autoPlay={false} />
       <div className="cn-card__body">
         <div>

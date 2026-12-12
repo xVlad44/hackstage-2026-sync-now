@@ -4,14 +4,18 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
 
-from api.commerce import insights
+from api.commerce import insights, labels
 
 router = APIRouter(tags=["insights"])
 
 
 @router.get("/api/insights/demand")
 def demand(include_seed: bool = Query(False)) -> dict:
-    return insights.demand(include_seed=include_seed)
+    """Requests by category; each row also names its category's group ("group", null for `other` or an old id)."""
+    out = insights.demand(include_seed=include_seed)
+    for row in out.get("categories") or []:
+        row["group"] = labels.category_group(row.get("id"))
+    return out
 
 
 @router.get("/api/insights/today")

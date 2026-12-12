@@ -120,7 +120,7 @@ def test_demand_by_industry_sorted_and_seed_left_out(client):
     assert [c["id"] for c in cats] == ["coffee", "fashion", "betting"]  # by total; ties in the form's order
     coffee = cats[0]
     assert coffee == {"id": "coffee", "label": "Cafea", "issued": 1, "waiting": 1, "refused": 1, "revoked": 0,
-                      "lead": 0, "total": 3}
+                      "lead": 0, "total": 3, "group": "food_drink"}
     assert cats[1]["label"] == "Modă" and cats[1]["lead"] == 1 and cats[1]["issued"] == 1
     assert cats[2]["revoked"] == 1
     assert body["totals"] == {"issued": 2, "waiting": 1, "refused": 1, "revoked": 1, "lead": 1, "total": 6}

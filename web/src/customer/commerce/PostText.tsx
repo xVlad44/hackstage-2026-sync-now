@@ -74,7 +74,8 @@ export default function PostText({ request }: { request: CaptionRequest }) {
       window.requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>('.cm-post-option')?.focus())
     } catch (e) {
       if (ac.signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) return
-      if (e instanceof ApiError && e.status === 404) {
+      // An older server has no such route (a 404 with no error code); a 404 that names its error is a real answer.
+      if (e instanceof ApiError && e.status === 404 && e.code === null) {
         setState({ kind: 'gone' })
         return
       }

@@ -7,13 +7,18 @@
 // every series is named in the legend, the tooltip and the table.
 // The bars are a picture for the eye (aria-hidden); the table below carries every number for screen readers
 // and print, and a button shows it on screen.
+// With category groups (GET /api/options -> category_groups) the bars follow the engine's order, group by group,
+// with the group's name as quiet text above its first bar, and one line says how many categories had no request.
+// Without groups (an older server) the bars stay largest first, as before. ?mock=1 shows example rows.
 
 import { useMemo, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
+import { isMock } from '../../api'
 import type { SectionProps } from './types'
-import { fetchDemand } from './insightsApi'
+import { fetchDemand, readDemand } from './insightsApi'
 import type { DemandCounts, DemandRow } from './insightsApi'
 import { InState, RetryButton, StaleLine, WholeLabelNote, usePoll } from './insightsShared'
+import { useCategoryGroups } from './rulesApi'
 import { fmtInt, plural } from '../words'
 import './insights.css'
 
@@ -30,6 +35,24 @@ const LEGEND: { key: PartKey; name: string }[] = [
   { key: 'refused', name: 'Refuzat' },
   { key: 'other', name: 'Altele: campanii mari sau draft retras' },
 ]
+
+// Example rows for ?mock=1 (the mock's categories, fictional counts).
+const MOCK_DEMAND = {
+  categories: [
+    { id: 'coffee', label: 'Cafea', issued: 5, lead: 1, total: 6 },
+    { id: 'soft_drinks', label: 'Băuturi răcoritoare', issued: 3, total: 3 },
+    { id: 'snacks', label: 'Dulciuri și snacks', issued: 1, waiting: 1, total: 2 },
+    { id: 'fashion', label: 'Modă', issued: 2, revoked: 1, total: 3 },
+    { id: 'tech', label: 'Tehnologie', lead: 1, total: 1 },
+    { id: 'events', label: 'Evenimente și festivaluri', issued: 2, waiting: 1, total: 3 },
+    { id: 'betting', label: 'Pariuri și jocuri de noroc', issued: 2, waiting: 2, refused: 2, total: 6 },
+    { id: 'politics', label: 'Politică', refused: 2, total: 2 },
+    { id: 'alcohol', label: 'Alcool', waiting: 1, total: 1 },
+    { id: 'crypto', label: 'Criptomonede și investiții', refused: 1, total: 1 },
+    { id: 'other', label: 'Altele', issued: 1, total: 1 },
+  ],
+  note: 'Cereri la masa noastră, nu cererea din piață. Date de exemplu.',
+}
 
 const cereri = (n: number) => `${fmtInt(n)} ${plural(n, 'cerere', 'cereri', 'de cereri')}`
 
@@ -73,8 +96,50 @@ interface Tip {
 
 export default function DemandSection({ artist }: SectionProps) {
   const poll = usePoll(fetchDemand, POLL_MS)
-  const data = poll.data
-  const rows = useMemo(() => data?.rows ?? [], [data])
+  const [mock] = useState(isMock)
+  const mockData = useMemo(() => (mock ? readDemand(MOCK_DEMAND) : null), [mock])
+  const data = mock ? mockData : poll.data
+  const groupInfo = useCategoryGroups(mock)
+  const byGroup = useMemo(() => {
+    if (!groupInfo) return null
+    const m = new Map<string, { gi: number; ci: number; gid: string; label: string }>()
+    groupInfo.groups.forEach((g, gi) =>
+      g.categoryIds.forEach((id, ci) => {
+        if (!m.has(id)) m.set(id, { gi, ci, gid: g.id, label: g.label })
+      }),
+    )
+    return m
+  }, [groupInfo])
+  // With groups: the engine's order, group by group; a category in no group ("Altele") comes last.
+  const rows = useMemo(() => {
+    const list = data?.rows ?? []
+    if (!byGroup) return list
+    const at = (r: DemandRow, i: number) => {
+      const p = byGroup.get(r.id)
+      return p ? p.gi * 1000 + p.ci : 1_000_000 + i
+    }
+    return list
+      .map((r, i) => ({ r, k: at(r, i) }))
+      .sort((a, b) => a.k - b.k)
+      .map((x) => x.r)
+  }, [data, byGroup])
+  // The group whose first bar this row is: its name goes above it.
+  const groupStart = useMemo(() => {
+    const out = new Map<string, { gid: string; label: string }>()
+    if (!byGroup) return out
+    let last: string | null = null
+    for (const r of rows) {
+      const g = byGroup.get(r.id)
+      const gid = g?.gid ?? null
+      if (g && gid !== last) out.set(r.id, { gid: g.gid, label: g.label })
+      last = gid
+    }
+    return out
+  }, [rows, byGroup])
+  const totalCategories = groupInfo
+    ? groupInfo.categories.length || new Set(groupInfo.groups.flatMap((g) => g.categoryIds)).size
+    : 0
+  const without = Math.max(0, totalCategories - rows.length)
   const [showTable, setShowTable] = useState(false)
   const [tip, setTip] = useState<Tip | null>(null)
   const chartRef = useRef<HTMLDivElement>(null)
@@ -94,7 +159,7 @@ export default function DemandSection({ artist }: SectionProps) {
   const max = rows.reduce((m, r) => Math.max(m, r.total), 0)
 
   const totals = data?.totals ?? null
-  const period = `De la început, ${data?.includeSeed ? 'cu' : 'fără'} cererile de exemplu`
+  const period = mock ? 'Date de exemplu, nu de la server' : `De la început, ${data?.includeSeed ? 'cu' : 'fără'} cererile de exemplu`
   const showOther = totals ? otherOf(totals) > 0 : false
   const showUnknown = rows.some((r) => unknownOf(r) > 0)
   const legend = LEGEND.filter((p) => p.key !== 'other' || showOther)
@@ -157,7 +222,7 @@ export default function DemandSection({ artist }: SectionProps) {
         </InState>
       )}
 
-      {(poll.status === 'mock' || (data && rows.length === 0)) && (
+      {data && rows.length === 0 && (
         <InState>
           <p className="in-state__main">Nicio cerere încă.</p>
           <p>Fiecare cerere apare aici, pe categoria clientului, în câteva secunde.</p>
@@ -176,10 +241,15 @@ export default function DemandSection({ artist }: SectionProps) {
             }}
           >
             <ul className="in-rows" aria-hidden="true">
+              {[...groupStart].map(([rowId, g]) => (
+                <li key={`g-${g.gid}`} className="in-group" style={{ order: 2 * (rank.get(rowId) ?? 0) }}>
+                  {g.label}
+                </li>
+              ))}
               {domRows.map((r, i) => {
                 const len = Math.max(r.total, r.issued + r.waiting + r.refused + otherOf(r))
                 const style = {
-                  order: rank.get(r.id) ?? i,
+                  order: 2 * (rank.get(r.id) ?? i) + 1,
                   '--in-share': max > 0 ? len / max : 0,
                   '--in-delay': `${Math.min(i, 6) * 60}ms`,
                 } as CSSProperties
@@ -232,6 +302,13 @@ export default function DemandSection({ artist }: SectionProps) {
             )}
           </div>
 
+          {groupInfo && without > 0 && (
+            <p className="in-note">
+              {fmtInt(without)} din {fmtInt(totalCategories)} {plural(totalCategories, 'categorie', 'categorii', 'de categorii')}{' '}
+              {without === 1 ? 'nu are' : 'nu au'} nicio cerere încă.
+            </p>
+          )}
+
           <div className="in-foot">
             <p className="in-note">{data.note ?? NOTE}</p>
             <button
@@ -265,7 +342,16 @@ export default function DemandSection({ artist }: SectionProps) {
               <tbody>
                 {[...rows.map((r) => ({ key: r.id, label: r.label, c: r as DemandCounts, sum: false })),
                   ...(totals ? [{ key: '__all', label: 'Toate categoriile', c: totals, sum: true }] : []),
-                ].map((r) => (
+                ].flatMap((r) => [
+                  ...(groupStart.has(r.key)
+                    ? [
+                        <tr key={`g-${r.key}`} className="in-table__group">
+                          <th scope="colgroup" colSpan={showUnknown ? 8 : 7}>
+                            {groupStart.get(r.key)?.label}
+                          </th>
+                        </tr>,
+                      ]
+                    : []),
                   <tr key={r.key} className={r.sum ? 'in-table__sum' : undefined}>
                     <td data-label="Categorie">{r.sum ? <span className="cn-strong">{r.label}</span> : r.label}</td>
                     <td data-label="Drafturi emise" className="cn-r"><span className="cn-num">{fmtInt(r.c.issued)}</span></td>
@@ -277,8 +363,8 @@ export default function DemandSection({ artist }: SectionProps) {
                       <td data-label="Altă stare" className="cn-r"><span className="cn-num">{fmtInt(unknownOf(r.c))}</span></td>
                     )}
                     <td data-label="Total cereri" className="cn-r"><span className="cn-num cn-strong">{fmtInt(r.c.total)}</span></td>
-                  </tr>
-                ))}
+                  </tr>,
+                ])}
               </tbody>
             </table>
           </div>

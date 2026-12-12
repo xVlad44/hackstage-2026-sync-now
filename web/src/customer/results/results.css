@@ -426,3 +426,104 @@
 .rs-length {
   padding-top: var(--space);
 }
+
+/* ---------- the list of every category: search, quiet group headings, the ungrouped ones last ---------- */
+
+.rs-catpick {
+  display: grid;
+  gap: calc(var(--space) * 2);
+}
+
+/* the search stays put; only the options scroll, inside themselves, so the video above stays in view */
+.rs-catpick-scroll {
+  position: relative;
+  display: grid;
+  gap: calc(var(--space) * 3);
+  max-height: min(32dvh, 240px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+
+.rs-catpick-group {
+  display: grid;
+  gap: calc(var(--space) * 1.5);
+}
+
+.rs-catpick-head {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.rs-catpick-search .input {
+  min-height: var(--touch);
+}
+
+/* the panels around the list no longer scroll themselves: the options do */
+:root .rs-cat-list.rs-cat-panel,
+.rs-ask .rs-cat-list {
+  max-height: none;
+  overflow: visible;
+}
+
+/* ---------- "Editează montajul": one glass panel (chips and fields inside), under the songs ---------- */
+
+:root .panel.rs-edit {
+  display: grid;
+  gap: calc(var(--space) * 4);
+}
+
+.rs-advice {
+  display: grid;
+  gap: calc(var(--space) * 2.5);
+}
+
+.rs-advice-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: calc(var(--space) * 2);
+}
+
+/* a recommendation: a plain bordered row inside the panel (no second glass layer) */
+.rs-advice-card {
+  display: grid;
+  gap: calc(var(--space) * 1.5);
+  padding: calc(var(--space) * 3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.rs-advice-card p {
+  margin: 0;
+}
+
+.rs-advice-label {
+  font-weight: 600;
+}
+
+.btn.rs-advice-apply {
+  justify-self: start;
+  width: auto;
+  min-height: var(--touch);
+}
+
+/* under the video: what is applied, and the way back to the first render */
+.rs-edited {
+  display: grid;
+  justify-items: center;
+  gap: 0;
+}
+
+.btn.rs-revert {
+  width: auto;
+  min-height: var(--touch);
+  padding: 0 calc(var(--space) * 2);
+}
+
+/* "Sau spune direcția": the model's directions for this clip, under "Arată alte 3 piese" */
+.rs-nudges .chip {
+  text-align: left;
+}

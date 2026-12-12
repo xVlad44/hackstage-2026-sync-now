@@ -115,7 +115,22 @@ none). The result says who picked: `"picked_by": "model" | "features" | "pin"` a
 sent, with confidence 0.6 or more, the songs are picked for the detected category, `category_used` is the
 detected one, and the result carries `"category_conflict": {"sent": "coffee", "detected": "soft_drinks"}` (null in
 every other case). With a brief only, the sent category wins. There are 23 categories since 12 Dec 14:00
-(`GET /api/options`): soft drinks, snacks, retail, home, health, events and "other" were added.
+(`GET /api/options`): soft drinks, snacks, retail, home, health, events and "other" were added; 34 since the
+evening of 12 Dec, in groups (next paragraph).
+
+**Category groups (`GET /api/options`).** The categories are grouped the way ad platforms and music licensors
+group advertisers; the one source is `api/commerce/labels.py` (`CATEGORIES`, `CATEGORY_GROUPS`). Every entry of
+`categories` is `{"id", "label", "group", "sensitive"}` (`group` is a group id, null for `other`; `sensitive` is true
+only in the sensitive group), group by group in the order below, `other` last. The response also carries
+`"category_groups": [{"id", "label", "sensitive", "description", "categories": [ids]}]` in this order (no entry for
+`other`; `description` is null except for the sensitive group): `food_drink` (coffee, food, snacks, soft_drinks,
+energy_drinks), `style` (fashion, beauty, fitness), `home_shopping` (retail, home, kids, pets), `tech_services`
+(tech, telecom, finance, gaming, education, real_estate), `travel_auto_events` (automotive, travel, events),
+`health` (health, supplements, weight_loss), `sensitive` (alcohol, tobacco, betting, politics, adult, weapons,
+religion, social_causes, crypto). Existing ids and labels did not change. `GET /api/rules` `categories` rows and
+`GET /api/insights/demand` rows also carry `group`. The engine's restricted set (`songbrain.match.
+RESTRICTED_CATEGORIES`: word tie-breaks, the question to the customer, the look at the ad) is the sensitive group;
+`api/tests/test_category_groups.py` fails when the two differ.
 
 **Pins.** A rehearsed scenario can be pinned (`tools/demo_pin.py`, `docs/demo-pins.md`): the same brief, the
 same clip bytes and the same category sent then replay the saved songs, scores and reasons without a model call,
@@ -164,12 +179,24 @@ does not reorder the songs. Which way the model is reached is set by `SYNC_NOW_L
   "song_id": "demo-01",
   "use": {"platforms": ["tiktok", "instagram"], "paid": false, "territory": "RO", "videos": 1, "months": 12},
   "price": {"amount": 149, "currency": "EUR", "example": true},
-  "split": {"master": 0.5, "composition": 0.3, "artist": 0.2},
+  "split": {"master": 0.5, "composition": 0.5},
+  "split_note": "Artistul este plătit din partea de master, după contractul lui cu casa de discuri. Împărțire exemplu.",
   "status": "draft_issued",
   "refusal_reason": null,
   "video_path": "renders/r_001.mp4"
 }
 ```
+
+**The split (since the evening of 12 Dec).** A sync fee is split between the two sides of the song, not three ways:
+`split` is `{"master": m, "composition": c}`, summing to 1 (`rules.split`): from the song's `master_share` and
+`composition_share` when the catalogue has both, else 0.5 and 0.5. The artist is not a third slice; the label pays
+the artist out of the master side under the recording contract. A song's `artist_share` is still read without
+failing and is ignored by the split. Labels (`labels.SPLIT_PARTS`): "Master (casa de discuri)", "Compoziție (editori
+și autori)". Every split the API gives (`POST /api/quote`, which now also returns `split`; every Sale; `GET
+/api/summary` `split_amounts`) has `split_note` beside it, the constant sentence above; the licence page prints it
+under the split. Sales saved earlier keep their three-part split (`artist` included, shown as "Artist" with "Cota
+artistului"); `split_amounts` sums whatever parts occur, in the order master, composition, artist, leaving out a
+part that is zero or absent, so old and new sales still add up to the example total.
 
 `customer_kind` is `local_brand`, `festival_sponsor`, `creator_brand_deal` or `agency`. `status` is `draft_issued`,
 `refused` or `pending_approval`. A refusal carries the artist's rule in `refusal_reason`. `price.example` is always
@@ -189,12 +216,15 @@ decided, the artist's settings and their endpoints: `docs/artist-controls-api.md
 ]}
 ```
 
+`rules.master_share` and `rules.composition_share` (both or neither) set the split; `artist_share` is ignored by it.
+
 `rights` is `clear`, `to_check` or `excluded`. Only `clear` songs are offered.
 
 `rules.approval_categories` (agreement needed) and `rules.refused_categories` (never) are the starting values of
-the artist's settings; every other category starts automatic. What the console changes is stored in `sales.db`
-on top of them, and so is the artist's own price (`price_base`). `GET /api/catalogue` and `GET /api/rules` give
-the result per song: `categories` (category id to `auto`, `approval` or `refused`) and `price`.
+the artist's settings; every other category starts automatic, except the categories added in the evening of 12 Dec
+that start otherwise (`labels.DEFAULT_MODES`, docs/artist-controls-api.md). What the console changes is stored in
+`sales.db` on top of them, and so is the artist's own price (`price_base`). `GET /api/catalogue` and `GET /api/rules`
+give the result per song: `categories` (category id to `auto`, `approval` or `refused`) and `price`.
 
 ## 7. HTTP (C serves; the phone and the console call)
 

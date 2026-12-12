@@ -270,7 +270,7 @@ def brand_issued_phrase(sale: dict) -> str:
 
 def _rule_text(sale: dict, rule: str) -> str:
     """One Romanian line for the artist's rule that applied (what happened next is the following event)."""
-    category = (sale.get("category_label") or labels.category_label(sale.get("category", ""))).lower()
+    category = labels.lower_first(sale.get("category_label") or labels.category_label(sale.get("category", "")))
     row = sale.get("brand_entry") or {"brand": sale.get("customer_name"), "status": "approved"}
     if rule == "auto":
         return f"Categoria {category} este pe „Automat” la această piesă."
@@ -311,7 +311,7 @@ def _creation_events(sale: dict, d: dict, mode: str | None) -> list[dict]:
     out = [_event("requested", at, "brand", customer_name=sale["customer_name"], category=sale["category"],
                   song_id=sale["song_id"], flow_started_at=sale.get("flow_started_at"),
                   text=f"{sale['customer_name']} cere piesa {sale.get('song_title') or sale['song_id']} pentru "
-                       f"{(sale.get('category_label') or sale['category']).lower()}."),
+                       f"{labels.lower_first(sale.get('category_label') or sale['category'])}."),
            _event("rule_applied", at, "rules", rule=rule, category=sale["category"], mode=mode,
                   text=_rule_text(sale, rule))]
     status = sale["status"]
@@ -783,6 +783,13 @@ def reset() -> None:
         conn.execute("DELETE FROM sale_events")
 
 
+def ordered_split_amounts(amounts: dict[str, float]) -> dict[str, float]:
+    """The parts that occur, in the order master, composition, artist (any other part after them), rounded to the
+    cent; a part that is zero is left out."""
+    order = [p for p in labels.SPLIT_ORDER if p in amounts] + [p for p in amounts if p not in labels.SPLIT_ORDER]
+    return {p: round(amounts[p], 2) for p in order if round(amounts[p], 2) != 0}
+
+
 def summary(titles: dict[str, str] | None = None) -> dict:
     """What the console's header and charts need. Only issued drafts count towards the example total: a withdrawn
     draft or a lead for the label's team adds no money."""
@@ -792,7 +799,7 @@ def summary(titles: dict[str, str] | None = None) -> dict:
 
     counts = {"total": len(rows), "draft_issued": 0, "refused": 0, "pending_approval": 0, "revoked": 0, "lead": 0}
     total = 0
-    split_amounts = {"master": 0.0, "composition": 0.0, "artist": 0.0}
+    split_amounts: dict[str, float] = {}  # whatever parts occur: new sales have two, sales saved earlier three
     by_kind: dict[str, dict] = {k: {"customer_kind": k, "label": v["label"], "count": 0, "refused": 0,
                                     "example_amount": 0} for k, v in labels.CUSTOMER_KINDS.items()}
     by_song: dict[str, dict] = {}
@@ -802,8 +809,9 @@ def summary(titles: dict[str, str] | None = None) -> dict:
         amount = s["price"]["amount"] if issued else 0
         total += amount
         if issued:
-            for part, share in s["split"].items():
-                split_amounts[part] = split_amounts.get(part, 0.0) + amount * share
+            for part, share in (s.get("split") or {}).items():
+                if isinstance(share, (int, float)) and not isinstance(share, bool):
+                    split_amounts[part] = split_amounts.get(part, 0.0) + amount * share
         k = by_kind.setdefault(s["customer_kind"], {"customer_kind": s["customer_kind"],
                                                     "label": labels.kind_label(s["customer_kind"]),
                                                     "count": 0, "refused": 0, "example_amount": 0})
@@ -825,7 +833,8 @@ def summary(titles: dict[str, str] | None = None) -> dict:
         "revoked_count": counts["revoked"],
         "lead_count": counts["lead"],
         "example_total": {"amount": total, "currency": pricing.CURRENCY, "example": True},
-        "split_amounts": {k: round(v, 2) for k, v in split_amounts.items()},
+        "split_amounts": ordered_split_amounts(split_amounts),
+        "split_note": labels.SPLIT_NOTE,
         "by_customer_kind": list(by_kind.values()),
         "by_song": sorted(by_song.values(), key=lambda b: (-b["count"], b["song_id"])),
         "refusals": [{"sale_id": s["sale_id"], "customer_name": s["customer_name"], "song_id": s["song_id"],

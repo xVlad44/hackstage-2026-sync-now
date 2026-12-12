@@ -457,11 +457,12 @@ def test_log_line_carries_the_two_calls(client, seats, data):
 
 def test_category_list_order(client, seats):
     client.post("/api/match", json={"brief": "x", "customer_kind": "agency"})
-    ids = [c["id"] for c in seats.categories_seen[-1]]
-    assert ids.index("soft_drinks") == ids.index("energy_drinks") + 1
-    assert ids.index("snacks") == ids.index("food") + 1
-    assert ids[-5:] == ["other", "alcohol", "tobacco", "betting", "politics"]
-    assert {"retail", "home", "health", "events"} <= set(ids[ids.index("kids") + 1:])
+    from api.commerce.labels import CATEGORIES
+
+    # The matcher gets every category, in the labels' own order (their grouping is checked by their own tests).
+    sent = seats.categories_seen[-1]
+    assert [c["id"] for c in sent] == list(CATEGORIES)
+    assert all(c["label"] == CATEGORIES[c["id"]][0] for c in sent)
 
 
 def test_fields_exist_even_when_the_matcher_gives_none(client, seats):
@@ -987,3 +988,48 @@ def test_render_passes_an_end_card_through_unchanged(client, seats):
                                          "end_card": card}).json()
     job = wait_job(client, r["job_id"])
     assert seats.calls["render"][-1]["end_card"] == card and job["end_card"] is False  # the stand-in drew none
+
+
+# ---------------------------------------------------------------- montage style (style)
+
+STYLE_IN = {"pace": "FAST", "zoom": "wild", "look": "mono", "format": "4:5", "extra": 1,
+            "title": {"text": "  Ofertă   de toamnă la cafeneaua noastră din centru  ", "seconds": 1.6, "x": 2}}
+STYLE_OUT = {"pace": "fast", "look": "mono", "format": "4:5",
+             "title": {"text": "Ofertă de toamnă la cafeneaua noastră di", "seconds": 1.6}}
+
+
+def test_a_style_is_cleaned_echoed_and_reaches_every_job(client, seats, monkeypatch):
+    plain = sys.modules["sync.render"].render
+    applied = {"pace": "fast", "look": "mono", "zoom": "off"}
+    monkeypatch.setattr(sys.modules["sync.render"], "render",
+                        lambda job: {**plain(job), "style": applied, "output": {"width": 1080, "height": 1350}})
+    client.post("/api/match-and-render", json={"brief": "x"})
+    without = seats.calls["match"][-1]
+    body = client.post("/api/match-and-render", json={"brief": "x", "style": STYLE_IN}).json()
+    assert body["style"] == STYLE_OUT and len(STYLE_OUT["title"]["text"]) == 40
+    same = {k: v for k, v in seats.calls["match"][-1].items() if k != "recent"}  # recent: the first call's songs
+    assert same == {k: v for k, v in without.items() if k != "recent"}  # the pick never sees the style
+    jobs = [wait_job(client, c["job_id"]) for c in body["candidates"]]
+    assert all(job["style"] == STYLE_OUT for job in seats.calls["render"][-3:])
+    assert all(j["style"] == applied and j["output"] == {"width": 1080, "height": 1350} for j in jobs)
+    r = client.post("/api/render", json={"clip_path": "clips/preloaded/a_first.mp4", "cut": make_cut("demo-01"),
+                                         "style": {"zoom": "soft", "title": "Toamnă"}}).json()
+    assert r["style"] == {"zoom": "soft", "title": {"text": "Toamnă"}}
+    wait_job(client, r["job_id"])
+    assert seats.calls["render"][-1]["style"] == r["style"]
+
+
+@pytest.mark.parametrize("raw", [None, "fast", [], {"pace": "rapid"}, {"title": {"text": "   "}},
+                                 {"title": {"seconds": 2}}, {"format": "16:9", "look": 3}])
+def test_a_style_with_nothing_usable_is_null_and_reaches_no_job(client, seats, raw):
+    body = client.post("/api/match-and-render", json={"brief": "x", "style": raw}).json()
+    assert body["style"] is None
+    [wait_job(client, c["job_id"]) for c in body["candidates"]]
+    assert all("style" not in job for job in seats.calls["render"])
+
+
+def test_title_seconds_out_of_range_are_dropped():
+    from api import routes_media as rm
+
+    assert rm.clean_style({"title": {"text": "Vara", "seconds": 30}}) == {"title": {"text": "Vara"}}
+    assert rm.clean_style({"title": {"text": "Vara", "seconds": True}}) == {"title": {"text": "Vara"}}
