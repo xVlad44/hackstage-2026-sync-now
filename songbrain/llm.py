@@ -310,6 +310,7 @@ PICK_SYSTEM_PROMPT = (
     "similar fit, prefer songs not shown recently; a recently shown song is right when it is clearly the best "
     "fit. Never pick more than one recently shown song among the three, unless fewer than three other songs "
     "fit well.\n"
+    "The customer must never learn about this list: a reason never says that a song was or was not shown before. "
     "Write in Romanian with correct diacritics (ă, â, î, ș, ț; ș and ț with a comma below).\n"
     "clip_summary: when frames are attached, one short sentence on what the clip shows: the object, the "
     "setting, the light, the camera movement. When no frames are attached, an empty string. Never describe, "

@@ -52,5 +52,47 @@ def main() -> int:
     return 0 if not failed else 1
 
 
+def captions() -> int:
+    """The video's automatic captions (original language first) as plain text, to data/songs/<id>/captions.txt.
+    Local only, like video_text.json. Songs whose captions are missing or empty are reported, not failed."""
+    got = none = 0
+    with yt_dlp.YoutubeDL({"skip_download": True, "quiet": True, "no_warnings": True}) as ydl:
+        for song in SPEC["songs"]:
+            out = data_dir() / "songs" / song["song_id"] / "captions.txt"
+            if out.exists():
+                got += 1
+                continue
+            try:
+                info = ydl.extract_info(f"https://www.youtube.com/watch?v={song['video_id']}", download=False)
+                if info.get("channel_id") not in set(SPEC["allowed_channel_ids"]):
+                    continue
+                tracks = {**(info.get("automatic_captions") or {}), **(info.get("subtitles") or {})}
+                lang = next((k for k in tracks if k.endswith("-orig")), None) or next(
+                    (k for k in ("ro", "en", "es") if k in tracks), None)
+                fmt = next((f for f in tracks.get(lang, []) if f.get("ext") == "json3"), None) if lang else None
+                if not fmt:
+                    none += 1
+                    continue
+                data = json.loads(ydl.urlopen(fmt["url"]).read().decode("utf-8"))
+                lines = []
+                for event in data.get("events", []):
+                    text = "".join(seg.get("utf8", "") for seg in event.get("segs") or []).strip()
+                    if text and text not in ("[Music]", "[Muzică]", "[Música]") and (not lines or lines[-1] != text):
+                        lines.append(text)
+                if len(" ".join(lines).split()) < 25:
+                    none += 1
+                    continue
+                out.write_text(f"# automatic captions, {lang}\n" + "\n".join(lines) + "\n", encoding="utf-8")
+                got += 1
+            except Exception as exc:  # noqa: BLE001
+                print(f"captions FAIL {song['song_id']}: {str(exc)[:90]}")
+                none += 1
+            time.sleep(1.0)
+    print(f"captions: {got} songs have text, {none} have none")
+    return 0
+
+
 if __name__ == "__main__":
+    if "--captions" in sys.argv:
+        raise SystemExit(captions())
     raise SystemExit(main())

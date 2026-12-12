@@ -511,6 +511,114 @@
         "flags": [],
         "basis": "lyrics"
       }
+    },
+    {
+      "song_id": "te-ascund-in-vise",
+      "video_id": "CYzM6A-58c8",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "bebe",
+      "video_id": "RZ8bvibsbqs",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "loca",
+      "video_id": "ViFoUYzcwg8",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "locura",
+      "video_id": "gmJVVeh_Wxo",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "ca-sa-fii-fericit",
+      "video_id": "IGhfo697s7o",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "dulce-simfonie",
+      "video_id": "AQhqb6V6NNg",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "hello",
+      "video_id": "BhR0NaZ7GPc",
+      "tier": "new_release",
+      "rights": "clear"
+    },
+    {
+      "song_id": "dirty-diamonds",
+      "video_id": "KA_nXAixeYM",
+      "tier": "catalogue",
+      "rights": "to_check"
+    },
+    {
+      "song_id": "pretty-please",
+      "video_id": "B3EY0sX6yEY",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "warm-winds",
+      "video_id": "SdZsq0Pe-Zk",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "infinity",
+      "video_id": "l-jZgOAd7x8",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "higher",
+      "video_id": "a2n-h1zKwRo",
+      "tier": "new_release",
+      "rights": "clear"
+    },
+    {
+      "song_id": "la-vida",
+      "video_id": "ZNnaGhZ1njo",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "sa-mi-canti",
+      "video_id": "6YtVPKBiruE",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "atat-de-noi",
+      "video_id": "2p_C0UvJ_mc",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "indigo",
+      "video_id": "yPtKgj6gj50",
+      "tier": "new_release",
+      "rights": "clear"
+    },
+    {
+      "song_id": "baila-conmigo",
+      "video_id": "qhBqwfP5_vo",
+      "tier": "catalogue",
+      "rights": "to_check"
+    },
+    {
+      "song_id": "low-key",
+      "video_id": "-nbTGNzAIC0",
+      "tier": "new_release",
+      "rights": "clear"
     }
   ],
   "example_rules": {
