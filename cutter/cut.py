@@ -12,8 +12,10 @@ How a window is picked (all windows start on a downbeat and are a whole number o
        one bar when the target is shorter than two bars). Nothing is stretched.
     2. Never start inside a word. An end inside a word is allowed only when the word finishes within
        0.5 s after the bar line; the fade-out then grows to 0.5 s and the reason says so.
-    3. Ranking, in order: stays out of the song's first and last phrase; share of the window inside the
-       preferred section; a clean end (no word running over it); then phrase energy plus phrase-shape
+    3. Ranking, in order: does not start in the song's first eight bars (songs of 24 bars or more); stays out
+       of the song's first and last phrase; lies wholly inside the preferred section (such a window may be one
+       bar shorter than the most that fit); more bars; share of the window inside the preferred section; a clean
+       end (no word running over it); then phrase energy plus phrase-shape
        bonuses (whole phrases, ends on a phrase end, starts on a phrase start or its half, stays inside
        one phrase when shorter than a phrase).
 """
@@ -40,6 +42,7 @@ FADE_OUT_MAX = 0.4
 WORD_TAIL_FADE = 0.5  # longest fade a word that runs over the end may finish inside
 EDGE_TOL = 0.01  # a word must cross an edge by more than this to count as "inside"
 LEN_TOL = 1e-6
+EARLY_BARS = 8  # a cut never starts in a song's first eight bars (when the song has at least 24)
 
 SECTION_RO = {
     "intro": "intro",
@@ -196,6 +199,7 @@ def _windows(g: dict, k: int, target: float, inside, overrun, relaxed: bool = Fa
                 + 0.05 * end_half + 0.03 * start_even + 0.1 * one_phrase)
         cover = float(np.mean(g["bar_pref"][bars]))
         touch = bool(g["bar_edge"][bars].any())
+        early = i < EARLY_BARS and g["nbars"] >= 3 * EARLY_BARS  # a real song: never start in its first 8 bars
         tail = float(overrun[i + k])
         insts = g["bar_inst"][bars]
         vals, counts = np.unique(insts, return_counts=True)
@@ -204,7 +208,8 @@ def _windows(g: dict, k: int, target: float, inside, overrun, relaxed: bool = Fa
             "tail": tail, "start_in_word": bool(inside[i]), "whole": whole, "starts_phrase": starts_phrase,
             "ends_phrase": ends_phrase, "start_half": start_half, "end_half": end_half,
             "inst": int(vals[int(np.argmax(counts))]),
-            "key": (not touch, round(cover, 2), tail == 0.0, round(soft, 4), -start),
+            # a window wholly inside the preferred section beats one more bar; otherwise more bars win
+            "key": (not early, not touch, cover > 1 - 1e-6, k, round(cover, 2), tail == 0.0, round(soft, 4), -start),
         })
     out.sort(key=lambda c: c["key"], reverse=True)
     return out
@@ -226,8 +231,13 @@ def _rank(analysis: dict, target_length, prefer: str):
         k_fit, note = 1, "over"  # even one bar is longer than the target: one bar is the floor
     elif k_fit == 1 and g["nbars"] >= 2:
         note = "short"  # two bars do not fit the target
+    lim = target if note != "over" else math.inf
     for k in range(k_fit, 0, -1):
-        cands = _windows(g, k, target if note != "over" else math.inf, inside, overrun)
+        cands = _windows(g, k, lim, inside, overrun)
+        if k >= 3:
+            # one bar fewer competes too: with slightly uneven bars the extra bar may fit only outside the chorus
+            # (or only in the song's first bars), and a whole chorus window is worth more than that bar
+            cands = sorted(cands + _windows(g, k - 1, lim, inside, overrun), key=lambda c: c["key"], reverse=True)
         if cands:
             return cands, g, note, False
     return _windows(g, k_fit, target if note != "over" else math.inf, inside, overrun, relaxed=True), g, note, True

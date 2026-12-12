@@ -36,7 +36,15 @@ def analyze(audio_path, song_id, title="", artist="", lyrics=None) -> dict:
     sp = F.compute_spectra(y)
     duration = round(len(y) / F.SR, 4)
 
-    tempo, beats = F.track_beats(sp)
+    tempo, tracked = F.track_beats(sp)
+    # steady grid where the song runs to a click; downbeats, phrases and sections below are built on these beats
+    beats, grid = F.fit_grid(sp, tracked)
+    if grid["steady_share"] >= 0.5:
+        tempo = round(F.grid_tempo(beats, grid), 2)
+    check = F.tempo_evidence(sp, beats, steady=grid.get("line_share", 0.0) >= 0.5)
+    if check["halve"]:  # snare on every fourth detected beat: the tracker counted eighth notes
+        beats = beats[check["parity"]::2]
+        tempo = round(tempo / 2.0, 2)
     phase = F.downbeat_phase(sp, beats)
     downbeats = beats[phase::4] if len(beats) else beats
 
@@ -71,7 +79,7 @@ def analyze(audio_path, song_id, title="", artist="", lyrics=None) -> dict:
         "phrases": phrases,
         "sections": sections,
         "words": words,
-        "features": F.song_features(sp, tempo),
+        "features": {**F.song_features(sp, tempo), "beat_grid": grid, "tempo_check": check},
     }
 
 

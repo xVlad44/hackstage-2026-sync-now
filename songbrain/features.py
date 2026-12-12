@@ -58,9 +58,13 @@ class Spectra:
     mfcc: np.ndarray          # (13, T)
     rms: np.ndarray           # (T,) linear RMS
     centroid: np.ndarray      # (T,) spectral centroid in Hz
+    onset_fine: np.ndarray | None = None  # broadband onset strength at FINE_HOP (5.8 ms), for beat phase
 
     def frame_times(self) -> np.ndarray:
         return librosa.frames_to_time(np.arange(self.n_frames), sr=self.sr, hop_length=self.hop)
+
+
+FINE_HOP = 128
 
 
 def compute_spectra(y: np.ndarray, sr: int = SR) -> Spectra:
@@ -80,9 +84,19 @@ def compute_spectra(y: np.ndarray, sr: int = SR) -> Spectra:
     rms = librosa.feature.rms(S=stft, frame_length=N_FFT, hop_length=HOP)[0]
     centroid = librosa.feature.spectral_centroid(S=stft, sr=sr, n_fft=N_FFT, hop_length=HOP)[0]
     t = min(mel_db.shape[1], len(onset), chroma.shape[1], len(rms))
+    # the same onset measure sampled every 5.8 ms (places a beat grid to a few ms): the hop-512 envelope computed
+    # on the signal shifted by 0, 128, 256 and 384 samples, interleaved. Same window, so the same latency as `onset`
+    ref = float(np.max(mel)) or 1.0
+    passes = [onset]
+    for k in range(1, HOP // FINE_HOP):
+        s = np.abs(librosa.stft(y[k * FINE_HOP:], n_fft=N_FFT, hop_length=HOP)) ** 2
+        m = librosa.power_to_db(librosa.feature.melspectrogram(S=s, sr=sr, n_mels=128), ref=ref)
+        passes.append(librosa.onset.onset_strength(S=m, sr=sr, hop_length=HOP, center=False))
+    n = min(len(p) for p in passes)
+    onset_fine = np.stack([p[:n] for p in passes], axis=1).reshape(-1)
     return Spectra(sr=sr, hop=HOP, n_frames=t, duration=len(y) / sr, mel_db=mel_db[:, :t], onset=onset[:t],
                    onset_low=onset_low[:t], chroma=chroma[:, :t], mfcc=mfcc[:, :t], rms=rms[:t],
-                   centroid=centroid[:t])
+                   centroid=centroid[:t], onset_fine=onset_fine)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -147,6 +161,221 @@ def _beat_period(times: np.ndarray) -> float:
     med = float(np.median(d))
     steady = d[np.abs(d - med) < 0.2 * med]
     return float(steady.mean()) if len(steady) else med
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Steady grid: studio pop runs to a click, so where the tracked beats scatter around a straight line, the line is the
+# truth and the scatter is tracker error. Lines are fitted in blocks of tracked beats and blocks are joined into one
+# line only while that line still fits every block (a slow drift or a tempo change starts a new line). The line's
+# phase and period are then fine-tuned on the onset envelope at 5.8 ms resolution. Where no line fits, or the line
+# lands on weaker onsets than the tracked beats, the tracked beats stay.
+
+GRID_BLOCK = 16          # tracked beats per block (4 bars of 4/4)
+GRID_MIN_BEATS = 32      # a steady stretch is at least this many beats
+GRID_SPREAD = 0.022      # median |residual| of the tracked beats around a steady line, at most (s)
+GRID_DRIFT = 0.016       # median residual of any one block, at most (s): more means the tempo moved
+GRID_SAL_WIN = 0.015     # half width of the window in which a beat "sits on" an onset (s)
+GRID_SAL_TOL = 0.05      # the grid may score this much below the tracked beats (they are snapped to onset peaks,
+                         # which favours them by construction); any more and the tracked beats stay
+
+
+def _beat_indices(times: np.ndarray, period: float) -> np.ndarray:
+    """Beat numbers for tracked beats: a gap of about two periods is a missed beat, not a slow beat."""
+    steps = np.maximum(1, np.round(np.diff(times) / period)).astype(int)
+    return np.concatenate([[0], np.cumsum(steps)])
+
+
+def _robust_line(n: np.ndarray, t: np.ndarray, iters: int = 4) -> tuple[float, float]:
+    """(t0, period) of t = t0 + period * n, refitted on the beats within max(35 ms, 3 x median |residual|)."""
+    w = np.ones(len(t), dtype=bool)
+    c = np.array([t[0], (t[-1] - t[0]) / max(1, n[-1] - n[0])])
+    for _ in range(iters):
+        if w.sum() < 2:
+            break
+        c, *_ = np.linalg.lstsq(np.vstack([np.ones(w.sum()), n[w]]).T, t[w], rcond=None)
+        r = t - (c[0] + c[1] * n)
+        w = np.abs(r) < max(0.035, 3.0 * float(np.median(np.abs(r[w]))))
+    return float(c[0]), float(c[1])
+
+
+def _line_fits(n: np.ndarray, t: np.ndarray, blocks: list[tuple[int, int]]):
+    """(t0, period) when one line fits all `blocks` (index ranges into n and t), else None."""
+    lo, hi = blocks[0][0], blocks[-1][1]
+    t0, p = _robust_line(n[lo:hi], t[lo:hi])
+    r = t[lo:hi] - (t0 + p * n[lo:hi])
+    if float(np.median(np.abs(r))) > GRID_SPREAD:
+        return None
+    if any(abs(float(np.median(r[a - lo:b - lo]))) > GRID_DRIFT for a, b in blocks):
+        return None
+    return t0, p
+
+
+def env_at(env: np.ndarray, times: np.ndarray, hop: int, sr: int = SR, half: float = GRID_SAL_WIN) -> np.ndarray:
+    """Per time: the largest envelope value within +-half seconds (at least the nearest frame)."""
+    times = np.asarray(times, dtype=float)
+    a = np.clip(np.floor((times - half) * sr / hop).astype(int), 0, len(env) - 1)
+    b = np.clip(np.ceil((times + half) * sr / hop).astype(int), 0, len(env) - 1)
+    width = int((b - a).max()) + 1 if len(times) else 1
+    idx = np.clip(a[:, None] + np.arange(width)[None, :], 0, len(env) - 1)
+    vals = env[idx]
+    vals[idx > b[:, None]] = -np.inf
+    return vals.max(axis=1)
+
+
+def _refine_line(env: np.ndarray, hop: int, t0: float, p: float, n: np.ndarray) -> tuple[float, float]:
+    """Shift (+-40 ms) and stretch (+-0.05%) the line to the best mean onset strength at its beats.
+
+    The envelope is smoothed (about 7 ms) and read at the nearest frame, so the best fit is one peak, not a plateau.
+    """
+    mid = float(n[len(n) // 2])
+    k = np.exp(-0.5 * (np.arange(-4, 5) * hop / SR / 0.007) ** 2)
+    smooth = np.convolve(env, k / k.sum(), mode="same")
+    best, best_v = (t0, p), -np.inf
+    for s in np.linspace(-5e-4, 5e-4, 21):
+        pp = p * (1.0 + s)
+        base = t0 + p * mid + pp * (n - mid)
+        for dl in np.arange(-0.040, 0.0401, 0.001):
+            v = float(env_at(smooth, base + dl, hop, half=0.0).mean())
+            if v > best_v + 1e-9:
+                best_v, best = v, (t0 + p * mid - pp * mid + dl, pp)
+    return best
+
+
+def fit_grid(sp: Spectra, beats: np.ndarray) -> tuple[np.ndarray, dict]:
+    """(beats on a steady grid where the song is steady, else the tracked beats; info for features.beat_grid)."""
+    t = np.asarray(beats, dtype=float)
+    info: dict = {"steady_share": 0.0, "segments": []}
+    if len(t) < GRID_MIN_BEATS:
+        return t, info
+    d = np.diff(t)
+    med = float(np.median(d))
+    p0 = float(d[np.abs(d - med) < 0.2 * med].mean())
+    n = _beat_indices(t, p0)
+    nb = max(1, int(round(len(t) / GRID_BLOCK)))
+    edges = [int(round(i * len(t) / nb)) for i in range(nb + 1)]
+    blocks = list(zip(edges[:-1], edges[1:]))
+    env = sp.onset_fine if sp.onset_fine is not None else sp.onset
+    hop = FINE_HOP if sp.onset_fine is not None else sp.hop
+
+    out: list[np.ndarray] = []
+    j = 0
+    while j < nb:
+        fit, k = None, j + 1
+        while k <= nb:  # grow the line block by block while it still fits every block
+            f = _line_fits(n, t, blocks[j:k])
+            if f is None:
+                break
+            fit, k = f, k + 1
+        k_end = k - 1 if fit is not None else j + 1
+        lo, hi = blocks[j][0], blocks[k_end - 1][1]
+        seg_n = np.arange(n[lo], n[hi - 1] + 1)
+        if fit is not None and hi - lo >= GRID_MIN_BEATS:
+            t0, p = _refine_line(env, hop, fit[0], fit[1], seg_n)
+            grid = t0 + p * seg_n
+            sal_grid = float(env_at(env, grid, hop).mean())
+            sal_trk = float(env_at(env, t[lo:hi], hop).mean())
+            r = t[lo:hi] - (fit[0] + fit[1] * n[lo:hi])
+            seg = {"start": round(float(grid[0]), 3), "end": round(float(grid[-1]), 3), "bpm": round(60.0 / p, 2),
+                   "beats": len(grid), "residual_ms": round(float(np.median(np.abs(r))) * 1000, 1),
+                   "salience_grid": round(sal_grid, 3), "salience_tracked": round(sal_trk, 3)}
+            if sal_grid >= (1.0 - GRID_SAL_TOL) * sal_trk:
+                seg["used"] = "grid"
+                out.append(grid)
+            else:  # the line sits on weaker onsets than the tracker did: keep the tracker
+                seg["used"] = "tracked"
+                out.append(t[lo:hi])
+            info["segments"].append(seg)
+        else:
+            out.append(t[lo:hi])
+        j = k_end
+
+    res = np.concatenate(out) if out else t
+    res = np.sort(res)
+    keep = [0]  # where two lines meet, never two beats closer than half a period
+    for i in range(1, len(res)):
+        if res[i] - res[keep[-1]] >= 0.5 * p0:
+            keep.append(i)
+    res = res[keep]
+    used = sum(s["beats"] for s in info["segments"] if s["used"] == "grid")
+    info["steady_share"] = round(used / max(1, len(res)), 3)  # share of the beats now on a grid
+    info["line_share"] = round(sum(s["beats"] for s in info["segments"]) / max(1, len(res)), 3)  # a line fits
+    return res, info
+
+
+def grid_tempo(beats: np.ndarray, info: dict) -> float:
+    """Tempo of the steady lines (weighted by their length) when they cover most of the song, else of the beats."""
+    segs = [s for s in info.get("segments", []) if s.get("used") == "grid"]
+    if segs and info.get("steady_share", 0.0) >= 0.5:
+        w = np.array([s["beats"] for s in segs], dtype=float)
+        return float(np.sum(w * np.array([s["bpm"] for s in segs])) / w.sum())
+    period = _beat_period(np.asarray(beats))
+    return 60.0 / period if period > 0 else 120.0
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Double tempo: a tracker that locks onto eighth notes reads a 77 bpm song as 155. In 4/4 pop the snare (backbeat)
+# hits beats 2 and 4, so at the right tempo the snare-like accents fall on every second detected beat; at double
+# tempo they fall on every fourth. Two tests on the percussive part of the sound, both must say "fourth":
+#   correlation of the snare-band accent at the beats (local loudness removed) at a lag of 4 beats against a lag
+#   of 2: about equal when the backbeat comes every second beat, lag 4 far above lag 2 when every fourth;
+#   the pattern folded over four beats: one phase standing clearly above all three others (every fourth) rather
+#   than two alternating phases (every second). Folding needs beats without slips, so it runs only on a steady grid.
+# The broadband autocorrelation at the period and at twice the period is reported, not used: on these songs it
+# pointed at double tempo for a 100 bpm song with a clean 2-and-4 backbeat.
+
+HALVE_LAG = 0.15         # snare correlation at lag 4 minus lag 2, at least this: the accent repeats every 4th beat
+HALVE_TOP = 0.12         # the strongest of the four folded snare phases leads the next one by at least this
+
+
+def _band_onset(mel_db: np.ndarray, lo_hz: float, hi_hz: float, sr: int, hop: int) -> np.ndarray:
+    mf = librosa.mel_frequencies(n_mels=mel_db.shape[0], fmax=sr / 2)
+    a, b = int(np.searchsorted(mf, lo_hz)), int(np.searchsorted(mf, hi_hz))
+    return librosa.onset.onset_strength(S=mel_db[a:max(b, a + 2)], sr=sr, hop_length=hop, center=False)
+
+
+def _lag_corr(v: np.ndarray, k: int) -> float:
+    x = v / (np.convolve(v, np.ones(16) / 16, mode="same") + 1e-9) - 1.0  # accent relative to the local level
+    if len(x) <= k + 2 or x[:-k].std() < 1e-9 or x[k:].std() < 1e-9:
+        return 0.0
+    return float(np.corrcoef(x[:-k], x[k:])[0, 1])
+
+
+def tempo_evidence(sp: Spectra, beats: np.ndarray, steady: bool = True) -> dict:
+    """Backbeat evidence on whether `beats` run at double the musical tempo (see the comment above)."""
+    out = {"snare_lag2": 0.0, "snare_lag4": 0.0, "snare_by_phase": [], "top_lead": 0.0, "acf_p": 0.0,
+           "acf_2p": 0.0, "steady": bool(steady), "halve": False, "parity": 0}
+    beats = np.asarray(beats, dtype=float)
+    if len(beats) < 64:
+        return out
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, perc = librosa.decompose.hpss(librosa.db_to_power(sp.mel_db), kernel_size=31)
+    perc_db = librosa.power_to_db(perc + 1e-12, ref=np.max)
+    snare = _band_onset(perc_db, 1000.0, 5000.0, sp.sr, sp.hop)
+    kick = _band_onset(perc_db, 30.0, 150.0, sp.sr, sp.hop)
+    frames = np.clip(librosa.time_to_frames(beats, sr=sp.sr, hop_length=sp.hop), 0, len(snare) - 1)
+    sv, kv = _value_at(snare, frames), _value_at(kick, frames)
+    m = np.array([sv[p::4].mean() for p in range(4)])
+    m = m / (m.max() + 1e-12)
+    srt = np.sort(m)
+    lag2, lag4 = _lag_corr(sv, 2), _lag_corr(sv, 4)
+    # broadband onset autocorrelation at one detected period and at two
+    period = float(np.median(np.diff(beats)))
+    env = sp.onset - sp.onset.mean()
+    ac = librosa.autocorrelate(env)
+    ac = ac / (ac[0] + 1e-12)
+    lag = period * sp.sr / sp.hop
+
+    def acf(x: float) -> float:
+        i = int(round(x))
+        return float(ac[max(0, i - 1):min(len(ac), i + 2)].max()) if i + 1 < len(ac) else 0.0
+
+    parity = int(np.argmax([np.sum((sv / (sv.max() + 1e-9) + kv / (kv.max() + 1e-9))[q::2]) for q in (0, 1)]))
+    top_lead = float(srt[-1] - srt[-2])
+    out.update(snare_lag2=round(lag2, 3), snare_lag4=round(lag4, 3), snare_by_phase=[round(float(x), 2) for x in m],
+               top_lead=round(top_lead, 3), acf_p=round(acf(lag), 3), acf_2p=round(acf(2 * lag), 3), parity=parity,
+               halve=bool(steady and lag4 - lag2 >= HALVE_LAG and top_lead >= HALVE_TOP))
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------------

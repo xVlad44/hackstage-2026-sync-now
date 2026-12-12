@@ -1,17 +1,172 @@
 {
   "note": "Songs taken from the official Global Records YouTube channel for the HACKSTAGE demo (rules Art. 9.1; the organiser told the team on 12 Dec 2026 to take them from the official channels). Event use only. The audio lives under data/, never in git, and is deleted after the event (Art. 9.3). Rights, tiers and rules below are EXAMPLES made up for the demo, not the label's or the artists' real positions.",
-  "allowed_channel_ids": ["UCXH2R1015c-YCZ2PO-0kanQ"],
-  "songs": [
-    {"song_id": "aici", "video_id": "5_OntnWzotQ", "tier": "hit", "rights": "clear"},
-    {"song_id": "up", "video_id": "A7hJdEkGVO0", "tier": "hit", "rights": "clear"},
-    {"song_id": "of-corso", "video_id": "nhZDk3W36Pc", "tier": "new_release", "rights": "clear"},
-    {"song_id": "victima", "video_id": "aJcZm-740xQ", "tier": "hit", "rights": "clear"},
-    {"song_id": "de-dragul-tau", "video_id": "jLznjejjR-w", "tier": "new_release", "rights": "clear"},
-    {"song_id": "amor", "video_id": "x6tTqb3zX2Y", "tier": "catalogue", "rights": "clear"},
-    {"song_id": "a-mea", "video_id": "-pRSTfs8Kbo", "tier": "catalogue", "rights": "clear"},
-    {"song_id": "back-on-sunday", "video_id": "NNz4RSh1HqA", "tier": "catalogue", "rights": "clear"},
-    {"song_id": "pune-ma-la-loc", "video_id": "6kAsvZk4CI0", "tier": "catalogue", "rights": "to_check"},
-    {"song_id": "pentru-totdeauna", "video_id": "afy46uoBEYg", "tier": "catalogue", "rights": "to_check"}
+  "allowed_channel_ids": [
+    "UCXH2R1015c-YCZ2PO-0kanQ"
   ],
-  "example_rules": {"refused_categories": ["betting", "tobacco", "politics"], "artist_share": 0.2}
+  "songs": [
+    {
+      "song_id": "aici",
+      "video_id": "5_OntnWzotQ",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "up",
+      "video_id": "A7hJdEkGVO0",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "of-corso",
+      "video_id": "nhZDk3W36Pc",
+      "tier": "new_release",
+      "rights": "clear"
+    },
+    {
+      "song_id": "victima",
+      "video_id": "aJcZm-740xQ",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "de-dragul-tau",
+      "video_id": "jLznjejjR-w",
+      "tier": "new_release",
+      "rights": "clear"
+    },
+    {
+      "song_id": "amor",
+      "video_id": "x6tTqb3zX2Y",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "a-mea",
+      "video_id": "-pRSTfs8Kbo",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "back-on-sunday",
+      "video_id": "NNz4RSh1HqA",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "pune-ma-la-loc",
+      "video_id": "6kAsvZk4CI0",
+      "tier": "catalogue",
+      "rights": "to_check"
+    },
+    {
+      "song_id": "pentru-totdeauna",
+      "video_id": "afy46uoBEYg",
+      "tier": "catalogue",
+      "rights": "to_check"
+    },
+    {
+      "song_id": "back-to-me",
+      "video_id": "l7Cty2HRCUk",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "call-the-police",
+      "video_id": "Ww1fR5OeWZo",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "retrograd",
+      "video_id": "C10v_ScTrT4",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "ruleta",
+      "video_id": "E3uarNEXeBc",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "4-camere",
+      "video_id": "PxY5-cNscDk",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "tell-me-who",
+      "video_id": "q7LzhZylLnk",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "yalla",
+      "video_id": "Yqz_Pks0sE8",
+      "tier": "hit",
+      "rights": "clear"
+    },
+    {
+      "song_id": "get-up-and-dance",
+      "video_id": "5G0q8bgL7mw",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "adrenalina",
+      "video_id": "6psn9QFiTyk",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "summer-in-december",
+      "video_id": "9MwPdak8RbI",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "say-it-with-your-body",
+      "video_id": "h3kRIxLruDs",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "milk-and-honey",
+      "video_id": "tGEBNY0V55E",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "no-sleep",
+      "video_id": "lT7x6zodw2k",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "shake-it",
+      "video_id": "jTqoGwJ-08k",
+      "tier": "catalogue",
+      "rights": "clear"
+    },
+    {
+      "song_id": "all-i-need",
+      "video_id": "RbZEBeLgxYM",
+      "tier": "catalogue",
+      "rights": "to_check"
+    },
+    {
+      "song_id": "nu-sunt",
+      "video_id": "JOZdYD-fp0M",
+      "tier": "hit",
+      "rights": "clear"
+    }
+  ],
+  "example_rules": {
+    "refused_categories": [
+      "betting",
+      "tobacco",
+      "politics"
+    ],
+    "artist_share": 0.2
+  }
 }
