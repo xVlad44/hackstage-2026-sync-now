@@ -1,7 +1,8 @@
 {
   "note": "Songs taken from the official Global Records YouTube channel for the HACKSTAGE demo (rules Art. 9.1; the organiser told the team on 12 Dec 2026 to take them from the official channels). Event use only. The audio lives under data/, never in git, and is deleted after the event (Art. 9.3). Rights, tiers and rules below are EXAMPLES made up for the demo, not the label's or the artists' real positions.",
   "allowed_channel_ids": [
-    "UCXH2R1015c-YCZ2PO-0kanQ"
+    "UCXH2R1015c-YCZ2PO-0kanQ",
+    "UCr8RbU-D7iSvpy0ZO-AasoQ"
   ],
   "songs": [
     {
@@ -827,6 +828,24 @@
         "flags": [],
         "basis": "title"
       }
+    },
+    {
+      "song_id": "cola-song",
+      "video_id": "5XtBRLqgRTs",
+      "tier": "hit",
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": null,
+        "lyric_mood": [
+          "jucăuș",
+          "petrecere",
+          "cochet"
+        ],
+        "theme": "despre dans și petrecere, cu o sticlă de cola ca imagine jucăușă",
+        "flags": [],
+        "basis": "captions"
+      }
     }
   ],
   "example_rules": {
@@ -841,5 +860,6 @@
     "artist_share": 0.2
   },
   "tempo_hint_note": "tempo_hint is a published tempo found on 12 Dec 2026 (search snippets: karaoke-version.com and chordu.com for Up, songbpm.com for 4 Camere). It only chooses the octave; the tempo itself comes from the audio.",
-  "notes_note": "notes are our own short descriptions written on 12 Dec 2026 from each official video's own text (description, credits, lyrics when the page has them) or, where the page has no lyrics, from the video's automatic captions; nothing is quoted. basis says what a note rests on (lyrics, captions, description, title). Nobody has checked them by ear."
+  "notes_note": "notes are our own short descriptions written on 12 Dec 2026 from each official video's own text (description, credits, lyrics when the page has them) or, where the page has no lyrics, from the video's automatic captions; nothing is quoted. basis says what a note rests on (lyrics, captions, description, title). Nobody has checked them by ear.",
+  "allowed_channels_note": "UCXH2R1015c-YCZ2PO-0kanQ is the Global Records channel. UCr8RbU-D7iSvpy0ZO-AasoQ is INNA's own verified channel (@INNA), added on 12 Dec 2026 for Cola Song: an official channel of a roster artist (rules Art. 9.1)."
 }
