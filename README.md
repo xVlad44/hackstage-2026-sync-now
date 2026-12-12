@@ -12,6 +12,7 @@ Built at HACKSTAGE (Bucharest, 12-13 December 2026), inside the 24 hours. The ha
 | **Presentation** | [docs/sync-now-prezentare.pdf](docs/sync-now-prezentare.pdf), 12 slides, in Romanian |
 | **Live build** | <https://hack.xvlad.dev> on a phone; the label's console at [/console](https://hack.xvlad.dev/console), the artist's at [/console/artist](https://hack.xvlad.dev/console/artist). It runs from the team's laptop, so it answers while the laptop is on at the event |
 | **Description** | The rest of this page |
+| **AI conversation history** | [docs/ai-history](docs/ai-history/README.md): the build conversation with Claude Code, exported as Markdown |
 
 A brand films its product on a phone. A hit from the label's catalogue comes back cut on a musical phrase, with the
 clip edited on its beats, a price and a draft licence. The artist decides which categories may use the music. The
@@ -181,8 +182,8 @@ Claude is optional. Without it the engine picks songs on measured features. With
 | `sync/` | Shot detection, the beat-synced edit, the vertical render |
 | `api/` | FastAPI: clips, match, render jobs, price, rules, requests, decisions, the licence page |
 | `web/` | The phone flow, the label's console, the artist's console (Vite, React, TypeScript) |
-| `tools/` | Test media, song fingerprints, the demo's rehearsal and reset tools |
-| `docs/` | API notes, the film and its page, the presentation, screenshots |
+| `tools/` | Test media, song fingerprints, the demo's rehearsal and reset tools, the AI conversation export |
+| `docs/` | API notes, the film and its page, the presentation, screenshots, the AI conversation history |
 | `data/` | Media and databases. Never committed |
 
 The shapes the parts exchange are in [CONTRACTS.md](CONTRACTS.md), the design system in [DESIGN.md](DESIGN.md).
