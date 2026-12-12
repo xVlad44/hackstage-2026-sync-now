@@ -109,9 +109,12 @@ def kind_line(customer_kind: str | None) -> str:
 
 def build_user_content(brief: str | None, customer_kind: str, clip: dict | None, songs: list[dict],
                        frames: list[bytes], category: str | None = None,
-                       recent: list[str] | None = None, categories: list[dict] | None = None) -> list[dict]:
-    """The user message. `category` is the customer's own choice as text ("Tehnologie (tech)"); `categories`
-    the list the model reports its own reading of the ad from ([{"id", "label"}])."""
+                       recent: list[str] | None = None, categories: list[dict] | None = None,
+                       seen: dict | None = None) -> list[dict]:
+    """The user message. `category` is the category to pick for as text ("Tehnologie (tech)"); `categories`
+    the list the model reports its own reading of the ad from ([{"id", "label"}]); `seen` what the look at the
+    clip's frames found ({"clip_summary", "product", "ad_needs", "category": text}), sent as text in place of
+    frames."""
     content: list[dict] = []
     for jpeg in frames[:4]:
         content.append({
@@ -121,7 +124,7 @@ def build_user_content(brief: str | None, customer_kind: str, clip: dict | None,
         })
     lines = [kind_line(customer_kind)]
     if category:
-        lines.append(f"Brand category: {category.strip()[:80]}.")
+        lines.append(f"Brand category: {category.strip()[:200]}.")
     if categories:
         listed = "; ".join(f"{c['id']}: {c['label']}" for c in categories if c.get("id"))
         lines.append(f"Ad categories (id: label): {listed}.")
@@ -134,7 +137,16 @@ def build_user_content(brief: str | None, customer_kind: str, clip: dict | None,
             "warmth {w:.2f} (all 0..1).".format(d=clip.get("duration", 0.0), n=len(clip.get("shots") or []) or 1,
                                                m=clip.get("motion", 0.5), b=clip.get("brightness", 0.5),
                                                w=clip.get("warmth", 0.5)))
-    if clip and not frames:
+    if seen:
+        parts = [f"What the clip shows (from a separate look at its frames): {seen.get('clip_summary') or '-'}"]
+        if seen.get("product"):
+            parts.append(f"Product: {seen['product']}.")
+        if seen.get("ad_needs"):
+            parts.append(f"What an ad for it needs from its music: {seen['ad_needs']}.")
+        if seen.get("category"):
+            parts.append(f"Category the clip shows: {seen['category']}.")
+        lines.extend(parts)
+    elif clip and not frames:
         lines.append("No frames are attached.")
     elif frames:
         lines.append(f"{len(frames[:4])} frame(s) of the clip are attached above.")
@@ -288,17 +300,18 @@ def parse_explain(text: str, song_ids: set[str]) -> dict:
 
 # ------------------------------------------------------------------------------------------- the model picks the songs
 
-PICK_SYSTEM_PROMPT = (
+_PICK_RULES = (
     "You choose songs from a music label's catalogue for a brand's short product video (about ten seconds). "
-    "You get the customer kind, the brand's category, the brand's brief (Romanian or English, sometimes none), "
-    "sometimes the clip's measurements and up to four frames of it, and every song on offer with title, artist, "
-    "tempo in BPM, energy (0 to 1), moods of the sound, mode (major or minor), brightness of the sound (0 to 1), "
-    "tier (hit, new_release, catalogue), energy_rank and tempo_rank (where the song stands among the songs on "
-    "offer, 1 = highest; the raw numbers are bunched, so the ranks tell the songs apart) and, for most songs, "
-    "notes from the label: language of the lyrics, genre, lyric_mood (the mood of the words), theme (what the "
-    "lyrics are about) and flags.\n"
-    "Judge only from the data given here and from what you see in the frames; do not rely on anything else you "
-    "may know about these songs or artists.\n"
+    "You get the customer kind, the category to pick for, the brand's brief (Romanian or English, sometimes "
+    "none), sometimes the clip's measurements and what a separate look at the clip's frames found (what it "
+    "shows, the product, what an ad for it needs, the category it shows), and every song on offer with title, "
+    "artist, tempo in BPM, energy (0 to 1), moods of the sound, mode (major or minor), brightness of the sound "
+    "(0 to 1), tier (hit, new_release, catalogue), energy_rank and tempo_rank (where the song stands among the "
+    "songs on offer, 1 = highest; the raw numbers are bunched, so the ranks tell the songs apart) and, for most "
+    "songs, notes from the label: language of the lyrics, genre, lyric_mood (the mood of the words), theme (what "
+    "the lyrics are about) and flags.\n"
+    "Judge only from the data given here; do not rely on anything else you may know about these songs or "
+    "artists.\n"
     "Use the notes. The theme and the mood of the words must not clash with the product, the category or the "
     "brief: a break-up or angry song is a poor fit for a cheerful product; a party song is a poor fit for a bank. "
     "A song flagged explicit_language, sexual, alcohol, drugs or violence is never picked for children's "
@@ -306,7 +319,8 @@ PICK_SYSTEM_PROMPT = (
     "brief, prefer Romanian lyrics when the fit is otherwise equal.\n"
     "The clip is usually filmed quickly on a phone. Pick for the product and for what an ad for it needs (a "
     "fizzy drink wants lift, a bank wants calm trust), not for the room's light or a still camera; mention light "
-    "or camera movement in a reason only when it helps.\n"
+    "or camera movement in a reason only when it helps. When the request gives a category to pick for, pick for "
+    "that one.\n"
     "Pick up to three songs, best first. Fit comes first. Variety among the three (different tempo, energy or "
     "mood) only breaks ties between songs of similar fit; never take a weaker song for variety.\n"
     "Some song ids may be listed as shown to the last customers. That list never touches the first pick: the "
@@ -318,16 +332,16 @@ PICK_SYSTEM_PROMPT = (
     "A reason speaks only of what suits the product: it never says that a song is safe, has no flags or has no "
     "problematic subject. "
     "Write in Romanian with correct diacritics (ă, â, î, ș, ț; ș and ț with a comma below).\n"
-    "clip_summary: when frames are attached, one short sentence on what the clip shows: the object, the "
-    "setting, the light, the camera movement. When no frames are attached, an empty string. Never describe, "
-    "guess at or mention people.\n"
-    "category: what the ad is for, judged from the frames and the brief, never from people: id is one of the "
-    "listed category ids, or an empty string when nothing shows it (a test pattern, a plain object); confidence "
-    "from 0 to 1; why is a short Romanian phrase of at most 8 words naming what shows it. A brand category "
-    "given in the request may have been chosen on a form before filming: when the frames clearly show another "
-    "kind of product, trust the frames, report that category here and pick the songs for it. Otherwise (no "
-    "frames, or frames that do not clearly show another product) pick for the given category, and still report "
-    "here what you see yourself.\n"
+)
+
+_PICK_CATEGORY_FIELD = (
+    "category: what the ad is for, judged from the brief, never from people: id is one of the listed category "
+    "ids, or an empty string when nothing shows it; confidence from 0 to 1; why is a short Romanian phrase of at "
+    "most 8 words naming what shows it. When a brand category is given, pick the songs for it, and still report "
+    "here what the brief itself shows.\n"
+)
+
+_PICK_FIELDS = (
     "For each pick: the song_id exactly as given, a fit from 0 to 1 (how well it suits this brief, category and "
     "clip) and one concrete sentence of at most 16 words that names what in the brief, the category or the clip "
     "the song answers and how (its tempo, energy, a mood, or in plain words what the song is about). Never quote "
@@ -338,27 +352,95 @@ PICK_SYSTEM_PROMPT = (
     "words. A tempo is written like \"100 BPM\"."
 )
 
+# Without a look at the clip (no clip, or the look failed): the pick also reads the category from the brief.
+PICK_SYSTEM_PROMPT = _PICK_RULES + _PICK_CATEGORY_FIELD + _PICK_FIELDS
+# After a look: the clip's category is known already, so the reply is the picks only (a shorter answer).
+PICK_SEEN_SYSTEM_PROMPT = _PICK_RULES + _PICK_FIELDS
+
 PICK_JSON_RULE = (
     "\nReply with one JSON object only: no prose, no code fences. Its shape: "
-    '{"clip_summary": "", "category": {"id": "", "confidence": 0.0, "why": ""}, '
+    '{"category": {"id": "", "confidence": 0.0, "why": ""}, '
     '"picks": [{"song_id": "...", "fit": 0.0, "reason": "..."}]}'
 )
+PICK_SEEN_JSON_RULE = (
+    "\nReply with one JSON object only: no prose, no code fences. Its shape: "
+    '{"picks": [{"song_id": "...", "fit": 0.0, "reason": "..."}]}'
+)
+
+CATEGORY_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"id": {"type": "string"}, "confidence": {"type": "number"}, "why": {"type": "string"}},
+    "required": ["id", "confidence", "why"],
+    "additionalProperties": False,
+}
 
 PICK_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {
-        "clip_summary": {"type": "string"},
-        "category": {
-            "type": "object",
-            "properties": {"id": {"type": "string"}, "confidence": {"type": "number"}, "why": {"type": "string"}},
-            "required": ["id", "confidence", "why"],
-            "additionalProperties": False,
-        },
-        "picks": RESPONSE_SCHEMA["properties"]["songs"],
-    },
-    "required": ["clip_summary", "category", "picks"],
+    "properties": {"category": CATEGORY_SCHEMA, "picks": RESPONSE_SCHEMA["properties"]["songs"]},
+    "required": ["category", "picks"],
     "additionalProperties": False,
 }
+PICK_SEEN_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"picks": RESPONSE_SCHEMA["properties"]["songs"]},
+    "required": ["picks"],
+    "additionalProperties": False,
+}
+
+
+# ------------------------------------------------------------------------------------- the look at the clip
+
+LOOK_SYSTEM_PROMPT = (
+    "You look at frames of a short phone clip a brand filmed for a product ad, and say what product it shows and "
+    "what an ad for it needs. Never describe, guess at or mention people. Write in Romanian with correct "
+    "diacritics (ă, â, î, ș, ț).\n"
+    "clip_summary: one short sentence on what the clip shows: the object, the setting, the light.\n"
+    "category: id is one of the listed category ids, or an empty string when no product shows (a test pattern, "
+    "an empty table); confidence from 0 to 1; why is a phrase of at most 8 words naming what shows it.\n"
+    "product: 2 to 6 words naming the product (empty when none shows).\n"
+    "ad_needs: at most 12 words on what an ad for this product needs from its music (for example: avânt și "
+    "prospețime; încredere calmă)."
+)
+LOOK_JSON_RULE = (
+    "\nReply with one JSON object only: no prose, no code fences. Its shape: "
+    '{"clip_summary": "", "category": {"id": "", "confidence": 0.0, "why": ""}, "product": "", "ad_needs": ""}'
+)
+LOOK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"clip_summary": {"type": "string"}, "category": CATEGORY_SCHEMA, "product": {"type": "string"},
+                   "ad_needs": {"type": "string"}},
+    "required": ["clip_summary", "category", "product", "ad_needs"],
+    "additionalProperties": False,
+}
+
+
+def build_look_content(frames: list[bytes], categories: list[dict] | None) -> list[dict]:
+    """The look's user message: the frames and the category list, nothing else."""
+    content: list[dict] = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                        "data": base64.standard_b64encode(j).decode("ascii")}}
+                           for j in frames]
+    lines = [f"{len(frames)} frame(s) of the clip are attached above."]
+    if categories:
+        listed = "; ".join(f"{c['id']}: {c['label']}" for c in categories if c.get("id"))
+        lines.append(f"Ad categories (id: label): {listed}.")
+    content.append({"type": "text", "text": "\n".join(lines)})
+    return content
+
+
+def _clean(value: Any, limit: int) -> str | None:
+    return " ".join(str(value or "").split()).translate(_CEDILLA)[:limit] or None
+
+
+def parse_look(text: str, category_ids: set[str]) -> dict:
+    """{"clip_summary", "category": see parse_category, "product", "ad_needs"}; raises ModelError when the answer
+    says nothing at all."""
+    data = json_object_in(text)
+    out = {"clip_summary": _clean(data.get("clip_summary"), 240),
+           "category": parse_category(data.get("category"), category_ids),
+           "product": _clean(data.get("product"), 60), "ad_needs": _clean(data.get("ad_needs"), 120)}
+    if not out["clip_summary"] and not out["product"] and out["category"] is None:
+        raise ModelError("the look answer is empty")
+    return out
 
 
 def parse_category(data: Any, category_ids: set[str]) -> dict | None:

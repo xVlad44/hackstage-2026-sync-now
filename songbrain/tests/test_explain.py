@@ -71,6 +71,7 @@ def clean_env(monkeypatch):
     """Never read .env here (it may say SYNC_NOW_LLM=cli) and start every test from a known environment."""
     monkeypatch.setattr(llm, "load_env", lambda: None)
     for name in ("SYNC_NOW_LLM", "SYNC_NOW_CLI_TIMEOUT", "SYNC_NOW_CLI_MODEL", "SYNC_NOW_CLI_EFFORT", "SYNC_NOW_PICK",
+                 "SYNC_NOW_LOOK_TIMEOUT", "SYNC_NOW_LOOK_MODEL",
                  "SYNC_NOW_PICK_TIMEOUT", *SECRET_VARS):
         monkeypatch.delenv(name, raising=False)
 
@@ -339,7 +340,7 @@ def test_pick_through_the_cli_child(fake_cli, monkeypatch):
     assert out["ok"] is True and out["failure"] is None and out["model"] == "claude-sonnet-fake"
     assert [p["song_id"] for p in out["picks"]] == ["zeu", "vis"]
     assert "potrivește" in out["picks"][0]["reason"]  # cedilla normalised
-    assert out["clip_summary"] is None and out["saw_frames"] is False
+    assert out["category"] is None  # PICK_ANSWER carries no category object
     seen = fake_cli()
     assert seen["env"] == {name: None for name in SECRET_VARS}
     assert seen["argv"][-1] == llm.PICK_SYSTEM_PROMPT + llm.PICK_JSON_RULE
@@ -352,8 +353,8 @@ def test_pick_through_the_cli_child(fake_cli, monkeypatch):
 def test_pick_cap_kills_a_slow_child(fake_cli, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
     t0 = time.monotonic()
-    out = ex.pick("cli", OFFERED, brief="x", timeout=1.0)
-    assert time.monotonic() - t0 < 2.5
+    out = ex.pick("cli", OFFERED, brief="x", timeout=2.0)  # 1 s can pass before a loaded machine starts the child
+    assert time.monotonic() - t0 < 3.5
     assert out["ok"] is False and out["failure"] == "timeout" and out["note"] == ex.TIMEOUT_NOTE
     time.sleep(0.5)  # the child got the same deadline and is killed by llm_cli
     with pytest.raises(ProcessLookupError):
@@ -386,3 +387,67 @@ def test_explain_without_candidates_never_picks(monkeypatch):
     monkeypatch.setattr(llm_cli, "ask", lambda *a, **k: {"text": json.dumps(ANSWER), "model": "m"})
     ex.explain(brief="cafea caldă")
     assert calls == []
+
+
+# ------------------------------------------------------------------------------------------------- the look
+
+LOOK_ANSWER = {"clip_summary": "O doză roșie pe un scaun albastru, în lumină slabă.",
+               "category": {"id": "soft_drinks", "confidence": 0.93, "why": "o doză de suc"},
+               "product": "doză de suc", "ad_needs": "avânt şi prospețime"}
+LOOK_CATEGORIES = [{"id": "coffee", "label": "Cafea"}, {"id": "soft_drinks", "label": "Băuturi răcoritoare"}]
+
+
+def test_look_through_the_cli_child(fake_cli, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_ANSWER", json.dumps(LOOK_ANSWER, ensure_ascii=False))
+    monkeypatch.setenv("SYNC_NOW_LOOK_MODEL", "haiku")
+    out = ex.look("cli", CLIP, None, LOOK_CATEGORIES)
+    assert out["status"] == "ok" and out["saw_frames"] is True and out["model"] == "claude-sonnet-fake"
+    assert out["category"] == {"id": "soft_drinks", "confidence": 0.93, "why": "o doză de suc"}
+    assert out["product"] == "doză de suc" and out["ad_needs"] == "avânt și prospețime"  # cedilla normalised
+    seen = fake_cli()
+    assert seen["env"] == {name: None for name in SECRET_VARS}
+    assert seen["argv"][seen["argv"].index("--model") + 1] == "haiku"
+    assert seen["argv"][-1] == llm.LOOK_SYSTEM_PROMPT + llm.LOOK_JSON_RULE
+    blocks = _blocks(seen)
+    assert len([b for b in blocks if b["type"] == "image"]) == ex.LOOK_FRAMES == 2
+    assert "soft_drinks: Băuturi răcoritoare" in blocks[-1]["text"] and "Songs" not in blocks[-1]["text"]
+
+
+def test_look_model_defaults_to_the_cli_model(monkeypatch):
+    monkeypatch.setenv("SYNC_NOW_CLI_MODEL", "sonnet")
+    assert ex.look_model() == "sonnet"
+    monkeypatch.setenv("SYNC_NOW_LOOK_MODEL", "haiku")
+    assert ex.look_model() == "haiku"
+    assert ex.look_timeout_s() == 6.0
+    monkeypatch.setenv("SYNC_NOW_LOOK_TIMEOUT", "4")
+    assert ex.look_timeout_s() == 4.0
+
+
+def test_look_timeout_kills_a_slow_child(fake_cli, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
+    t0 = time.monotonic()
+    out = ex.look("cli", CLIP, None, LOOK_CATEGORIES, timeout=2.0)
+    assert time.monotonic() - t0 < 3.5
+    assert out["status"] == "timeout" and out["saw_frames"] is False and out["category"] is None
+
+
+def test_look_error_and_bad_answer(fake_cli, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "error")
+    assert ex.look("cli", CLIP, None, LOOK_CATEGORIES)["status"] == "error"
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
+    monkeypatch.setenv("FAKE_CLAUDE_ANSWER", json.dumps({"clip_summary": "", "product": ""}))
+    assert ex.look("cli", CLIP, None, LOOK_CATEGORIES)["status"] == "error"  # says nothing at all
+
+
+def test_look_skips_frames_with_a_face(monkeypatch):
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: True)
+    monkeypatch.setattr(llm_cli, "ask", lambda *a, **k: pytest.fail("no call when a face shows"))
+    out = ex.look("cli", CLIP, None, LOOK_CATEGORIES)
+    assert out["status"] == "skipped_face" and out["note"] == ex.FACE_NOTE
+    assert ex.look("cli", None)["status"] == "none"
+
+
+def test_parse_look_is_strict_about_the_category():
+    out = llm.parse_look(json.dumps({**LOOK_ANSWER, "category": {"id": "weapons", "confidence": 0.9, "why": "x"}}),
+                         {"coffee", "soft_drinks"})
+    assert out["category"]["id"] is None and out["product"] == "doză de suc"

@@ -268,7 +268,8 @@ def add_ranks(offers: list[dict]) -> None:
             o[field] = f"{1 + sum(1 for other in offers if other[key] > o[key])} of {total}"
 
 
-def _pick_frames(clip_path: str | None, info: dict | None, deadline: float) -> tuple[list[bytes], str | None]:
+def _pick_frames(clip_path: str | None, info: dict | None, deadline: float,
+                 count: int = _match.FRAME_COUNT) -> tuple[list[bytes], str | None]:
     """Frames that may be sent (face guard: a face, or a check that could not run, sends none) and a note."""
     if not clip_path:
         return [], None
@@ -278,7 +279,8 @@ def _pick_frames(clip_path: str | None, info: dict | None, deadline: float) -> t
     budget = min(FRAME_TIMEOUT_S, deadline - time.monotonic() - 1.0)
     if budget <= 0.2:
         return [], NO_FRAMES_NOTE
-    frames = _match.sample_frames(clip_abs, float((info or {}).get("duration") or 0.0) or 10.0, timeout=budget)
+    frames = _match.sample_frames(clip_abs, float((info or {}).get("duration") or 0.0) or 10.0, count=count,
+                                  timeout=budget)
     if not frames:
         return [], NO_FRAMES_NOTE
     face = _match.frames_have_face(frames)
@@ -287,41 +289,128 @@ def _pick_frames(clip_path: str | None, info: dict | None, deadline: float) -> t
     return frames, None
 
 
-def _pick_once(backend: str, brief: str | None, customer_kind: str, category: str | None,
-               clip_path: str | None, info: dict | None, offers: list[dict], deadline: float,
-               recent: list[str], categories: list[dict] | None) -> dict:
-    frames, frame_note = _pick_frames(clip_path, info, deadline)
+def _capped(work, cap_s: float, deadline: float) -> tuple[Any, BaseException | None]:
+    """Run `work()` on a daemon thread; (its value, None), or (None, the exception), or (None, a timeout) when it is
+    still running at `deadline`. The model calls inside get the same deadline, so a child is killed on time."""
+    box: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box["value"] = work()
+        except BaseException as exc:  # noqa: BLE001 - reported to the caller
+            box["error"] = exc
+
+    worker = threading.Thread(target=run, name="model-call", daemon=True)
+    worker.start()
+    worker.join(max(0.0, deadline - time.monotonic()))
+    if worker.is_alive() or ("value" not in box and "error" not in box):
+        return None, PickTimeout(f"no answer within {cap_s:.1f} s")
+    return box.get("value"), box.get("error")
+
+
+# ------------------------------------------------------------------------------------------- the look at the clip
+
+LOOK_DEFAULT_TIMEOUT_S = 6.0
+LOOK_FRAMES = 2
+
+
+def look_timeout_s() -> float:
+    llm.load_env()
+    raw = os.environ.get("SYNC_NOW_LOOK_TIMEOUT", "").strip()
+    try:
+        value = float(raw) if raw else LOOK_DEFAULT_TIMEOUT_S
+    except ValueError:
+        return LOOK_DEFAULT_TIMEOUT_S
+    return value if value > 0 else LOOK_DEFAULT_TIMEOUT_S
+
+
+def look_model() -> str:
+    """The command line's model for the look: SYNC_NOW_LOOK_MODEL, else the pick's (SYNC_NOW_CLI_MODEL)."""
+    llm.load_env()
+    return os.environ.get("SYNC_NOW_LOOK_MODEL", "").strip() or llm_cli.model_alias()
+
+
+def look(backend: str, clip_path: str | None, info: dict | None = None, categories: list[dict] | None = None,
+         *, timeout: float | None = None) -> dict:
+    """One small model call with LOOK_FRAMES frames of the clip and the category list: what it shows, the product,
+    what an ad for it needs, its category. Never raises. Returns {"status": "ok" | "timeout" | "error" |
+    "skipped_face" | "none", "elapsed_s", "model", "saw_frames", "clip_summary", "category", "product",
+    "ad_needs", "note"}; "none" when there is no clip, "skipped_face" when a face (or a face check that could not
+    run) kept the frames back, so no call was made. Cap: `timeout` or SYNC_NOW_LOOK_TIMEOUT (default 6 s).
+    On the command line the model is look_model(); the API path uses the configured SYNC_NOW_MODEL."""
+    t0 = time.monotonic()
+    out: dict[str, Any] = {"status": "none", "elapsed_s": 0.0, "model": None, "saw_frames": False,
+                           "clip_summary": None, "category": None, "product": None, "ad_needs": None, "note": None}
+    if not clip_path:
+        return out
+    cap = look_timeout_s() if timeout is None else float(timeout)
+    deadline = t0 + cap
+    ids = {c["id"] for c in categories or [] if c.get("id")}
+
+    def work() -> dict:
+        frames, note = _pick_frames(clip_path, info, deadline, count=LOOK_FRAMES)
+        if not frames:
+            return {"status": "skipped_face" if note in (FACE_NOTE, FACE_UNCHECKED_NOTE) else "error", "note": note}
+        content = llm.build_look_content(frames, categories)
+        remaining = deadline - time.monotonic()
+        if remaining < 0.5:
+            raise PickTimeout("no time left for the look")
+        if backend == "cli":
+            model = look_model()
+            answer = llm_cli.ask(llm.LOOK_SYSTEM_PROMPT + llm.LOOK_JSON_RULE, content, timeout=remaining, model=model)
+            text, model = answer["text"], answer.get("model") or model
+        else:
+            model = llm.model_id()
+            text = llm.ask(llm.LOOK_SYSTEM_PROMPT, llm.LOOK_SCHEMA, content, timeout=remaining)
+        return {"status": "ok", "model": model, "saw_frames": True, **llm.parse_look(text, ids)}
+
+    value, exc = _capped(work, cap, deadline)
+    if exc is None:
+        out.update(value)
+    else:
+        mine = isinstance(exc, (llm.ModelError, llm_cli.CliError, PickTimeout))
+        log.warning("look via %s failed: %s%s", backend, type(exc).__name__, f" ({exc})" if mine else "")
+        out.update(status="timeout" if _failure_note(exc) == TIMEOUT_NOTE else "error")
+    out["elapsed_s"] = round(time.monotonic() - t0, 2)
+    return out
+
+
+# ------------------------------------------------------------------------------------------- the pick (text only)
+
+def _pick_once(backend: str, brief: str | None, customer_kind: str, category: str | None, info: dict | None,
+               offers: list[dict], deadline: float, recent: list[str], categories: list[dict] | None,
+               seen: dict | None) -> dict:
     measured = info if info and info.get("measured") else None
-    content = llm.build_user_content(brief, customer_kind, measured, offers, frames, category=category,
-                                     recent=recent, categories=categories)
+    content = llm.build_user_content(brief, customer_kind, measured, offers, [], category=category,
+                                     recent=recent, categories=None if seen else categories, seen=seen)
     remaining = deadline - time.monotonic()
     if remaining < 0.5:
         raise PickTimeout("no time left for the model")
+    system, rule, schema = ((llm.PICK_SEEN_SYSTEM_PROMPT, llm.PICK_SEEN_JSON_RULE, llm.PICK_SEEN_SCHEMA) if seen
+                            else (llm.PICK_SYSTEM_PROMPT, llm.PICK_JSON_RULE, llm.PICK_SCHEMA))
     if backend == "cli":
-        answer = llm_cli.ask(llm.PICK_SYSTEM_PROMPT + llm.PICK_JSON_RULE, content, timeout=remaining)
+        answer = llm_cli.ask(system + rule, content, timeout=remaining)
         text, model = answer["text"], answer.get("model") or llm_cli.model_alias()
     else:
         model = llm.model_id()
-        text = llm.ask(llm.PICK_SYSTEM_PROMPT, llm.PICK_SCHEMA, content, timeout=remaining)
+        text = llm.ask(system, schema, content, timeout=remaining)
     parsed = llm.parse_pick(text, {o["song_id"] for o in offers},
                             category_ids={c["id"] for c in categories or [] if c.get("id")})
-    return {"model": model, "saw_frames": bool(frames), "clip_summary": parsed["clip_summary"] if frames else None,
-            "picks": parsed["picks"], "note": frame_note, "category": parsed["category"]}
+    return {"model": model, "picks": parsed["picks"], "category": None if seen else parsed["category"]}
 
 
 def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = None, customer_kind: str = "agency",
-         category: str | None = None, clip_path: str | None = None, info: dict | None = None,
-         timeout: float | None = None, recent: list[str] | None = None,
-         categories: list[dict] | None = None) -> dict:
-    """Ask the model once to choose up to three of `offered` ((catalogue entry, analysis) pairs), best first.
+         category: str | None = None, info: dict | None = None, timeout: float | None = None,
+         recent: list[str] | None = None, categories: list[dict] | None = None, seen: dict | None = None) -> dict:
+    """Ask the model once, text only, to choose up to three of `offered` ((catalogue entry, analysis) pairs).
 
-    Hard wall-clock cap: `timeout` or SYNC_NOW_PICK_TIMEOUT (default 8 s), frames and face check included. Returns
-    {"ok", "picks", "backend", "model", "saw_frames", "clip_summary", "note", "failure", "elapsed_s"}; never raises.
-    "failure" is None, "timeout" or "error"; on failure "picks" is empty and "note" says why.
-    `categories` ([{"id", "label"}]): the model also reports which one the ad is for ("category", see
-    llm.parse_category; None when it gave none). `recent`: song ids shown to the last customers, most recent
-    first; the model is told to avoid repeating them.
-    The songs go to the model in a fresh random order on every call (a model tends to favour positions).
+    Hard wall-clock cap: `timeout` or SYNC_NOW_PICK_TIMEOUT (default 8 s). Returns {"ok", "picks", "backend",
+    "model", "category", "note", "failure", "elapsed_s"}; never raises. "failure" is None, "timeout" or "error";
+    on failure "picks" is empty and "note" says why.
+    `seen` is what look() found ({"clip_summary", "product", "ad_needs", "category": text}); it goes to the model as
+    text and the reply is the picks only ("category" None). Without it the model also reports the category from
+    the brief, out of `categories` ([{"id", "label"}]; see llm.parse_category). `recent`: song ids shown to the
+    last customers, most recent first. The songs go to the model in a fresh random order on every call.
     """
     t0 = time.monotonic()
     cap = pick_timeout_s() if timeout is None else float(timeout)
@@ -331,26 +420,13 @@ def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = 
     random.shuffle(offers)
     offered_ids = {o["song_id"] for o in offers}
     recent_ids = [sid for sid in dict.fromkeys(recent or []) if sid in offered_ids]
-    box: dict[str, Any] = {}
 
-    def work() -> None:
-        try:
-            box["value"] = _pick_once(backend, brief, customer_kind, category, clip_path, info, offers, deadline,
-                                      recent_ids, categories)
-        except BaseException as exc:  # noqa: BLE001 - reported to the caller as a fallback
-            box["error"] = exc
-
-    worker = threading.Thread(target=work, name="pick", daemon=True)
-    worker.start()
-    worker.join(max(0.0, deadline - time.monotonic()))
-    out: dict[str, Any] = {"ok": False, "picks": [], "backend": backend, "model": None, "saw_frames": False,
-                           "clip_summary": None, "note": None, "failure": None, "category": None}
-    if worker.is_alive() or ("value" not in box and "error" not in box):
-        exc: BaseException = PickTimeout(f"no pick within {cap:.1f} s")
-    else:
-        exc = box.get("error")  # type: ignore[assignment]
+    value, exc = _capped(lambda: _pick_once(backend, brief, customer_kind, category, info, offers, deadline,
+                                            recent_ids, categories, seen), cap, deadline)
+    out: dict[str, Any] = {"ok": False, "picks": [], "backend": backend, "model": None, "note": None,
+                           "failure": None, "category": None}
     if exc is None:
-        out.update(box["value"], ok=True)
+        out.update(value, ok=True)
     else:
         mine = isinstance(exc, (llm.ModelError, llm_cli.CliError, PickTimeout))
         log.warning("pick via %s fell back to features: %s%s", backend, type(exc).__name__,

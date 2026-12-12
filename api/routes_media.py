@@ -241,6 +241,10 @@ def log_match(brief: str | None, clip_path: str | None, customer_kind: str, cate
             "picked_by": explain.get("source") or "features", "backend": explain.get("backend"),
             "saw_frames": explain.get("saw_frames"), "clip_summary": explain.get("clip_summary"),
             "note": explain.get("note"), "recent": recent, "pin_key": pin_key,
+            # The two model calls: the look at the clip's frames, then the text-only pick.
+            "look": result.get("look") or explain.get("look") or "none",
+            "look_elapsed_s": result.get("look_elapsed_s", explain.get("look_elapsed_s")),
+            "pick_elapsed_s": result.get("pick_elapsed_s", explain.get("pick_elapsed_s")),
             "candidates":[{"song_id": c.get("song_id"), "score": c.get("score"),
                             "reason": (c.get("reasons") or [None])[0]}
                            for c in result["candidates"] if isinstance(c, dict)],

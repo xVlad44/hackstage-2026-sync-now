@@ -333,21 +333,32 @@ def test_category_label_gives_a_cue_when_the_brief_has_none(made_up, no_model):
 
 # ------------------------------------------------------------------------------------------------ the model chooses
 
-class FakeCli:
-    """Stands in for llm_cli.ask: records the call and answers like it ({"text", "model"})."""
+NO_PRODUCT_LOOK = {"clip_summary": "Un model de test colorat.", "category": {"id": "", "confidence": 0.1, "why": ""},
+                   "product": "", "ad_needs": ""}
 
-    def __init__(self, answer=None, delay=0.0, error=None):
+
+class FakeCli:
+    """Stands in for llm_cli.ask: records each call and answers like it ({"text", "model"}). Calls with the look's
+    system prompt go to `look_calls` and get `look`; every other call is a pick, in `calls`, and gets `answer`."""
+
+    def __init__(self, answer=None, delay=0.0, error=None, look=None, look_delay=0.0, look_error=None):
         self.calls: list[dict] = []
+        self.look_calls: list[dict] = []
         self._answer, self._delay, self._error = answer, delay, error
+        self._look, self._look_delay, self._look_error = look or NO_PRODUCT_LOOK, look_delay, look_error
 
     def __call__(self, system, content, *, timeout=None, model=None):
-        self.calls.append({"system": system, "content": content, "timeout": timeout})
-        if self._delay:
-            time.sleep(self._delay)
-        if self._error:
-            raise self._error
-        return {"text": "```json\n" + json.dumps(self._answer, ensure_ascii=False) + "\n```",
-                "model": "claude-fake", "wall_s": 0.1}
+        is_look = system.startswith(llm.LOOK_SYSTEM_PROMPT)
+        (self.look_calls if is_look else self.calls).append(
+            {"system": system, "content": content, "timeout": timeout, "model": model})
+        delay, error, answer = ((self._look_delay, self._look_error, self._look) if is_look
+                                else (self._delay, self._error, self._answer))
+        if delay:
+            time.sleep(delay)
+        if error:
+            raise error
+        return {"text": "```json\n" + json.dumps(answer, ensure_ascii=False) + "\n```",
+                "model": "claude-look" if is_look else "claude-fake", "wall_s": 0.1}
 
 
 def _cli_backend(monkeypatch, fake: FakeCli) -> FakeCli:
@@ -513,24 +524,28 @@ def test_no_backend_means_no_pick(made_up, monkeypatch):
     assert "explain" not in res and all(c["reasons"][-1] == m.NO_MODEL for c in res["candidates"])
 
 
-def test_pick_sees_clip_frames_only_without_a_face(made_up, monkeypatch):
-    fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Bun."), summary="Un model de test colorat.")))
+def test_frames_go_to_the_look_only_and_never_with_a_face(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Bun."))))
     monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
     res = m.match(clip_path=CLIP)
-    images = [b for b in fake.calls[0]["content"] if b["type"] == "image"]
-    assert 1 <= len(images) <= 4 and "Clip (measured locally)" in _sent_text(fake.calls[0])
+    images = [b for b in fake.look_calls[0]["content"] if b["type"] == "image"]
+    assert len(images) == 2  # LOOK_FRAMES
+    assert [b for b in fake.calls[0]["content"] if b["type"] == "image"] == []  # the pick is text only
+    assert "Clip (measured locally)" in _sent_text(fake.calls[0])
     assert res["explain"]["saw_frames"] is True and res["explain"]["clip_summary"] == "Un model de test colorat."
+    assert res["explain"]["look"] == "ok"
 
     monkeypatch.setattr(m, "frames_have_face", lambda frames: True)
     res = m.match(clip_path=CLIP)
+    assert len(fake.look_calls) == 1  # a face: the look is skipped, no call
     assert [b for b in fake.calls[-1]["content"] if b["type"] == "image"] == []
     assert res["explain"]["saw_frames"] is False and res["explain"]["clip_summary"] is None
-    assert res["explain"]["note"] == ex.FACE_NOTE
+    assert res["explain"]["note"] == ex.FACE_NOTE and res["explain"]["look"] == "skipped_face"
 
     monkeypatch.setattr(m, "frames_have_face", lambda frames: None)  # the check could not run: fail closed
     res = m.match(clip_path=CLIP)
-    assert [b for b in fake.calls[-1]["content"] if b["type"] == "image"] == []
-    assert res["explain"]["note"] == ex.FACE_UNCHECKED_NOTE
+    assert len(fake.look_calls) == 1
+    assert res["explain"]["note"] == ex.FACE_UNCHECKED_NOTE and res["explain"]["look"] == "skipped_face"
 
 
 def test_api_backend_pick_uses_the_sdk_path(made_up, monkeypatch):
@@ -804,8 +819,13 @@ def test_new_category_profiles_steer_the_ranking(made_up, no_model):
     assert all(m.NO_SIGNAL_REASON in c["reasons"] for c in first("other"))
 
 
+def _look(category, summary="O doză roșie pe un scaun.", product="doză de suc", needs="avânt și prospețime"):
+    return {"clip_summary": summary, "category": category, "product": product, "ad_needs": needs}
+
+
 def _clip_pick(monkeypatch, category, *picks):
-    fake = _cli_backend(monkeypatch, FakeCli(_with_category(category, *picks)))
+    """A clip whose look reads `category`; the pick answers `picks` (and no category: it has the look's)."""
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(*picks), look=_look(category)))
     monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
     return fake
 
@@ -817,10 +837,15 @@ def test_the_clip_beats_the_form(made_up, monkeypatch):
     assert res["category_used"] == "soft_drinks"
     assert res["category_conflict"] == {"sent": "coffee", "detected": "soft_drinks"}
     assert res["detected_category"]["id"] == "soft_drinks" and res["detected_category"]["source"] == "model"
-    assert "Brand category: Cafea (coffee)." in _sent_text(fake.calls[0])  # the form's choice is still told
+    text = _sent_text(fake.calls[0])
+    assert ("Brand category: Băuturi răcoritoare (soft_drinks): the clip clearly shows it, although the form said "
+            "Cafea (coffee).") in text
+    assert "Category the clip shows: Băuturi răcoritoare (soft_drinks), confidence 0.80." in text
+    assert "Product: doză de suc." in text and "What an ad for it needs from its music: avânt și prospețime." in text
+    assert "Ad categories" not in text  # the pick does not read the category again
     system = fake.calls[0]["system"]
-    assert "trust the frames" in system and "a fizzy drink wants lift" in system
-    assert "never for all three picks" in system
+    assert system == llm.PICK_SEEN_SYSTEM_PROMPT + llm.PICK_SEEN_JSON_RULE
+    assert "a fizzy drink wants lift" in system and "never for all three picks" in system
 
 
 def test_a_weak_reading_does_not_beat_the_form(made_up, monkeypatch):
@@ -860,3 +885,74 @@ def test_a_detected_category_that_wins_also_sets_the_rules(made_up, monkeypatch)
 def test_category_conflict_is_null_without_a_model(made_up, no_model):
     res = m.match(brief="o doză de suc", category="coffee", categories=CATEGORIES)
     assert res["category_conflict"] is None and res["category_used"] == "coffee"
+
+
+# ------------------------------------------------------------------------------- two calls: the look, then the pick
+
+CAN_LOOK = _look({"id": "soft_drinks", "confidence": 0.93, "why": "o doză de suc"})
+
+
+def test_look_then_text_pick_reports_both_timings(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("zeu", 0.9, "Avânt pentru o doză rece.")), look=CAN_LOOK))
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
+    res = m.match(clip_path=CLIP, category="coffee", categories=CATEGORIES)
+    rec = res["explain"]
+    assert rec["look"] == "ok" and rec["look_model"] == "claude-look" and rec["model"] == "claude-fake"
+    assert rec["elapsed_s"] == round(rec["look_elapsed_s"] + rec["pick_elapsed_s"], 2)
+    assert rec["saw_frames"] is True and rec["clip_summary"] == "O doză roșie pe un scaun."
+    assert res["detected_category"]["source"] == "model" and res["detected_category"]["confidence"] == 0.93
+    assert res["category_used"] == "soft_drinks" and res["category_conflict"]["detected"] == "soft_drinks"
+    assert len(fake.look_calls) == 1 and len(fake.calls) == 1
+    assert fake.look_calls[0]["timeout"] <= ex.LOOK_DEFAULT_TIMEOUT_S
+
+
+def test_without_a_clip_there_is_no_look(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_with_category({"id": "coffee", "confidence": 0.8, "why": "espresso"},
+                                                            ("ras", 0.8, "Bun."))))
+    res = m.match(brief="ofertă la espresso", categories=CATEGORIES)
+    assert fake.look_calls == [] and res["explain"]["look"] == "none"
+    assert fake.calls[0]["system"] == llm.PICK_SYSTEM_PROMPT + llm.PICK_JSON_RULE  # still reads the brief's category
+    assert res["detected_category"]["id"] == "coffee" and res["detected_category"]["source"] == "model"
+
+
+@pytest.mark.parametrize("look_kw, status", [({"look_delay": 4.0}, "timeout"),
+                                             ({"look_error": llm_cli.CliError("exit 1")}, "error")])
+def test_a_failed_look_never_blocks_the_pick(made_up, monkeypatch, look_kw, status):
+    monkeypatch.setenv("SYNC_NOW_LOOK_TIMEOUT", "2")
+    fake = _cli_backend(monkeypatch, FakeCli(_with_category({"id": "", "confidence": 0.0, "why": ""},
+                                                            ("ras", 0.8, "Bun.")), **look_kw))
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
+    t0 = time.monotonic()
+    res = m.match(clip_path=CLIP, category="coffee", categories=CATEGORIES)
+    assert time.monotonic() - t0 < 3.5
+    rec = res["explain"]
+    assert rec["status"] == "done" and rec["look"] == status and rec["saw_frames"] is False
+    assert res["candidates"][0]["song_id"] == "ras"
+    assert res["category_used"] == "coffee" and res["category_conflict"] is None  # the category sent goes on
+    assert "Brand category: Cafea (coffee)." in _sent_text(fake.calls[0])
+    assert fake.calls[0]["system"] == llm.PICK_SYSTEM_PROMPT + llm.PICK_JSON_RULE  # the no-look reply shape
+
+
+def test_a_failed_pick_keeps_the_looks_reading(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(error=llm_cli.CliError("exit 1"), look=CAN_LOOK))
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
+    res = m.match(clip_path=CLIP, category="coffee", categories=CATEGORIES)
+    assert res["explain"]["status"] == "failed" and res["explain"]["look"] == "ok"
+    assert res["category_used"] == "soft_drinks" and res["detected_category"]["source"] == "model"
+    assert all(c["reasons"][-1] == m.PICK_ERROR_REASON for c in res["candidates"])
+
+
+def test_api_backend_makes_both_calls(made_up, monkeypatch):
+    both = {**CAN_LOOK, **_answer(("tare", 0.8, "Caldă și energică."))}  # one fake answer serves both parsers
+    client = FakeClient(both)
+    monkeypatch.setenv("SYNC_NOW_LLM", "api")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setattr(llm, "make_client", lambda timeout: client)
+    monkeypatch.setattr(llm_cli, "ask", lambda *a, **k: pytest.fail("path B must not run"))
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
+    res = m.match(clip_path=CLIP, categories=CATEGORIES)
+    look, pick = client.calls
+    assert look["system"] == llm.LOOK_SYSTEM_PROMPT and look["output_config"]["format"]["schema"] == llm.LOOK_SCHEMA
+    assert pick["system"] == llm.PICK_SEEN_SYSTEM_PROMPT
+    assert pick["output_config"]["format"]["schema"] == llm.PICK_SEEN_SCHEMA
+    assert res["candidates"][0]["song_id"] == "tare" and res["category_used"] == "soft_drinks"

@@ -487,20 +487,24 @@ def mood_reason(analysis: dict, want: dict) -> str:
 # ------------------------------------------------------------------------------------------------------------- frames
 
 def sample_frames(clip_abs: Path, duration: float, count: int = FRAME_COUNT, timeout: float = 2.0) -> list[bytes]:
-    """Up to `count` small JPEG frames spread over the clip (ffmpeg, local)."""
-    rate = count / max(duration, 0.5)
+    """Up to `count` small JPEG frames spread over the clip, at i * duration / count (ffmpeg, local).
+
+    Each frame is reached by input seeking (-ss before -i), so only the frames wanted are decoded: on a 10 s
+    1080p HEVC phone clip this takes a fraction of a second, where a fps filter over the whole clip took 1.6 s."""
+    times = [i * max(duration, 0.5) / count for i in range(count)]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
+    for t in times:
+        cmd += ["-ss", f"{t:.3f}", "-i", str(clip_abs)]
     with tempfile.TemporaryDirectory(prefix="sn_frames_") as tmp:
+        for i in range(len(times)):
+            cmd += ["-map", f"{i}:v:0", "-frames:v", "1", "-vf", f"scale={FRAME_WIDTH}:-2", "-q:v", "6",
+                    str(Path(tmp) / f"f_{i:02d}.jpg")]
         try:
-            subprocess.run(
-                ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(clip_abs), "-vf",
-                 f"fps={rate:.6f},scale={FRAME_WIDTH}:-2", "-frames:v", str(count), "-q:v", "6",
-                 str(Path(tmp) / "f_%02d.jpg")],
-                capture_output=True, timeout=max(0.2, timeout), check=True,
-            )
+            subprocess.run(cmd, capture_output=True, timeout=max(0.2, timeout), check=False)
         except (OSError, subprocess.SubprocessError) as exc:
             log.info("no frames sampled: %s", exc)
             return []
-        return [p.read_bytes() for p in sorted(Path(tmp).glob("f_*.jpg"))][:count]
+        return [p.read_bytes() for p in sorted(Path(tmp).glob("f_*.jpg")) if p.stat().st_size > 0][:count]
 
 
 _DETECTOR: Any = None
@@ -788,7 +792,9 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
 
     `category` is the customer's chosen category (an id such as "tech", or its label); `categories` the full list
     as [{"id", "label"}]. With `model_pick` and a backend configured the model chooses (see the module doc), also
-    reports the ad's category from the frames and the brief, and the result holds "explain": shape 4b plus
+    reports the ad's category (a separate small "look" call reads it from two frames of the clip; without one
+    the pick reads it from the brief), and the result holds "explain": shape 4b plus "look", "look_elapsed_s",
+    "pick_elapsed_s" and
     "status" ("done" when the model chose, "failed" when it fell back to features). Without a model there is no
     "explain" key, and the category comes from words in the brief (CATEGORY_WORDS).
     "detected_category" is {"id", "label", "source": "model" | "words" | None, "confidence", "why"}; "category_used"
@@ -839,32 +845,62 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
         return finish({"candidates": [_feature_candidate(s, want, info, target, signal, NO_MODEL)
                                       for s in ranked[:MAX_CANDIDATES]]}, by_words)
 
-    outcome = explainer.pick(backend, songs, brief=brief, customer_kind=customer_kind, category=req_text,
-                             clip_path=clip_path, info=info, recent=recent,
-                             categories=[{"id": cid, "label": label} for cid, label in labels.items()] or None)
+    cat_list = [{"id": cid, "label": label} for cid, label in labels.items()] or None
+    # 1. The look: a small call with two frames (none with a face) says what the clip shows. It never blocks the
+    #    pick: when it fails or is skipped, the pick goes on with the brief and the category sent.
+    seen = explainer.look(backend, clip_path, info, cat_list) if clip_path else {"status": "none", "elapsed_s": 0.0}
+    look_ok = seen.get("status") == "ok"
+    from_look = (_model_detection(seen["category"], labels)
+                 if look_ok and isinstance(seen.get("category"), dict) else None)
+    # 2. The category to pick for. The clip beats the form: a category sent may have been chosen before filming;
+    #    when the look reads another one with confidence CONFLICT_CONFIDENCE or more, the songs are for that one.
+    used, conflict = req_id, None
+    look_id = (from_look or {}).get("id")
+    if look_id and req_id and look_id != req_id and (from_look.get("confidence") or 0.0) >= CONFLICT_CONFIDENCE:
+        used, conflict = look_id, {"sent": req_id, "detected": look_id}
+    elif look_id and not req_id:
+        used = look_id
+    if used and used != rule_category:
+        want = wanted_for(brief, info, category_cue_text(used, req_text if used == req_id else None, labels))
+        ranked, signal = rank(songs, want, recent, used)
+    category_text = req_text
+    if conflict:
+        category_text = (f"{labels.get(used, used)} ({used}): the clip clearly shows it, although the form said "
+                         f"{req_text}")
+    elif used and not req_id:
+        category_text = f"{labels.get(used, used)} ({used}), as seen in the clip"
+    seen_text = None
+    if look_ok:
+        seen_text = {"clip_summary": seen.get("clip_summary"), "product": seen.get("product"),
+                     "ad_needs": seen.get("ad_needs"),
+                     "category": (f"{labels.get(look_id, look_id)} ({look_id}), confidence "
+                                  f"{float(from_look.get('confidence') or 0.0):.2f}") if look_id else "none"}
+    # 3. The pick, text only.
+    outcome = explainer.pick(backend, songs, brief=brief, customer_kind=customer_kind, category=category_text,
+                             info=info, recent=recent, categories=cat_list, seen=seen_text)
+    look_s = float(seen.get("elapsed_s") or 0.0)
+    pick_s = float(outcome.get("elapsed_s") or 0.0)
     explain_rec = {"source": "features", "backend": backend, "model": outcome.get("model"),
-                   "saw_frames": bool(outcome.get("saw_frames")), "clip_summary": outcome.get("clip_summary"),
-                   "songs": [], "note": outcome.get("note"), "elapsed_s": outcome.get("elapsed_s")}
+                   "saw_frames": look_ok, "clip_summary": seen.get("clip_summary") if look_ok else None,
+                   "songs": [], "note": seen.get("note") or outcome.get("note"),
+                   "elapsed_s": round(look_s + pick_s, 2), "look": seen.get("status") or "none",
+                   "look_elapsed_s": round(look_s, 2), "pick_elapsed_s": round(pick_s, 2)}
+    if look_ok:
+        explain_rec["look_model"] = seen.get("model")
     if not outcome.get("ok"):
         line = PICK_TIMEOUT_REASON if outcome.get("failure") == "timeout" else PICK_ERROR_REASON
         candidates = [_feature_candidate(s, want, info, target, signal, line) for s in ranked[:MAX_CANDIDATES]]
         explain_rec.update(status="failed", error=f"the model pick fell back to features ({outcome.get('failure')})",
-                           songs=explainer.feature_songs(candidates), saw_frames=False, clip_summary=None)
-        return finish({"candidates": candidates, "explain": explain_rec}, by_words)
+                           songs=explainer.feature_songs(candidates), note=outcome.get("note"))
+        return finish({"candidates": candidates, "explain": explain_rec}, from_look or by_words, used, conflict)
 
     by_id = {a["song_id"]: a for _, a in songs}
-    # The model's reading counts only when it had something to read: frames or a brief.
+    # The category reported: the look's reading of the clip; else the pick's reading of the brief (only when
+    # there is a brief to read); else the word list.
     found = outcome.get("category")
-    detected = (_model_detection(found, labels) if isinstance(found, dict) and (outcome.get("saw_frames") or brief)
-                else by_words)
-    # The clip beats the form: the category sent may have been chosen before filming. When the frames clearly
-    # show another product, the model picked for that one (its prompt says so) and the fillers follow it too.
-    used, conflict = req_id or detected.get("id"), None
-    if (req_id and outcome.get("saw_frames") and detected.get("source") == "model" and detected.get("id")
-            and detected["id"] != req_id and (detected.get("confidence") or 0.0) >= CONFLICT_CONFIDENCE):
-        used, conflict = detected["id"], {"sent": req_id, "detected": detected["id"]}
-        want = wanted_for(brief, info, category_cue_text(used, None, labels))
-        ranked, signal = rank(songs, want, recent, used)
+    detected = from_look or (_model_detection(found, labels) if isinstance(found, dict) and brief else by_words)
+    if not used and detected.get("id"):
+        used = detected["id"]
     picks = outcome["picks"][:MAX_CANDIDATES]
     # Best first, and nothing the model itself rates as a poor fit (it sometimes lists one only to say so).
     picks = sorted((p for p in picks if float(p["fit"]) >= MIN_PICK_FIT), key=lambda p: -float(p["fit"]))

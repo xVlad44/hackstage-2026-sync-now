@@ -115,6 +115,11 @@ with CutSpecs cut fresh. The result carries `"pinned": true` (false otherwise) a
 `pin`. A pinned pick is a saved earlier run; no screen may say it was computed just now. Every pick is logged to
 `data/logs/match.jsonl` (local only) with `picked_by` (`model`, `features` or `pin`) and, for a pin, `pin_key`.
 
+**Look, then pick.** With a clip, the model is asked twice: a short look at two frames (what the clip shows,
+the product, the category; cap `SYNC_NOW_LOOK_TIMEOUT`), then the pick from text only, which gets the look's
+answer in words. A look that fails, times out or is skipped (a face in the frames) never blocks the pick. The log
+line carries `look` (`ok`, `timeout`, `error`, `skipped_face`, `none`), `look_elapsed_s` and `pick_elapsed_s`.
+
 **Who picks.** When a model is configured (`SYNC_NOW_LLM`), the model picks up to three songs from every song on
 offer, from the brief, the brand category chosen on the start screen (`category` in the request body), what it sees
 in the clip, and each song's title, tempo, energy and moods. The artists' rules are not used for picking: a refusal

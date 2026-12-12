@@ -437,6 +437,19 @@ def test_category_conflict_reaches_both_responses_and_the_log(client, seats, dat
         wait_job(client, c["job_id"])
 
 
+def test_log_line_carries_the_two_calls(client, seats, data):
+    seats.match_explain = {**PICKED, "look": "ok", "look_elapsed_s": 2.4, "pick_elapsed_s": 5.1}
+    body = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": "agency"}).json()
+    last = json.loads((data / "logs" / "match.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert (last["look"], last["look_elapsed_s"], last["pick_elapsed_s"]) == ("ok", 2.4, 5.1)
+    seats.match_explain = None
+    client.post("/api/match", json={"brief": "x", "customer_kind": "agency"})
+    last = json.loads((data / "logs" / "match.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert last["look"] == "none" and last["look_elapsed_s"] is None and last["pick_elapsed_s"] is None
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
 def test_category_list_order(client, seats):
     client.post("/api/match", json={"brief": "x", "customer_kind": "agency"})
     ids = [c["id"] for c in seats.categories_seen[-1]]
