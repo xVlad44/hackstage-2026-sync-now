@@ -710,6 +710,8 @@ def check_style(value: Any) -> dict:
             style[key] = value[key]
     title = value.get("title")
     if title is not None:
+        if isinstance(title, str):  # the phone sends the field's own text; an empty field means no title
+            title = {"text": title}
         text = title.get("text") if isinstance(title, dict) else None
         if not isinstance(text, str):
             raise StyleError("Titlul este un obiect cu „text”.")

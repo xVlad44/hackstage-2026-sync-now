@@ -396,7 +396,10 @@ def test_check_style_fills_defaults_and_rejects_values_the_renderer_does_not_tak
     style = assist.check_style({"pace": "fast", "title": {"text": "  Vara  acum "}, "speed": 2})
     assert style == {**assist.DEFAULT_STYLE, "pace": "fast", "title": {"text": "Vara acum"}}
     assert assist.check_style({"title": {"text": ""}})["title"] is None
-    for bad in ({"pace": "turbo"}, {"zoom": "max"}, {"look": "sepia"}, {"format": "16:9"}, {"title": "Vara"},
+    # The phone sends the title field's own text: a string is its text, an empty one means no title.
+    assert assist.check_style({"title": " Vara "})["title"] == {"text": "Vara"}
+    assert assist.check_style({"title": ""})["title"] is None
+    for bad in ({"pace": "turbo"}, {"zoom": "max"}, {"look": "sepia"}, {"format": "16:9"}, {"title": 7},
                 {"title": {"text": "x" * 41}}, "fast"):
         with pytest.raises(assist.StyleError):
             assist.check_style(bad)
