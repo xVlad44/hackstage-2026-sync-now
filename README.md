@@ -14,10 +14,10 @@ Screens of the running build: [docs/screens](docs/screens/README.md).
 [/console](https://hack.xvlad.dev/console) and the artist's at [/console/artist](https://hack.xvlad.dev/console/artist).
 It runs from the team's laptop, so it answers only while the laptop is on at the event.
 
-**Film, 2 minutes, in Romanian:** [play it](https://github.com/xVlad44/hackstage-2026-sync-now/raw/main/docs/video/sync-now-prezentare.mp4), or open the file at
-[docs/video/sync-now-prezentare.mp4](docs/video/sync-now-prezentare.mp4).
+**Film, 2 minutes, in Romanian:** [watch it here](https://xvlad44.github.io/hackstage-2026-sync-now/film.html). The file itself is
+[docs/video/sync-now-prezentare.mp4](docs/video/sync-now-prezentare.mp4) ([download](https://github.com/xVlad44/hackstage-2026-sync-now/raw/main/docs/video/sync-now-prezentare.mp4)).
 
-[![SYNC NOW: the 2-minute film](docs/video/poster.jpg)](https://github.com/xVlad44/hackstage-2026-sync-now/raw/main/docs/video/sync-now-prezentare.mp4)
+[![SYNC NOW: the 2-minute film](docs/video/poster.jpg)](https://xvlad44.github.io/hackstage-2026-sync-now/film.html)
 
 ## Architecture
 
