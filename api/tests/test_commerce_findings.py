@@ -345,7 +345,7 @@ def test_budget_does_not_change_the_price_and_shows_on_the_licence(client):
                                         "use": {"paid": True, "paid_budget": "mult"}})
     assert r.status_code == 422
     s = sale(client, use={"paid": True, "paid_budget": "1000_5000"})
-    assert "promovare plătită, buget 1.000–5.000 EUR" in client.get(f"/licence/{s['licence_id']}").text
+    assert "Promovare plătită, buget 1.000–5.000 EUR" in client.get(f"/licence/{s['licence_id']}").text
 
 
 def test_policy_file_overrides_limits_and_a_bad_file_falls_back(client, data):
@@ -426,7 +426,8 @@ def test_price_rules_and_words(client):
     # the licence page: the price sentence follows the price source, no raw song id, the agreed words
     html = client.get(f"/licence/{sale(client)['licence_id']}").text
     assert "Preț calculat pornind de la prețul stabilit de artist. Nu s-a plătit nimic." in html
-    assert "grila de prețuri" not in html and "Cod piesă" not in html and "Tip de preț" in html
+    assert "grila de prețuri" not in html and "Cod piesă" not in html and "Tip de preț" not in html
+    assert "<dt>Difuzare</dt><dd>Organic</dd>" in html
     client.put("/api/rules/t-ana", json={"price_base": None})
     html = client.get(f"/licence/{sale(client, use={'videos': 2})['licence_id']}").text
     assert "Preț calculat din grila de prețuri. Nu s-a plătit nimic." in html and "2 clipuri" in html

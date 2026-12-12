@@ -26,6 +26,9 @@ Style (`job["style"]`, every key optional; without it the graph and the command 
   format   9:16 | 4:5 | 1:1: the output frame at the job's width (1080), a centred crop
 The result carries "style" (what was applied) and "output" (the frame); a skipped request is named in "note".
 
+After the render, sync/lite.py writes a light copy beside it (`<name>.lite.mp4`, ~400 kbit/s) for slow
+connections; a failed light pass leaves only the full file.
+
 sync/join.py uses the same normalise helpers and encoders to join several clips into one source clip.
 
 The edit decision list:
@@ -34,6 +37,11 @@ The edit decision list:
   fewer than three     cut on the beat grid (every two beats, at least ~0.8 s; first and last bar held when the
                        cut has three or more bars), alternate full and punched framing with small shifts of the
                        crop centre, and draw the pieces from the liveliest parts of the take in their order
+  shorter than the cut the montage keeps the cut's length: first 0.8x where that is enough, else the take is
+                       used again, pass after pass on the same beat grid (each pass reads the clip as its own
+                       input, joined with concat), later passes framed differently: the full/punched alternation
+                       flips, deeper punch-ins or pulls out, the crop anchor moves, footage already shown counts
+                       less; several shots are cycled through in order. The note says how many times
 """
 from __future__ import annotations
 
@@ -51,6 +59,7 @@ import numpy as np
 
 from common.paths import data_dir, to_abs, to_rel
 from sync.clipinfo import analyze
+from sync.lite import make_lite
 from sync.probe import resolve
 
 FPS = 30
@@ -96,25 +105,6 @@ def _bar_period(cut: dict) -> float:
     if len(db) >= 2:
         return float(np.median(np.diff(db)))
     return 4 * _beat_period(sorted(float(x) for x in cut.get("beats") or []))
-
-
-def _fit_length(cut: dict, clip_dur: float) -> tuple[float, str | None]:
-    """The output length: the cut's length, or the most whole bars that fit when the clip is shorter."""
-    length = _cut_length(cut)
-    if clip_dur + 0.5 / FPS >= length:
-        return length, None
-    bar = _bar_period(cut)
-    bounds = sorted({float(d) for d in cut.get("downbeats") or [] if 0 < float(d) <= length} | {length})
-    if not bounds:
-        bounds = [k * bar for k in range(1, int(length / bar) + 1)]
-    fit = [b for b in bounds if b <= clip_dur + 0.5 / FPS]
-    if not fit:
-        raise ValueError(f"clip is {clip_dur:.2f} s, shorter than one bar ({bar:.2f} s) of the cut")
-    new_len = max(fit)
-    bars = int(round(new_len / bar)) if bar > 0 else 0
-    note = (f"clip is {clip_dur:.2f} s, shorter than the {length:.2f} s cut: "
-            f"used {bars} whole bars ({new_len:.2f} s)")
-    return new_len, note
 
 
 # ------------------------------------------------------------------------------------------- edit planning
@@ -251,8 +241,8 @@ def _plan_onetake(cut: dict, length: float, desc: dict, motion: np.ndarray, pace
         speed = SPEED_MIN
         src_sizes = [max(1, int(math.ceil(s * speed))) for s in sizes]
         starts = _place_windows(src_sizes, ranges, mot)
-        if starts is None:
-            raise ValueError("not enough footage in the clip for the cut")
+        if starts is None:  # a take shorter than the cut: use it again, pass after pass, framed differently
+            return _plan_fill(cut, frames, ranges, mot, pace, zoom)
     pieces = []
     k_punch = 0
     for j, (f0, f1) in enumerate(zip(frames[:-1], frames[1:])):
@@ -264,6 +254,125 @@ def _plan_onetake(cut: dict, length: float, desc: dict, motion: np.ndarray, pace
             piece.update(_punch(zoom, *SHIFTS[k_punch % len(SHIFTS)]))
             k_punch += 1
         pieces.append(piece)
+    return pieces
+
+
+FILL_PUNCH = 1.28  # the deeper static punch-in of the odd fill passes (soft zoom)
+FILL_REUSE = 0.55  # motion credit kept by footage an earlier pass already showed, so the next pass looks elsewhere
+
+
+def _fill_framing(piece: dict, k: int, j: int, zoom: str, k_punch: int) -> bool:
+    """The framing of piece j of fill pass k (k >= 1): the full/punched alternation flips from pass to pass, odd
+    passes punch deeper (soft) or pull out instead of pushing in (strong), and the crop anchor moves on. True when
+    the piece was punched."""
+    if zoom == "off" or (j + k) % 2 == 0:
+        return False
+    dx, dy = SHIFTS[(k_punch + 2 * k) % len(SHIFTS)]
+    if zoom == "strong":
+        za, zb = ZOOM_STRONG if k % 2 == 0 else (ZOOM_STRONG[1], ZOOM_STRONG[0])
+        piece.update({"zoom": min(za, zb), "push": (za, zb), "dx": dx, "dy": dy})
+    elif k % 2 == 1:
+        piece.update({"zoom": FILL_PUNCH, "push": (FILL_PUNCH, FILL_PUNCH), "dx": dx, "dy": dy})
+    else:
+        piece.update({"zoom": PUNCH, "dx": dx, "dy": dy})
+    return True
+
+
+def _plan_fill(cut: dict, frames: list[int], ranges: list[tuple[int, int]], mot: np.ndarray, pace: str,
+               zoom: str) -> list[dict]:
+    """A take shorter than the cut: the cut keeps its length and the take is used again. Pieces stay on the beat
+    grid; they are grouped into passes, each pass laid over the take in order (most motion, footage an earlier pass
+    showed counting less), and every pass after the first is framed differently (`_fill_framing`). A piece longer
+    than the take can hold even at 0.8x is split on a beat first. Each piece carries its "pass"; the graph opens the
+    clip once per pass."""
+    if not ranges:
+        raise ValueError("not enough footage in the clip for the cut")
+    min_f = int(round(PACES.get(pace, PACES["normal"])[1] * FPS))
+    cap = max(b - a for a, b in ranges)
+    cap_dst = int(cap / SPEED_MIN)  # the longest piece the longest stretch of footage can fill at 0.8x
+    beat_f = sorted({int(round(float(b) * FPS)) for b in cut.get("beats") or []})
+    bounds = [frames[0]]
+    for a, b in zip(frames[:-1], frames[1:]):
+        cur = a
+        while b - cur > cap_dst:
+            cands = [x for x in beat_f if cur + min_f <= x <= min(cur + cap_dst, b - min_f)]
+            if not cands:
+                raise ValueError("not enough footage in the clip for the cut")
+            cur = max(cands)
+            bounds.append(cur)
+        bounds.append(b)
+    sizes = [b - a for a, b in zip(bounds[:-1], bounds[1:])]
+    total = sum(b - a for a, b in ranges)
+    uses = np.zeros(len(mot))
+    pieces: list[dict] = []
+    i, k, k_punch = 0, 0, 0
+    while i < len(sizes):
+        eff = mot * (FILL_REUSE ** uses)
+        placed = None
+        for j in range(len(sizes), i, -1):  # the most pieces that fit the take in one pass
+            if sum(sizes[i:j]) <= total:
+                starts = _place_windows(sizes[i:j], ranges, eff)
+                if starts is not None:
+                    placed = (j, starts, 1.0)
+                    break
+        if placed is None:
+            src = [max(1, int(math.ceil(sizes[i] * SPEED_MIN)))]
+            starts = _place_windows(src, ranges, eff)
+            if starts is None:
+                raise ValueError("not enough footage in the clip for the cut")
+            placed = (i + 1, starts, SPEED_MIN)
+        j_end, starts, speed = placed
+        for jj, s0 in zip(range(i, j_end), starts):
+            f0, f1 = bounds[jj], bounds[jj + 1]
+            src_len = max(1, int(math.ceil((f1 - f0) * speed)))
+            piece = {"src0": s0, "src1": s0 + src_len, "dst0": f0, "dst1": f1, "zoom": 1.0, "dx": 0.0, "dy": 0.0,
+                     "pass": k}
+            if k == 0:
+                if jj % 2 == 1 and zoom != "off":
+                    piece.update(_punch(zoom, *SHIFTS[k_punch % len(SHIFTS)]))
+                    k_punch += 1
+            elif _fill_framing(piece, k, jj - i, zoom, k_punch):
+                k_punch += 1
+            uses[s0:s0 + src_len] += 1
+            pieces.append(piece)
+        i, k = j_end, k + 1
+    return pieces
+
+
+def _plan_multishot_fill(cut: dict, length: float, desc: dict, n_src: int, zoom: str) -> list[dict] | None:
+    """Several shots, all together shorter than the cut: the cut is split on downbeats into as many parts as it
+    takes, and each part goes through the shots again in order (`_plan_multishot`), later passes with punch-ins on
+    every other piece. None when a part cannot be planned (the caller fills it as one take)."""
+    ranges = _shot_ranges(desc["shots"], n_src)
+    footage = sum(b - a for a, b in ranges)
+    n_out = int(round(length * FPS))
+    if len(ranges) < 2 or footage <= 0:
+        return None
+    downs = sorted({int(round(float(d) * FPS)) for d in cut.get("downbeats") or []})
+    beats = sorted({int(round(float(b) * FPS)) for b in cut.get("beats") or []})
+    edges = [0]
+    while n_out - edges[-1] > footage:  # each part no longer than the shots at normal speed, ending on a downbeat
+        lo, hi = edges[-1] + FPS, min(edges[-1] + footage, n_out - FPS)
+        cands = [d for d in downs if lo <= d <= hi] or [b for b in beats if lo <= b <= hi]
+        if not cands:
+            return None
+        edges.append(max(cands))
+    edges.append(n_out)
+    pieces: list[dict] = []
+    k_punch = 0
+    for k, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
+        t0, seg = a / FPS, (b - a) / FPS
+        sub = {**cut, "length": seg,
+               "beats": [float(x) - t0 for x in cut.get("beats") or [] if t0 - 1e-6 <= float(x) < t0 + seg],
+               "downbeats": [float(x) - t0 for x in cut.get("downbeats") or [] if t0 - 1e-6 <= float(x) < t0 + seg]}
+        part = _plan_multishot(sub, seg, desc, n_src)
+        if part is None:
+            return None
+        for j, p in enumerate(part):
+            p = {**p, "dst0": p["dst0"] + a, "dst1": p["dst1"] + a, "pass": k}
+            if k > 0 and _fill_framing(p, k, j, zoom, k_punch):
+                k_punch += 1
+            pieces.append(p)
     return pieces
 
 
@@ -413,23 +522,10 @@ def _normalise_steps(info: dict, rw: int, rh: int, hdr_mode: str) -> list[str]:
     return chain
 
 
-def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: int, hdr_mode: str,
-                 look: str = "", push: bool = True) -> str:
-    """The filter chain from [0:v] to [vout]. `look` is a filter chain laid over the finished montage; pieces with
-    a "push" (strong zoom) move inward during the piece when `push` is on, and stand at their start zoom if not."""
-    rot = info["rotation"]
-    W, H = info["width"], info["height"]
-    # pre-scale so the punched framing is about native output resolution; never upscale here
-    cover = max(out_w / W, out_h / H)
-    zmax = max([PUNCH] + [p.get("push", (0.0, p["zoom"]))[1] for p in pieces])
-    s = min(1.0, cover * zmax)
-    sw, sh = _even(W * s), _even(H * s)
-    # sizes in the raw (unrotated) orientation, for the scaler that runs before the transpose
-    rw, rh = (sh, sw) if rot in (90, 270) else (sw, sh)
-
-    chain = _normalise_steps(info, rw, rh, hdr_mode)
-    chain.append("setpts=PTS-STARTPTS")
-    chain.append(f"fps={FPS}")
+def _edit_steps(pieces: list[dict], offset: int, n_frames: int) -> list[str]:
+    """From the normalised source to `n_frames` output frames: `select` keeps each piece's source frames, `setpts`
+    puts them at their place (dst minus `offset`), `fps` fills the grid."""
+    chain = ["setpts=PTS-STARTPTS", f"fps={FPS}"]
     sel = "+".join(f"between(n,{p['src0']},{p['src1'] - 1})" for p in pieces)
     chain.append(f"select='{sel}'")
     chain.append(f"settb=1/{TICKS}")
@@ -440,13 +536,50 @@ def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: 
         span_dst = p["dst1"] - p["dst0"]
         ratio = span_dst / span_src  # output frames per source frame (1/speed)
         cond = f"between(PTS,{p['src0'] * step},{(p['src1'] - 1) * step})"
-        val = f"{p['dst0'] * step}+(PTS-{p['src0'] * step})*{ratio:.6f}"
+        val = f"{(p['dst0'] - offset) * step}+(PTS-{p['src0'] * step})*{ratio:.6f}"
         cases.append((cond, val))
     chain.append(f"setpts='floor({_nested_if(cases, 'PTS')}+0.5)'")
     chain.append(f"fps={FPS}:round=down")
     chain.append(f"tpad=stop_mode=clone:stop=3")
-    chain.append(f"trim=end_frame={n_out}")
+    chain.append(f"trim=end_frame={n_frames}")
     chain.append("setsar=1")
+    return chain
+
+
+def fill_passes(pieces: list[dict]) -> int:
+    """How many times the clip is read: 1, or more when a short take fills a longer cut."""
+    return 1 + max((int(p.get("pass", 0)) for p in pieces), default=0)
+
+
+def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: int, hdr_mode: str,
+                 look: str = "", push: bool = True, pass_inputs: list[int] | None = None) -> str:
+    """The filter chain from [0:v] to [vout]. `look` is a filter chain laid over the finished montage; pieces with
+    a "push" (strong zoom) move inward during the piece when `push` is on, and stand at their start zoom if not.
+    Pieces of a fill (a take shorter than the cut) carry a "pass": pass k reads the clip from input
+    `pass_inputs[k]` (the same file opened again), and the passes are joined with `concat` before the framing."""
+    rot = info["rotation"]
+    W, H = info["width"], info["height"]
+    # pre-scale so the punched framing is about native output resolution; never upscale here
+    cover = max(out_w / W, out_h / H)
+    zmax = max([PUNCH] + [p.get("push", (0.0, p["zoom"]))[1] for p in pieces])
+    s = min(1.0, cover * zmax)
+    sw, sh = _even(W * s), _even(H * s)
+    # sizes in the raw (unrotated) orientation, for the scaler that runs before the transpose
+    rw, rh = (sh, sw) if rot in (90, 270) else (sw, sh)
+
+    norm = _normalise_steps(info, rw, rh, hdr_mode)
+    n_pass = fill_passes(pieces)
+    if n_pass == 1:  # every clip at least as long as the cut
+        head = "[0:v]" + ",".join(norm + _edit_steps(pieces, 0, n_out))
+    else:
+        inputs = pass_inputs or []
+        if len(inputs) < n_pass:
+            raise ValueError(f"{n_pass} passes over the clip need {n_pass} inputs, got {len(inputs)}")
+        groups = [[p for p in pieces if int(p.get("pass", 0)) == k] for k in range(n_pass)]
+        edges = [0] + [min(p["dst0"] for p in g) for g in groups[1:]] + [n_out]
+        segs = [f"[{inputs[k]}:v]{','.join(norm + _edit_steps(g, edges[k], edges[k + 1] - edges[k]))}[s{k}]"
+                for k, g in enumerate(groups)]
+        head = ";".join(segs) + ";" + "".join(f"[s{k}]" for k in range(n_pass)) + f"concat=n={n_pass}:v=1:a=0"
 
     # framing: full crop and punched crop in the pre-scaled frame
     if sw / sh > out_w / out_h:
@@ -457,10 +590,9 @@ def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: 
     full_crop = f"crop={cw}:{ch}:{(sw - cw) // 2}:{(sh - ch) // 2}"
     full = f"{full_crop},scale={out_w}:{out_h}:flags=bicubic"
     punched = [p for p in pieces if p["zoom"] > 1.0]
-    base = ",".join(chain)
     tail = f"{look},format=yuv420p[vout]" if look else "format=yuv420p[vout]"
     if not punched:
-        return f"[0:v]{base},{full},{tail}"
+        return f"{head},{full},{tail}"
     enable = "+".join(f"between(n,{p['dst0']},{p['dst1'] - 1})" for p in punched)
     if push and any("push" in p for p in punched):
         # zoompan inside the full framing: the zoom grows linearly through each punched piece (`in` is the output
@@ -477,7 +609,7 @@ def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: 
         xe = f"(iw-iw/zoom)/2*{_nested_if(xs, '1')}"
         ye = f"(ih-ih/zoom)/2*{_nested_if(ys, '1')}"
         return (
-            f"[0:v]{base},split=2[va][vb];"
+            f"{head},split=2[va][vb];"
             f"[va]{full}[vfull];"
             f"[vb]{full_crop},zoompan=z='{ze}':x='{xe}':y='{ye}':d=1:s={out_w}x{out_h}:fps={FPS},"
             f"setsar=1[vzoom];"
@@ -497,7 +629,7 @@ def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: 
     xe = _nested_if(xs, str((sw - zw) // 2))
     ye = _nested_if(ys, str((sh - zh) // 2))
     return (
-        f"[0:v]{base},split=2[va][vb];"
+        f"{head},split=2[va][vb];"
         f"[va]{full}[vfull];"
         f"[vb]crop={zw}:{zh}:x='{xe}':y='{ye}',scale={out_w}:{out_h}:flags=bicubic[vzoom];"
         f"[vfull][vzoom]overlay=0:0:enable='{enable}':eof_action=pass,{tail}"
@@ -867,13 +999,17 @@ def render(job: dict) -> dict:
         n_src = len(motion)
         clip_dur = min(desc["duration"], n_src / FPS) if n_src else desc["duration"]
 
-        length, note = _fit_length(cut, clip_dur)
+        # the montage is always as long as the cut; a shorter take is used again to fill it (_plan_fill)
+        length = _cut_length(cut)
+        short = clip_dur + 0.5 / FPS < length
         n_out = int(round(length * FPS))
         pace, zoom = style.get("pace", "normal"), style.get("zoom", "soft")
         pieces = None
         mode = "onetake"
         if len(desc["shots"]) >= 3:
             pieces = _plan_multishot(cut, length, desc, n_src)
+            if pieces is None and short:
+                pieces = _plan_multishot_fill(cut, length, desc, n_src, zoom)
             mode = "multishot" if pieces else "onetake"
             if pieces and pace == "fast":
                 if zoom == "off":  # a split inside one shot would not show without a punch-in
@@ -883,6 +1019,13 @@ def render(job: dict) -> dict:
                     pieces = _subdivide(pieces, cut, length, zoom)
         if pieces is None:
             pieces = _plan_onetake(cut, length, desc, motion, pace, zoom)
+        n_pass = fill_passes(pieces)
+        note = None
+        if short:
+            what = "the shots are" if mode == "multishot" else "the take is"
+            note = (f"clip is {clip_dur:.2f} s, shorter than the {length:.2f} s cut: "
+                    + (f"{what} used {n_pass} times with different framing" if n_pass > 1
+                       else "slowed down a little to fill it"))
 
         out_rel = output.get("path") or job.get("output_path") or f"renders/{job_id}.mp4"
         out_abs = to_abs(out_rel)
@@ -947,7 +1090,9 @@ def render(job: dict) -> dict:
         used = variants[0]
         for overlays, v_look, v_push in variants:
             for hdr_mode in _hdr_modes(info["hdr"]):
-                graph = _video_graph(pieces, info, out_w, out_h, n_out, hdr_mode, v_look, v_push)
+                n_over = sum(1 for png in (title_png, card_png) if overlays and png is not None)
+                pass_inputs = [0] + [2 + n_over + k for k in range(n_pass - 1)]  # the clip again, after the PNGs
+                graph = _video_graph(pieces, info, out_w, out_h, n_out, hdr_mode, v_look, v_push, pass_inputs)
                 o_args: list[str] = []
                 next_in = 2
                 for png, n_frames, kind in ((title_png, n_title, "title"), (card_png, n_card, "card")):
@@ -962,9 +1107,10 @@ def render(job: dict) -> dict:
                     next_in += 1
                 graph += f";[1:a]{a_filter}[aout]"
                 v_in = _hw_input_args(hdr_mode)
+                again = [a for _ in range(n_pass - 1) for a in ("-noautorotate", *v_in, "-i", str(clip))]
                 for enc in _encoders():
                     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-                           "-noautorotate", *v_in, "-i", str(clip), *a_args, *o_args,
+                           "-noautorotate", *v_in, "-i", str(clip), *a_args, *o_args, *again,
                            "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]",
                            *enc, "-pix_fmt", "yuv420p", "-r", str(FPS),
                            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
@@ -985,6 +1131,8 @@ def render(job: dict) -> dict:
             raise RuntimeError(f"ffmpeg failed: {last_err}")
         os.replace(tmp, out_abs)
         tmp = None
+        # the light copy for slow connections (<name>.lite.mp4); a failed pass is logged and the render stands
+        make_lite(out_abs)
 
         overlays, v_look, v_push = used
         if not overlays:

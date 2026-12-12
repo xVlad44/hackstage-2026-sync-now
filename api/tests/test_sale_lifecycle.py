@@ -342,7 +342,7 @@ def test_licence_status_active_revoked(client):
     s = sale(client)
     st = client.get(f"/api/licences/{s['licence_id']}/status").json()
     assert set(st) == {"licence_id", "status", "label", "term_start", "term_end", "checked_at"}
-    assert st["status"] == "active" and st["label"] == "Draft activ"
+    assert st["status"] == "active" and st["label"] == "Draft, nu licență"
     assert st["term_start"] == s["issued_at"]
     start = datetime.fromisoformat(st["term_start"].replace("Z", "+00:00"))
     end = datetime.fromisoformat(st["term_end"].replace("Z", "+00:00"))
@@ -373,7 +373,7 @@ def test_licence_status_expired(client):
 def test_licence_page_status_line(client):
     s = sale(client)
     html = client.get(f"/licence/{s['licence_id']}").text
-    m = re.search(r'<span class="tag" id="licence-status" data-status="active"[^>]*>Draft activ</span>', html)
+    m = re.search(r'<span class="tag" id="licence-status" data-status="active"[^>]*>Draft, nu licență</span>', html)
     assert m, html[:2000]
     assert html.index('id="licence-status"') < html.index('aria-labelledby="h-cine"')  # near the top
     assert f'"/api/licences/" + encodeURIComponent("{s["licence_id"]}") + "/status"' in html

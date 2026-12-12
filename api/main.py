@@ -53,7 +53,7 @@ app.add_middleware(
 ACCESS_KEY_ENV = "SYNC_NOW_ACCESS_KEY"
 ACCESS_COOKIE = "sn_access"
 # What a QR code on a draft opens: the licence page, its status poll and its QR image. Read-only, no cost.
-OPEN_PREFIXES = ("/licence/", "/api/licences/")
+OPEN_PREFIXES = ("/licence/", "/api/licences/", "/fonts/")  # /fonts/: the licence page's fonts (web/dist/fonts)
 # A tunnel or a proxy always adds one of these; the laptop's own browser sends none.
 FORWARD_HEADERS = ("cf-connecting-ip", "cf-ray", "x-forwarded-for", "forwarded")
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}

@@ -24,7 +24,7 @@ from common.paths import data_dir, to_rel
 ACCOUNTS_FILE = "accounts.json"
 SCENES_FILE = "scenes.json"
 ACCOUNTS_NOTE = "Conturi fără parolă."
-SCENES_NOTE = "O scenă fixată redă o rulare salvată din repetiție."
+SCENES_NOTE = "O scenă fixată redă o rulare salvată dinainte."
 # In a scene's preloaded_clip: the first stand-in clip (api.routes_media.STAND_IN_CLIPS) the pre-loaded folder has.
 STAND_IN = "@stand_in"
 ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")

@@ -204,7 +204,7 @@ EVENT_KINDS: dict[str, str] = {
 
 # GET /api/licences/{licence_id}/status -> "label", and the status line on the licence page.
 LICENCE_STATUSES: dict[str, str] = {
-    "active": "Draft activ",
+    "active": "Draft, nu licență",
     "revoked": "Casa de discuri a retras acest draft.",
     "expired": "Draft expirat",
 }
@@ -222,6 +222,9 @@ DECIDERS = ("label", "artist")
 
 def decided_by_label(by: str | None) -> str | None:
     return DECIDED_BY.get(by or "")
+
+# How a use is shown: organic or paid promotion (the licence page's "Difuzare").
+PAID: dict[bool, str] = {False: "Organic", True: "Promovare plătită"}
 
 MODES: dict[str, str] = {
     "standard": "Standard",

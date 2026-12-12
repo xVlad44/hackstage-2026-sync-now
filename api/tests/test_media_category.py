@@ -34,7 +34,7 @@ PICKED_BY = {"model": "Piese alese de Claude, din cuvintele tale",
              "model_clip": "Piese alese de Claude, din cadrele clipului",
              "model_both": "Piese alese de Claude, din cuvintele tale și din cadrele clipului",
              "features": "Piese alese după măsurători audio",
-             "pin": "Piese alese de Claude la repetiție. Tăierea și montajul se fac acum."}
+             "pin": "Piese alese de Claude dinainte. Tăierea și montajul se fac acum."}
 
 
 def not_needed(basis: str) -> dict:
@@ -390,7 +390,7 @@ def test_a_saved_run_says_so_and_never_that_it_was_picked_now(client, seats, dat
     save_pin(data, "Cafenea de cartier", "clips/own.mp4", None, WEAK_COFFEE)
     for body in both(client, {"brief": "cafenea de cartier", "clip_path": "clips/own.mp4"}):
         assert body["pinned"] is True
-        assert body["pinned_label"] == "Piese alese de Claude la repetiție. Tăierea și montajul se fac acum."
+        assert body["pinned_label"] == "Piese alese de Claude dinainte. Tăierea și montajul se fac acum."
         assert body["picked_by_label"] == body["pinned_label"] == PICKED_BY["pin"]
         assert body["category_confirm"]["basis"] == "clip"  # the rehearsal's look read the cup
         for c in body["candidates"]:
@@ -409,7 +409,7 @@ def test_a_saved_feature_run_does_not_claim_a_model(client, seats, data):
     body = client.post("/api/match", json={"brief": "ceva frumos"}).json()
     assert body["pinned"] is True and "Claude" not in body["pinned_label"]
     assert body["pinned_label"] == body["picked_by_label"] == \
-        "Piese alese la repetiție, după măsurători audio. Tăierea și montajul se fac acum."
+        "Piese alese dinainte, după măsurători audio. Tăierea și montajul se fac acum."
 
 
 def test_a_live_answer_has_no_pinned_label_and_names_what_was_read(client, seats):
@@ -641,7 +641,7 @@ def test_song_ids_with_a_new_length_recut_the_same_songs_without_a_model(client,
 
 # ------------------------------------------------------------ a saved pick for a product filmed live (pin_kind)
 
-PRODUCT_LABEL = "Piese alese de Claude la repetiție, pentru același produs. Tăierea și montajul se fac acum."
+PRODUCT_LABEL = "Piese alese de Claude dinainte, pentru același produs. Tăierea și montajul se fac acum."
 SODA = {"id": "soft_drinks", "label": "Băuturi răcoritoare", "source": "model", "confidence": 0.9,
         "why": "o doză de cola"}
 

@@ -178,7 +178,7 @@ def test_default_scenes(client, data):
     _pin(data, None, data / "clips" / "preloaded" / "doza_de_suc.mp4", None)
     _pin(data, DERBY_PIN, None, None)
     body = client.get("/api/scenes").json()
-    assert body["note"] == "O scenă fixată redă o rulare salvată din repetiție."
+    assert body["note"] == "O scenă fixată redă o rulare salvată dinainte."
     assert body["source"] == "defaults" and body["problems"] == [] and body["pins_on"] is True
     scenes = _by_id(body)
     assert list(scenes) == ["doza_de_suc", "pariuri_prima_cerere", "pariuri_a_doua_cerere", "campanie_mare"]

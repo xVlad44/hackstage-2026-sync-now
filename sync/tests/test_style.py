@@ -15,7 +15,7 @@ import pytest
 import sync.render as sr
 from sync.clipinfo import analyze
 from sync.join import join_clips
-from sync.render import (TITLE_DIM_ALPHA, _fit_length, _output_size, _plan_onetake, _style_request, _video_graph,
+from sync.render import (TITLE_DIM_ALPHA, _cut_length, _output_size, _plan_onetake, _style_request, _video_graph,
                          draw_end_card, draw_title, render)
 from sync.tests.test_join_card import BRAND, CREDIT, _clip, _cut, _gray_frames, _streams
 from sync.tests.verify import nearest, picture_cuts
@@ -85,7 +85,7 @@ def test_no_style_renders_as_before(take, tmp_path, monkeypatch):
         assert r["shots"] == results[0]["shots"]
     # and the graph is the one the render built before styles existed: default plan, default graph
     a = analyze(clip)
-    length, _ = _fit_length(cut, a["describe"]["duration"])
+    length = _cut_length(cut)
     pieces = _plan_onetake(cut, length, a["describe"], a["motion_curve"])
     want = _video_graph(pieces, a["probe"], 540, 960, int(round(length * 30)), "none")
     assert graphs[0].startswith(want + ";[1:a]")

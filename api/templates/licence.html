@@ -32,7 +32,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--ok);
+    background: var(--muted);
     flex: none;
   }
   #licence-status[data-status="revoked"],
@@ -47,11 +47,9 @@
   table { width: 100%; border-collapse: collapse; }
   th {
     text-align: left;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
     padding: 0 0 6px;
   }
   td { padding: 8px 0; border-top: 1px solid var(--line); vertical-align: top; }
@@ -107,7 +105,6 @@
     <dt>Difuzare</dt><dd>{{ paid_label }}</dd>
     <dt>Teritoriu</dt><dd>{{ territory }}</dd>
     <dt>Clipuri</dt><dd>{{ videos_label }}</dd>
-    <dt>Tip de preț</dt><dd>{{ mode_label }}</dd>
   </dl>
 </section>
 
@@ -115,9 +112,11 @@
 <section aria-labelledby="h-platforme">
   <h2 id="h-platforme">Platforme</h2>
   <ul>
-    {% for it in clearance['items'] %}<li>{{ it['platform_label'] }}{% if it['account'] %}, {{ it['account'] }}{% endif %}: {{ it['title'] }}. <span class="muted">{{ it['status_label'] }}</span></li>{% endfor %}
+    {#- The customer's words for the step codes; the console keeps the API's status_label and note. -#}
+    {% set step_words = {"missing_account": "Nu ai adăugat contul", "prepared": "Se ocupă casa de discuri", "done": "Făcut de casa de discuri"} %}
+    {% for it in clearance['items'] %}<li>{{ it['platform_label'] }}{% if it['account'] %}, {{ it['account'] }}{% endif %}: {{ it['title'] }}. <span class="muted">{{ step_words.get(it['status'], it['status_label']) }}</span></li>{% endfor %}
   </ul>
-  <p class="muted small">{{ clearance['note'] }}</p>
+  <p class="muted small">Casa de discuri face acești pași după licență.{% if not (clearance['items'] | selectattr('status', 'equalto', 'done') | list) %} Încă nu s-a făcut nimic pe platforme.{% endif %}</p>
 </section>
 {% endif %}
 

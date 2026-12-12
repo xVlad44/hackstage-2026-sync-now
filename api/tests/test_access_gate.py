@@ -46,6 +46,19 @@ def test_licence_page_stays_open(app, monkeypatch):
     # No such draft: the answers come from the routes themselves, not from the gate.
     assert c.get("/licence/SN-0000-0000").status_code != 403
     assert c.get("/api/licences/SN-0000-0000/status").status_code != 403
+    assert c.get("/fonts/syne-latin-wght-normal.woff2").status_code != 403  # the page's fonts
+
+
+def test_fonts_are_served_from_the_built_web_app(app, monkeypatch, tmp_path):
+    dist = tmp_path / "dist"
+    (dist / "fonts").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    (dist / "fonts" / "syne-latin-wght-normal.woff2").write_bytes(b"wOF2-test")
+    monkeypatch.setenv("SYNC_NOW_WEB_DIST", str(dist))
+    monkeypatch.setenv("SYNC_NOW_ACCESS_KEY", KEY)
+    r = outside(app).get("/fonts/syne-latin-wght-normal.woff2")
+    assert r.status_code == 200 and r.content == b"wOF2-test"
+    assert outside(app).get("/fonts/nu-exista.woff2").status_code == 404
 
 
 def test_key_opens_once_and_leaves_the_address(app, monkeypatch):

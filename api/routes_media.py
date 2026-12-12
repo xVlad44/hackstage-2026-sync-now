@@ -27,8 +27,8 @@ from pydantic import BaseModel
 from starlette.datastructures import UploadFile
 
 from api import pins
-from api.jobs import (SeatUnavailable, call_seat, explains, load_seat, media_url, recent_songs, seat_message,
-                      store)
+from api.jobs import (SeatUnavailable, call_seat, explains, lite_rel_path, lite_url, load_seat, media_url,
+                      recent_songs, seat_message, store)
 from common.paths import data_dir, to_abs, to_rel
 
 router = APIRouter()
@@ -326,20 +326,19 @@ OTHER_CATEGORY = "other"
 CONFLICT_CONFIDENCE = 0.6
 
 # Who chose the songs (the explain record's "source"; the match log's "picked_by") and how the phone says it.
-# A live model pick names what it read (picked_by_label); a saved run says it was picked at rehearsal and that the
+# A live model pick names what it read (picked_by_label); a saved run says it was picked beforehand and that the
 # cut and the montage are made now (true: a pin replays the saved songs, the CutSpecs and renders are fresh).
 MODEL_LABEL = "Piese alese de Claude"
 MODEL_FROM_WORDS = "din cuvintele tale"
 MODEL_FROM_FRAMES = "din cadrele clipului"
 MODEL_FROM_MEASURES = "din măsurătorile clipului"
 FEATURES_LABEL = "Piese alese după măsurători audio"
-PINNED_LABEL = "Piese alese de Claude la repetiție. Tăierea și montajul se fac acum."
-PINNED_FEATURES_LABEL = "Piese alese la repetiție, după măsurători audio. Tăierea și montajul se fac acum."
-# A pin found by what the look saw (the same rehearsed product, filmed again): pin_kind "product".
-PRODUCT_PINNED_LABEL = ("Piese alese de Claude la repetiție, pentru același produs. Tăierea și montajul se fac "
-                        "acum.")
-PRODUCT_PINNED_FEATURES_LABEL = ("Piese alese la repetiție, după măsurători audio, pentru același produs. Tăierea "
-                                 "și montajul se fac acum.")
+PINNED_LABEL = "Piese alese de Claude dinainte. Tăierea și montajul se fac acum."
+PINNED_FEATURES_LABEL = "Piese alese dinainte, după măsurători audio. Tăierea și montajul se fac acum."
+# A pin found by what the look saw (the same product, filmed again): pin_kind "product".
+PRODUCT_PINNED_LABEL = "Piese alese de Claude dinainte, pentru același produs. Tăierea și montajul se fac acum."
+PRODUCT_PINNED_FEATURES_LABEL = ("Piese alese dinainte, după măsurători audio, pentru același produs. Tăierea și "
+                                 "montajul se fac acum.")
 PICKED_BY_LABELS = {"model": MODEL_LABEL, "features": FEATURES_LABEL, "pin": PINNED_LABEL}
 
 
@@ -823,10 +822,24 @@ def _copy_upload(upload: UploadFile, dest: Path, budget: int) -> int:
     return written
 
 
+def start_clip_lite(dest: Path) -> None:
+    """The light copy of a stored clip (sync.lite, data/clips/lite/<clip>.lite.mp4), made once on its own thread so
+    the upload answers at once; the phone plays it back for the "original sound" comparison. Never fails the
+    upload."""
+    try:
+        make = load_seat("sync.lite", "make_lite")
+        lite = to_abs(lite_rel_path(to_rel(dest)))
+        threading.Thread(target=make, args=(dest, lite), name=f"lite-{dest.stem}", daemon=True).start()
+    except Exception as exc:  # noqa: BLE001 - without a light copy the phone plays the clip itself
+        log.warning("light copy of clip %s not started: %s", dest.name, exc)
+
+
 def clip_answer(clip_id: str, dest: Path, duration: float, written: int, part_lengths: list[float]) -> dict:
     rel = to_rel(dest)
     trimmed = duration > MAX_CLIP_S + 0.05
-    return {"clip_id": clip_id, "clip_path": rel, "duration": duration, "url": media_url(rel), "bytes": written,
+    start_clip_lite(dest)
+    return {"clip_id": clip_id, "clip_path": rel, "duration": duration, "url": media_url(rel),
+            "clip_lite_url": lite_url(rel), "bytes": written,
             "clip_trimmed_to_s": MAX_CLIP_S if trimmed else None, "clip_length_s": min(duration, MAX_CLIP_S),
             "max_clip_s": MAX_CLIP_S, "parts": len(part_lengths), "part_lengths_s": part_lengths}
 
@@ -1242,6 +1255,7 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
         result["explain_id"] = explains.start(brief, clip, kind, for_model)
     result["clip_path"] = sent  # the clip as sent; the renders use its first MAX_CLIP_S s (clip_trimmed_to_s)
     result["clip_url"] = media_url(sent)
+    result["clip_lite_url"] = lite_url(sent)  # the clip's light copy once it is made (after the upload), else null
     result["clip_trimmed_to_s"] = trimmed_to
     result["clip_length_s"] = clip_length
     result["target_length_s"] = target_used

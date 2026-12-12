@@ -385,7 +385,7 @@
 /* big numbers use the number font (the display font's digits read squashed), tabular, bold */
 .cn-tile__value {
   font-family: var(--num);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: normal;
   font-size: 40px;
   line-height: 1.1;
   font-weight: 700;

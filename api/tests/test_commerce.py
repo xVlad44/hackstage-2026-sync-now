@@ -183,6 +183,17 @@ def test_licence_ids_increase_and_shape(client):
 SPLIT_NOTE = "Artistul este plătit din partea de master, după contractul lui cu casa de discuri."
 
 
+def test_split_rows_on_the_page_add_up_to_the_price():
+    from api.routes_commerce import _split_amounts
+    half = {"master": 0.5, "composition": 0.5}
+    assert _split_amounts(295, half) == [148, 147]  # half up for the master, the rest for the composition
+    assert _split_amounts(125, half) == [63, 62]
+    assert _split_amounts(0, half) == [0, 0]
+    for amount in range(0, 400):
+        assert sum(_split_amounts(amount, {"master": 0.6, "composition": 0.4})) == amount
+        assert sum(_split_amounts(amount, {"master": 0.4, "composition": 0.4, "artist": 0.2})) == amount
+
+
 def test_split_is_master_and_composition_half_and_half_by_default(client):
     # the artist is not a third slice: artist_share on a song's rules (0.2, 0.25, 0.15 here) is ignored
     for song in ["t-hit", "t-new", "t-cat-clear"]:
@@ -296,6 +307,11 @@ def test_licence_page(client):
     html = r.text
     low = html.lower()
     assert "draft" in low and "exemplu" not in low and "demo" not in low
+    assert "licență validă" not in low and "!" not in html.split("<script>")[0].split("</style>")[1]
+    assert "url('/fonts/syne-latin-wght-normal.woff2')" in html and "font-display: swap" in html
+    assert "url('/fonts/schibsted-grotesk-latin-ext-wght-normal.woff2')" in html
+    assert "text-transform: uppercase" not in html and "letter-spacing" not in html
+    assert "--muted: rgba(18, 18, 18, 0.72)" in html and "Tip de preț" not in html
     assert "Cafeneaua &lt;Test&gt;" in html  # escaped
     assert "Piesa de test 0" in html and "Ton de probă" in html
     assert "Împărțire" in html and "50%" in html and "20%" not in html

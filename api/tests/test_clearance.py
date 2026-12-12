@@ -244,12 +244,17 @@ def test_the_licence_page_lists_the_steps_and_says_done_only_when_marked(client)
     s = sale(client, platforms=["youtube_shorts", "facebook"], accounts={"youtube": "Canal Boabe Lente"})
     html = client.get(f"/licence/{s['licence_id']}").text
     assert 'id="h-platforme"' in html and ">Platforme</h2>" in html
-    assert "YouTube, Canal Boabe Lente: Lista albă Content ID." in html and "Pregătit, de făcut" in html
-    assert "Facebook: Lista albă Meta." in html and "Brandul nu a dat contul" in html
-    assert NOTE in html and "Marcat ca făcut" not in html
+    assert "YouTube, Canal Boabe Lente: Lista albă Content ID. <span class=\"muted\">Se ocupă casa de discuri</span>" in html
+    assert "Facebook: Lista albă Meta. <span class=\"muted\">Nu ai adăugat contul</span>" in html
+    assert "Casa de discuri face acești pași după licență. Încă nu s-a făcut nimic pe platforme." in html
+    assert "Făcut de casa de discuri" not in html and NOTE not in html  # the console's words stay off the page
+    assert "Pregătit, de făcut" not in html and "Brandul nu a dat contul" not in html
     mark(client, s["sale_id"], "youtube")
     html = client.get(f"/licence/{s['licence_id']}").text
-    assert "Marcat ca făcut de casa de discuri, " in html
+    assert "Lista albă Content ID. <span class=\"muted\">Făcut de casa de discuri</span>" in html
+    assert "Casa de discuri face acești pași după licență.</p>" in html and "Încă nu s-a făcut nimic" not in html
+    api = client.get(f"/api/sales/{s['sale_id']}").json()["clearance"]  # the API keeps its own words
+    assert api["note"] == NOTE and api["items"][0]["status_label"].startswith("Marcat ca făcut de casa de discuri, ")
 
 
 # ---------- old sales and the seed ----------

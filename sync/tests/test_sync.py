@@ -123,15 +123,18 @@ def test_render_lands_cuts_on_beats(clip, song, tmp_path):
     assert res["elapsed_s"] < 8.0
 
 
-def test_clip_shorter_than_cut_uses_whole_bars(tmp_path):
+def test_clip_shorter_than_cut_keeps_the_cut_length(tmp_path):
+    from sync.tests.test_fill import _check_fill
+
     analysis = json.loads(to_abs("songs/demo-01/analysis.json").read_text())
     cut = build_cut("demo-01", 10.0)  # 9.6 s, four bars of 2.4 s
     assert cut["length"] > 6.5
-    res = render({"job_id": "t_short", "clip_path": CLIPS[2], "cut": cut,
-                  "output": {"path": str(tmp_path / "short.mp4")}})
-    assert res["duration"] == pytest.approx(4.8, abs=FRAME)  # two whole bars fit in 6.5 s
-    assert "whole bars" in (res.get("note") or "")
-    _check_output(res, cut, 4.8)
+    out = tmp_path / "short.mp4"
+    res = render({"job_id": "t_short", "clip_path": CLIPS[2], "cut": cut, "output": {"path": str(out)}})
+    assert res["duration"] == pytest.approx(float(cut["length"]), abs=FRAME)  # the whole cut, not whole bars
+    assert (res.get("note") or "").startswith(f"clip is 6.50 s, shorter than the {float(cut['length']):.2f} s cut: ")
+    assert "whole bars" not in res["note"]
+    _check_fill(res, cut, out, min_piece=0.4)
     assert analysis["tempo_bpm"] == pytest.approx(100.0)
 
 

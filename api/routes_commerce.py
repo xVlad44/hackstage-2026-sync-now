@@ -18,6 +18,7 @@ from api.commerce import clearance, controls, credits, labels, pricing, rules, s
 from api.commerce import handoff as handoff_policy
 from api.commerce.catalogue import get_song, load_catalogue
 from api.commerce.public_base import public_base
+from api.jobs import lite_url
 
 router = APIRouter(tags=["commerce"])
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
@@ -178,7 +179,8 @@ def _view(sale: dict, songs: dict[str, dict] | None = None) -> dict:
     in), null on every other; `split_note` beside the split (a sale saved earlier keeps its three-part split);
     `clearance`, the platforms' checklist (null for a refused sale)."""
     return {**sale, "rule_now": rule_now(sale, songs) if sale.get("status") == "pending_approval" else None,
-            "split_note": labels.SPLIT_NOTE, "clearance": clearance.view(sale)}
+            "split_note": labels.SPLIT_NOTE, "clearance": clearance.view(sale),
+            "video_lite_url": lite_url(sale.get("video_path"))}  # the montage's light copy, null when none
 
 
 def _one(sale: dict) -> dict:
@@ -470,19 +472,27 @@ _licence_status = store.licence_status
 
 
 def _paid_label(use: dict) -> str:
-    """"organic", or "promovare plătită, buget până la 1.000 EUR" (the budget tier of a paid use)."""
+    """"Organic", or "Promovare plătită, buget până la 1.000 EUR" (the budget tier of a paid use)."""
     if not use.get("paid"):
-        return "organic"
+        return labels.PAID[False]
     tier = handoff_policy.budget_label(use.get("paid_budget") or handoff_policy.DEFAULT_BUDGET) or ""
-    return f"promovare plătită, buget {tier[:1].lower()}{tier[1:]}"
+    return f"{labels.PAID[True]}, buget {tier[:1].lower()}{tier[1:]}"
+
+
+def _split_amounts(amount: int, split: dict[str, float]) -> list[int]:
+    """Each part's whole EUR, in the split's order: the first parts rounded half up, the last part the rest, so
+    the parts always add up to the price (295 EUR at 50/50: 148 + 147, never 148 + 148)."""
+    shares = list(split.values())
+    out = [int(amount * v + 0.5) for v in shares[:-1]]
+    return out + [amount - sum(out)] if shares else []
 
 
 def _licence_context(sale: dict, request: Request) -> dict[str, Any]:
     use = sale["use"]
     start, end = _term(sale)
     amount = sale["price"]["amount"]
-    split_rows = [{"label": labels.split_part_label(k), "pct": _pct(v),
-                   "amount": pricing.eur(int(round(amount * v)))} for k, v in sale["split"].items()]
+    split_rows = [{"label": labels.split_part_label(k), "pct": _pct(v), "amount": pricing.eur(part)}
+                  for (k, v), part in zip(sale["split"].items(), _split_amounts(int(amount), sale["split"]))]
     applied = sale.get("rules_applied") or {}
     refused_labels = applied.get("refused_labels") or []
     rules_rows = []

@@ -15,7 +15,9 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
-from common.paths import to_abs
+from pathlib import PurePosixPath
+
+from common.paths import data_dir, to_abs
 
 DEFAULT_OUTPUT = {"width": 1080, "height": 1920, "fps": 30}
 MAX_WORKERS = 3
@@ -108,6 +110,41 @@ def media_url(rel_path: str | None) -> str | None:
     if rel.split("/", 1)[0] in ("renders", "cuts", "clips"):
         return f"/media/{rel}"
     return None
+
+
+LITE_SUFFIX = ".lite.mp4"  # sync/lite.py writes the light copies as <name>.lite.mp4
+
+
+def lite_rel_path(rel_path: str | None) -> str | None:
+    """Where a served file's light copy lives, relative to data/: beside a montage (`renders/r_1.mp4` ->
+    `renders/r_1.lite.mp4`); for a clip in `clips/lite/` (`clips/c_1.mov` -> `clips/lite/c_1.lite.mp4`), so nothing
+    that finds a clip by its id or lists the clips folder ever sees it. None for a path outside the served folders."""
+    if not media_url(rel_path):
+        return None
+    rel = PurePosixPath(str(rel_path).lstrip("/"))
+    name = rel.stem + LITE_SUFFIX
+    return (PurePosixPath("clips", "lite", name) if rel.parts[0] == "clips" else rel.with_name(name)).as_posix()
+
+
+def lite_url(rel_path: str | None) -> str | None:
+    """The `/media/...` address of a served file's light copy (`renders/r_1.mp4` -> `/media/renders/r_1.lite.mp4`)
+    when that copy is on disk and not older than the file itself; None otherwise. Used for every `video_lite_url`
+    and `clip_lite_url`."""
+    lite_rel_s = lite_rel_path(rel_path)
+    if lite_rel_s is None:
+        return None
+    rel = PurePosixPath(str(rel_path).lstrip("/"))
+    lite_rel = PurePosixPath(lite_rel_s)
+    try:
+        base = data_dir().resolve()
+        full, lite = (base / rel).resolve(), (base / lite_rel).resolve()
+        if not lite.is_relative_to(base) or not lite.is_file() or not full.is_file():
+            return None
+        if lite.stat().st_mtime_ns < full.stat().st_mtime_ns:
+            return None  # left from an earlier file at that name
+    except (OSError, ValueError):
+        return None
+    return media_url(lite_rel.as_posix())
 
 
 class JobStore:
@@ -210,7 +247,9 @@ class JobStore:
             rec = copy.deepcopy(rec) if rec is not None else None
         if rec is None:
             return None
-        rec["video_url"] = media_url(rec.get("video_path")) if rec.get("status") == "done" else None
+        done = rec.get("status") == "done"
+        rec["video_url"] = media_url(rec.get("video_path")) if done else None
+        rec["video_lite_url"] = lite_url(rec.get("video_path")) if done else None
         return rec
 
     def counts(self) -> dict[str, int]:
