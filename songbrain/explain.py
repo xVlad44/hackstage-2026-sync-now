@@ -1,7 +1,9 @@
-"""Explain a match: what the model saw in the clip and why each song fits.
+"""Explain a match: what the model saw in the clip and why each song fits; and `pick()`, the model choosing.
 
-`match()` answers in well under a second from audio features alone. The API then runs `explain()` on a background
-thread; its text replaces the feature reasons on the results screen a few seconds later. There are two ways to the
+When a backend is configured, `match()` calls `pick()` once, before any render: the model chooses up to three songs
+from all songs on offer and its reasons double as the explanation (no second call). SYNC_NOW_PICK=features turns
+that off; then, as before, `match()` ranks by audio features and the API runs `explain()` on a background thread,
+whose text replaces the feature reasons on the results screen a few seconds later. There are two ways to the
 model, behind this one function (`select_backend`):
 
     SYNC_NOW_LLM unset    -> path A (the SDK in songbrain.llm) when ANTHROPIC_API_KEY is set, otherwise no model
@@ -23,6 +25,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -173,8 +176,9 @@ def explain(brief: str | None = None, clip_path: str | None = None, customer_kin
     try:
         chosen, why = select_backend()
         out["backend"] = chosen
-        if candidates is None:
-            candidates = _match.match(brief=brief, clip_path=clip_path, customer_kind=customer_kind)["candidates"]
+        if candidates is None:  # features only: the model is asked once, here
+            candidates = _match.match(brief=brief, clip_path=clip_path, customer_kind=customer_kind,
+                                      model_pick=False)["candidates"]
         candidates = [c for c in candidates or [] if isinstance(c, dict) and c.get("song_id")]
         out["songs"] = feature_songs(candidates)
         if chosen is None:
@@ -202,6 +206,136 @@ def explain(brief: str | None = None, clip_path: str | None = None, customer_kin
              for c in candidates if c["song_id"] in parsed["songs"]]
     return finish(source="model", model=model, saw_frames=bool(frames),
                   clip_summary=parsed["clip_summary"] if frames else None, songs=songs, note=frame_note)
+
+
+# ------------------------------------------------------------------------------------------- the model picks the songs
+
+PICK_DEFAULT_TIMEOUT_S = 8.0
+
+
+class PickTimeout(RuntimeError):
+    """The pick ran out of its wall-clock budget."""
+
+
+def pick_mode() -> str:
+    """"features" when SYNC_NOW_PICK=features forces the feature ranking, otherwise "model"."""
+    llm.load_env()
+    return "features" if os.environ.get("SYNC_NOW_PICK", "").strip().lower() == "features" else "model"
+
+
+def pick_timeout_s() -> float:
+    llm.load_env()
+    raw = os.environ.get("SYNC_NOW_PICK_TIMEOUT", "").strip()
+    try:
+        value = float(raw) if raw else PICK_DEFAULT_TIMEOUT_S
+    except ValueError:
+        return PICK_DEFAULT_TIMEOUT_S
+    return value if value > 0 else PICK_DEFAULT_TIMEOUT_S
+
+
+def pick_backend() -> str | None:
+    """The backend the match asks to choose songs, or None (no backend, or SYNC_NOW_PICK=features)."""
+    if pick_mode() == "features":
+        return None
+    return select_backend()[0]
+
+
+def song_offer(entry: dict, analysis: dict) -> dict:
+    """What the model gets about one song on offer. Never the catalogue's rules (refusals happen at the licence)."""
+    feats = analysis.get("features") or {}
+    energy = feats.get("energy")
+    brightness = feats.get("brightness")
+    return {
+        "song_id": analysis["song_id"],
+        "title": analysis.get("title") or analysis["song_id"],
+        "artist": analysis.get("artist") or "",
+        "tempo_bpm": round(float(analysis.get("tempo_bpm") or 0.0), 1),
+        "energy": round(float(energy if energy is not None else _match.song_energy(analysis)), 2),
+        "moods": list(feats.get("moods") or []),
+        "mode": feats.get("mode"),
+        "brightness": round(float(brightness), 2) if brightness is not None else None,
+        "tier": entry.get("tier"),
+    }
+
+
+def _pick_frames(clip_path: str | None, info: dict | None, deadline: float) -> tuple[list[bytes], str | None]:
+    """Frames that may be sent (face guard: a face, or a check that could not run, sends none) and a note."""
+    if not clip_path:
+        return [], None
+    clip_abs = to_abs(clip_path)
+    if not clip_abs.exists():
+        return [], NO_FRAMES_NOTE
+    budget = min(FRAME_TIMEOUT_S, deadline - time.monotonic() - 1.0)
+    if budget <= 0.2:
+        return [], NO_FRAMES_NOTE
+    frames = _match.sample_frames(clip_abs, float((info or {}).get("duration") or 0.0) or 10.0, timeout=budget)
+    if not frames:
+        return [], NO_FRAMES_NOTE
+    face = _match.frames_have_face(frames)
+    if face is not False:
+        return [], FACE_NOTE if face else FACE_UNCHECKED_NOTE
+    return frames, None
+
+
+def _pick_once(backend: str, brief: str | None, customer_kind: str, category: str | None,
+               clip_path: str | None, info: dict | None, offers: list[dict], deadline: float) -> dict:
+    frames, frame_note = _pick_frames(clip_path, info, deadline)
+    measured = info if info and info.get("measured") else None
+    content = llm.build_user_content(brief, customer_kind, measured, offers, frames, category=category)
+    remaining = deadline - time.monotonic()
+    if remaining < 0.5:
+        raise PickTimeout("no time left for the model")
+    if backend == "cli":
+        answer = llm_cli.ask(llm.PICK_SYSTEM_PROMPT + llm.PICK_JSON_RULE, content, timeout=remaining)
+        text, model = answer["text"], answer.get("model") or llm_cli.model_alias()
+    else:
+        model = llm.model_id()
+        text = llm.ask(llm.PICK_SYSTEM_PROMPT, llm.PICK_SCHEMA, content, timeout=remaining)
+    parsed = llm.parse_pick(text, {o["song_id"] for o in offers})
+    return {"model": model, "saw_frames": bool(frames), "clip_summary": parsed["clip_summary"] if frames else None,
+            "picks": parsed["picks"], "note": frame_note}
+
+
+def pick(backend: str, offered: list[tuple[dict, dict]], *, brief: str | None = None, customer_kind: str = "agency",
+         category: str | None = None, clip_path: str | None = None, info: dict | None = None,
+         timeout: float | None = None) -> dict:
+    """Ask the model once to choose up to three of `offered` ((catalogue entry, analysis) pairs), best first.
+
+    Hard wall-clock cap: `timeout` or SYNC_NOW_PICK_TIMEOUT (default 8 s), frames and face check included. Returns
+    {"ok", "picks", "backend", "model", "saw_frames", "clip_summary", "note", "failure", "elapsed_s"}; never raises.
+    "failure" is None, "timeout" or "error"; on failure "picks" is empty and "note" says why.
+    """
+    t0 = time.monotonic()
+    cap = pick_timeout_s() if timeout is None else float(timeout)
+    deadline = t0 + cap
+    offers = [song_offer(entry, analysis) for entry, analysis in offered]
+    box: dict[str, Any] = {}
+
+    def work() -> None:
+        try:
+            box["value"] = _pick_once(backend, brief, customer_kind, category, clip_path, info, offers, deadline)
+        except BaseException as exc:  # noqa: BLE001 - reported to the caller as a fallback
+            box["error"] = exc
+
+    worker = threading.Thread(target=work, name="pick", daemon=True)
+    worker.start()
+    worker.join(max(0.0, deadline - time.monotonic()))
+    out: dict[str, Any] = {"ok": False, "picks": [], "backend": backend, "model": None, "saw_frames": False,
+                           "clip_summary": None, "note": None, "failure": None}
+    if worker.is_alive() or ("value" not in box and "error" not in box):
+        exc: BaseException = PickTimeout(f"no pick within {cap:.1f} s")
+    else:
+        exc = box.get("error")  # type: ignore[assignment]
+    if exc is None:
+        out.update(box["value"], ok=True)
+    else:
+        mine = isinstance(exc, (llm.ModelError, llm_cli.CliError, PickTimeout))
+        log.warning("pick via %s fell back to features: %s%s", backend, type(exc).__name__,
+                    f" ({exc})" if mine else "")
+        note = _failure_note(exc)
+        out.update(failure="timeout" if note == TIMEOUT_NOTE else "error", note=note)
+    out["elapsed_s"] = round(time.monotonic() - t0, 2)
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:

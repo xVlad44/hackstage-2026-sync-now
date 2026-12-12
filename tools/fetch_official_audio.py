@@ -80,6 +80,8 @@ def fetch(song: dict) -> dict | None:
             "channel_verified": info.get("channel_is_verified"),
             "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "basis": "HACKSTAGE rules Art. 9.1, official channel; event use only; delete after the event"}
+    if song.get("tempo_hint"):
+        meta["tempo_hint"] = song["tempo_hint"]
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     return meta
 

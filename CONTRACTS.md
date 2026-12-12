@@ -96,8 +96,12 @@ Result: three candidates, best first.
 ]}
 ```
 
-The match never waits for a model: it answers from audio features, the clip's measurements and the words in the
-brief, in under a second.
+**Who picks.** When a model is configured (`SYNC_NOW_LLM`), the model picks up to three songs from every song on
+offer, from the brief, the brand category chosen on the start screen (`category` in the request body), what it sees
+in the clip, and each song's title, tempo, energy and moods. The artists' rules are not used for picking: a refusal
+happens at the licence step. The match then waits for the model, up to `SYNC_NOW_PICK_TIMEOUT` seconds; on a
+timeout or an error, and always when no model is configured or `SYNC_NOW_PICK=features`, it ranks by audio
+features, the clip's measurements and the words in the brief, in under a second, and says so in a reason.
 
 ### 4b. Explain (C asks, A answers, a few seconds after the match)
 
@@ -110,6 +114,7 @@ sees in the clip and why each candidate fits. It returns
  "songs": [{"song_id": "demo-01", "fit": 0.8, "reason": "…"}], "note": null, "elapsed_s": 4.9}
 ```
 
+When the model picked the songs, the same call already produced this record, so it is ready at once.
 `source` is `features` when no model answered (none configured, a timeout, an error); the screen then keeps the
 match's own reasons. Frames with a face in them are never sent (`saw_frames` false, `note` says why). The model
 does not reorder the songs. Which way the model is reached is set by `SYNC_NOW_LLM` (see `.env.example`).
@@ -171,7 +176,7 @@ shapes above as plain dicts.
 | Function | Seat | Does |
 |---|---|---|
 | `songbrain.analyze.analyze(audio_path, song_id, title="", artist="", lyrics=None) -> dict` | A | A SongAnalysis; also `python -m songbrain.analyze <audio> --song-id <id>` writes `songs/<id>/analysis.json` |
-| `songbrain.match.match(brief=None, clip_path=None, customer_kind="agency", clip_length=None) -> dict` | A | The Match result: three candidates, each with a CutSpec from `cutter.cut.choose_cut` |
+| `songbrain.match.match(brief=None, clip_path=None, customer_kind="agency", clip_length=None, category=None, model_pick=True) -> dict` | A | The Match result: three candidates, each with a CutSpec from `cutter.cut.choose_cut`; `category` is the Romanian label; with a model, the result also carries an `explain` record |
 | `cutter.cut.choose_cut(analysis, target_length=15.0, prefer="chorus") -> dict` | B | A CutSpec without `audio_path` |
 | `cutter.cut.render_cut(cut) -> dict` | B | Writes the wav under `cuts/` and returns the CutSpec with `audio_path` |
 | `sync.clipinfo.describe(clip_path) -> dict` | B | `{"duration", "width", "height", "fps", "shots": [{"start", "end"}], "motion": 0..1, "brightness": 0..1, "warmth": 0..1}`, measured locally, no model |

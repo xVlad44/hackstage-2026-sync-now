@@ -197,6 +197,18 @@ class ExplainStore:
                              daemon=True).start()
         return explain_id
 
+    def put_finished(self, result: dict[str, Any]) -> str:
+        """Store an explanation that is already finished (the match's model pick: shape 4b plus "status")."""
+        explain_id = "x_" + uuid.uuid4().hex[:10]
+        now = time.time()
+        fields = {k: v for k, v in result.items() if k != "explain_id"}
+        status = fields.get("status")
+        if status not in ("done", "failed"):
+            status = "done" if fields.get("source") == "model" else "failed"
+        fields["status"] = status
+        self._put({"explain_id": explain_id, **fields, "started_at": now, "finished_at": now})
+        return explain_id
+
     def _run(self, explain_id: str, kwargs: dict[str, Any]) -> None:
         try:
             result = call_seat("songbrain.explain", "explain", **kwargs)

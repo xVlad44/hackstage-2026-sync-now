@@ -70,7 +70,8 @@ print(json.dumps({{"type": "result", "subtype": "success", "is_error": False, "r
 def clean_env(monkeypatch):
     """Never read .env here (it may say SYNC_NOW_LLM=cli) and start every test from a known environment."""
     monkeypatch.setattr(llm, "load_env", lambda: None)
-    for name in ("SYNC_NOW_LLM", "SYNC_NOW_CLI_TIMEOUT", "SYNC_NOW_CLI_MODEL", *SECRET_VARS):
+    for name in ("SYNC_NOW_LLM", "SYNC_NOW_CLI_TIMEOUT", "SYNC_NOW_CLI_MODEL", "SYNC_NOW_PICK",
+                 "SYNC_NOW_PICK_TIMEOUT", *SECRET_VARS):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -307,3 +308,73 @@ def test_api_path_uses_the_sdk_request(monkeypatch):
     assert params["system"] == llm.EXPLAIN_SYSTEM_PROMPT
     assert params["output_config"]["format"]["schema"] == llm.EXPLAIN_SCHEMA
     assert any(b["type"] == "image" for b in params["messages"][0]["content"])
+
+
+# ------------------------------------------------------------------------------------------------- the model picks
+
+OFFERED = [
+    ({"song_id": "zeu", "tier": "hit", "rules": {"refused_categories": ["betting"], "artist_share": 0.2}},
+     {"song_id": "zeu", "title": "Zeu", "artist": "Artist Z", "tempo_bpm": 146.0,
+      "features": {"energy": 0.77, "moods": ["energetic"], "mode": "minor", "brightness": 0.7}}),
+    ({"song_id": "vis", "tier": "catalogue", "rules": {"refused_categories": ["tobacco"]}},
+     {"song_id": "vis", "title": "Vis", "artist": "Artist V", "tempo_bpm": 98.0,
+      "features": {"energy": 0.69, "moods": ["easy", "warm"], "mode": "major", "brightness": 0.5}}),
+]
+PICK_ANSWER = {"clip_summary": "", "picks": [
+    {"song_id": "zeu", "fit": 0.9, "reason": "Tempoul de 146 BPM se potriveşte cu graba de Black Friday."},
+    {"song_id": "vis", "fit": 0.5, "reason": "Se potrivește doar parțial: ritmul e relaxat."}]}
+
+
+def test_pick_through_the_cli_child(fake_cli, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_ANSWER", json.dumps(PICK_ANSWER, ensure_ascii=False))
+    out = ex.pick("cli", OFFERED, brief="black friday macbooks", customer_kind="agency", category="Tehnologie")
+    assert out["ok"] is True and out["failure"] is None and out["model"] == "claude-sonnet-fake"
+    assert [p["song_id"] for p in out["picks"]] == ["zeu", "vis"]
+    assert "potrivește" in out["picks"][0]["reason"]  # cedilla normalised
+    assert out["clip_summary"] is None and out["saw_frames"] is False
+    seen = fake_cli()
+    assert seen["env"] == {name: None for name in SECRET_VARS}
+    assert seen["argv"][-1] == llm.PICK_SYSTEM_PROMPT + llm.PICK_JSON_RULE
+    assert "--tools" in seen["argv"] and "--no-session-persistence" in seen["argv"]
+    text = _blocks(seen)[-1]["text"]
+    assert "Brand category: Tehnologie." in text
+    assert "refused" not in text and "betting" not in text and "tobacco" not in text
+
+
+def test_pick_cap_kills_a_slow_child(fake_cli, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
+    t0 = time.monotonic()
+    out = ex.pick("cli", OFFERED, brief="x", timeout=1.0)
+    assert time.monotonic() - t0 < 2.5
+    assert out["ok"] is False and out["failure"] == "timeout" and out["note"] == ex.TIMEOUT_NOTE
+    time.sleep(0.5)  # the child got the same deadline and is killed by llm_cli
+    with pytest.raises(ProcessLookupError):
+        os.kill(fake_cli()["pid"], 0)
+
+
+def test_pick_timeout_from_env(monkeypatch):
+    assert ex.pick_timeout_s() == ex.PICK_DEFAULT_TIMEOUT_S == 8.0
+    monkeypatch.setenv("SYNC_NOW_PICK_TIMEOUT", "3.5")
+    assert ex.pick_timeout_s() == 3.5
+    monkeypatch.setenv("SYNC_NOW_PICK_TIMEOUT", "nope")
+    assert ex.pick_timeout_s() == 8.0
+
+
+@pytest.mark.parametrize("pick_env, expected", [(None, "cli"), ("model", "cli"), ("features", None),
+                                                ("FEATURES", None)])
+def test_pick_backend_switch(monkeypatch, pick_env, expected):
+    monkeypatch.setenv("SYNC_NOW_LLM", "cli")
+    monkeypatch.setattr(llm_cli, "available", lambda: True)
+    if pick_env is not None:
+        monkeypatch.setenv("SYNC_NOW_PICK", pick_env)
+    assert ex.pick_backend() == expected
+
+
+def test_explain_without_candidates_never_picks(monkeypatch):
+    monkeypatch.setenv("SYNC_NOW_LLM", "cli")
+    monkeypatch.setattr(llm_cli, "available", lambda: True)
+    calls = []
+    monkeypatch.setattr(ex, "pick", lambda *a, **k: calls.append(1) or pytest.fail("explain must not pick"))
+    monkeypatch.setattr(llm_cli, "ask", lambda *a, **k: {"text": json.dumps(ANSWER), "model": "m"})
+    ex.explain(brief="cafea caldă")
+    assert calls == []

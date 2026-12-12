@@ -1,4 +1,7 @@
-"""Tests for songbrain.match (no network: the model client is always faked)."""
+"""Tests for songbrain.match (no network: the model backend is always faked).
+
+They run on their own data folder (SYNC_NOW_DATA): the demo songs' analyses copied from data/songs, a catalogue
+written here, and data/clips linked in, so songs the label adds to the real catalogue cannot change the results."""
 from __future__ import annotations
 
 import importlib.util
@@ -12,9 +15,16 @@ from types import SimpleNamespace
 import pytest
 
 from common.paths import data_dir
-from songbrain import llm, match as m
+from songbrain import explain as ex, llm, llm_cli, match as m
 
-DATA = data_dir()
+DATA = data_dir()  # the real data folder (read at import, before any fixture): analyses and clips are copied from it
+SECRET_VARS = ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+ENV_VARS = ("SYNC_NOW_LLM", "SYNC_NOW_PICK", "SYNC_NOW_PICK_TIMEOUT", "SYNC_NOW_CLI_TIMEOUT", "SYNC_NOW_CLI_MODEL")
+DEMO_CATALOGUE = [
+    {"song_id": "demo-01", "rights": "clear", "tier": "hit", "rules": {"refused_categories": ["betting"]}},
+    {"song_id": "demo-02", "rights": "clear", "tier": "catalogue", "rules": {"refused_categories": ["betting"]}},
+    {"song_id": "demo-03", "rights": "to_check", "tier": "catalogue", "rules": {"refused_categories": []}},
+]
 CLIP = "clips/test_multishot_landscape.mp4"
 CLIP_SHORT = "clips/test_short_portrait.mp4"
 
@@ -27,6 +37,31 @@ def _standin_choose_cut(analysis, target_length=15.0, prefer="chorus"):
 
 
 @pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    """Never read .env (it may say SYNC_NOW_LLM=cli) and never reach a real model: no backend unless a test fakes one."""
+    monkeypatch.setattr(llm, "load_env", lambda: None)
+    for name in (*ENV_VARS, *SECRET_VARS):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _write_catalogue(root: Path, songs: list[dict]) -> None:
+    (root / "catalogue.json").write_text(json.dumps({"songs": songs}), encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def demo_data(tmp_path, monkeypatch) -> Path:
+    root = tmp_path / "data"
+    for entry in DEMO_CATALOGUE:
+        sid = entry["song_id"]
+        (root / "songs" / sid).mkdir(parents=True)
+        (root / "songs" / sid / "analysis.json").write_bytes((DATA / "songs" / sid / "analysis.json").read_bytes())
+    (root / "clips").symlink_to(DATA / "clips", target_is_directory=True)
+    _write_catalogue(root, DEMO_CATALOGUE)
+    monkeypatch.setenv("SYNC_NOW_DATA", str(root))
+    return root
+
+
+@pytest.fixture(autouse=True)
 def _cutter_available(monkeypatch):
     """Use the real cutter when it exists; a tiny stand-in otherwise."""
     if importlib.util.find_spec("cutter.cut") is None:
@@ -35,7 +70,8 @@ def _cutter_available(monkeypatch):
 
 @pytest.fixture
 def no_model(monkeypatch):
-    monkeypatch.setattr(llm, "available", lambda: False)
+    """No backend (clean_env already ensures it; kept so the feature tests say what they assume)."""
+    monkeypatch.setenv("SYNC_NOW_LLM", "off")
 
 
 class FakeClient:
@@ -67,7 +103,7 @@ def _images(params) -> list[dict]:
 
 
 def _clear_ids():
-    cat = json.loads((DATA / "catalogue.json").read_text())
+    cat = json.loads((data_dir() / "catalogue.json").read_text())
     return {s["song_id"] for s in cat["songs"] if s["rights"] == "clear"}
 
 
@@ -186,18 +222,6 @@ def test_missing_clip_raises(no_model):
 
 # ---------------------------------------------------------------------------------------------------------- model path
 
-def test_match_never_calls_the_model(monkeypatch):
-    """The model moved to songbrain.explain: match() answers from features even when a key is configured."""
-    client = FakeClient({"songs": []}, delay=3.0)
-    _with_model(monkeypatch, client)
-    t0 = time.monotonic()
-    cands = m.match(brief="cafea", clip_path=CLIP)["candidates"]
-    assert time.monotonic() - t0 < 2.0
-    assert client.calls == []
-    for c in cands:
-        assert c["reasons"][-1] == m.NO_MODEL
-
-
 def test_face_detector_on_real_frames():
     frames = m.sample_frames(DATA / CLIP, 10.0)
     assert 1 <= len(frames) <= 4
@@ -233,3 +257,258 @@ def test_cli_prints_json(capsys, no_model):
     assert m.main(["--brief", "cafea caldă"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert len(out["candidates"]) == 2
+
+
+# ------------------------------------------------------------------------------- a bigger catalogue, made up here
+
+# (song_id, tempo, overall energy, moods, tier). The first three in alphabetical order are slow, quiet catalogue songs.
+MADE_UP = [
+    ("acasa", 82.0, 0.35, ["calm", "soft"], "catalogue"),
+    ("alb", 84.0, 0.40, ["calm"], "catalogue"),
+    ("arc", 85.0, 0.38, ["soft", "warm"], "catalogue"),
+    ("ras", 100.0, 0.70, ["easy", "bright"], "hit"),
+    ("tare", 116.0, 0.72, ["energetic", "warm"], "new_release"),
+    ("vis", 98.0, 0.69, ["easy", "warm"], "hit"),
+    ("zeu", 146.0, 0.77, ["energetic", "bright", "punchy"], "hit"),
+]
+
+
+@pytest.fixture
+def made_up(demo_data, monkeypatch) -> Path:
+    """Seven clear songs plus one "to_check" song, built from demo-01's analysis with other tempos and features."""
+    base = json.loads((demo_data / "songs" / "demo-01" / "analysis.json").read_text())
+    entries = []
+    for sid, tempo, energy, moods, tier in MADE_UP + [("zzz-unchecked", 120.0, 0.7, ["bright"], "hit")]:
+        a = dict(base, song_id=sid, title=sid.capitalize(), artist=f"Artist {sid}", tempo_bpm=tempo,
+                 features={"energy": energy, "moods": moods, "mode": "major", "brightness": 0.6})
+        (demo_data / "songs" / sid).mkdir(parents=True)
+        (demo_data / "songs" / sid / "analysis.json").write_text(json.dumps(a))
+        rights = "to_check" if sid.startswith("zzz") else "clear"
+        entries.append({"song_id": sid, "rights": rights, "tier": tier,
+                        "rules": {"refused_categories": ["betting", "tobacco"], "artist_share": 0.2}})
+    _write_catalogue(demo_data, entries)
+    monkeypatch.setitem(sys.modules, "cutter.cut", types.SimpleNamespace(choose_cut=_standin_choose_cut))
+    return demo_data
+
+
+# --------------------------------------------------------------------------------------------- no cue: a stated default
+
+def test_no_signal_is_not_alphabetical_and_spreads_tempos(made_up, no_model):
+    cands = m.match(brief="ceva pentru clientul nostru")["candidates"]
+    ids = [c["song_id"] for c in cands]
+    assert len(ids) == 3 and len(set(ids)) == 3
+    assert ids != sorted(s[0] for s in MADE_UP)[:3]
+    assert ids[0] in {"ras", "vis", "zeu"}  # a hit with energy near the middle-high range leads
+    tempos = {s[0]: s[1] for s in MADE_UP}
+    picked = [tempos[i] for i in ids]
+    assert all(abs(a - b) >= m.SPREAD_BPM for i, a in enumerate(picked) for b in picked[i + 1:])
+    for c in cands:
+        assert m.NO_SIGNAL_REASON in c["reasons"]
+        assert c["reasons"][-1] == m.NO_MODEL and c["reasons"][0].startswith("Tempo ")
+        assert 0.3 <= c["score"] <= 0.7  # no cue: a modest score, never a confident one
+
+
+def test_no_signal_order_is_stable(made_up, no_model):
+    assert [c["song_id"] for c in m.match(brief="xyz")["candidates"]] == \
+        [c["song_id"] for c in m.match(brief="abc")["candidates"]]
+
+
+def test_retail_and_product_words_give_a_cue():
+    for brief, stem in [("black friday macbooks", "black friday"), ("Reduceri la laptopuri", "reduce"),
+                        ("ofertă de vacanță", "oferta"), ("promoție la pizza", "promoti"), ("bere rece", "bere"),
+                        ("o mașină nouă", "masin"), ("parfum și bijuterii", "parfum"), ("gaming week", "gaming"),
+                        ("telefon nou", "telefon"), ("electronice ieftine", "electronic"), ("lux", "lux"),
+                        ("burger", "burger")]:
+        w = m.wanted_from_brief(brief)
+        assert stem in [s for _, s in w["hits"]], brief
+        assert w["tempo"] is not None and w["energy"] is not None and w["moods"], brief
+    assert m.wanted_from_brief("produsele sale, de autor")["hits"] == []  # no false hits on "sale", "autor"
+
+
+def test_category_label_gives_a_cue_when_the_brief_has_none(made_up, no_model):
+    cands = m.match(brief="macheta nouă", category="Sport și fitness")["candidates"]
+    assert all(m.NO_SIGNAL_REASON not in c["reasons"] for c in cands)
+    assert cands[0]["song_id"] in {"zeu", "tare"}  # the fast, energetic songs
+
+
+# ------------------------------------------------------------------------------------------------ the model chooses
+
+class FakeCli:
+    """Stands in for llm_cli.ask: records the call and answers like it ({"text", "model"})."""
+
+    def __init__(self, answer=None, delay=0.0, error=None):
+        self.calls: list[dict] = []
+        self._answer, self._delay, self._error = answer, delay, error
+
+    def __call__(self, system, content, *, timeout=None, model=None):
+        self.calls.append({"system": system, "content": content, "timeout": timeout})
+        if self._delay:
+            time.sleep(self._delay)
+        if self._error:
+            raise self._error
+        return {"text": "```json\n" + json.dumps(self._answer, ensure_ascii=False) + "\n```",
+                "model": "claude-fake", "wall_s": 0.1}
+
+
+def _cli_backend(monkeypatch, fake: FakeCli) -> FakeCli:
+    monkeypatch.setenv("SYNC_NOW_LLM", "cli")
+    monkeypatch.setattr(llm_cli, "available", lambda: True)
+    monkeypatch.setattr(llm_cli, "ask", fake)
+    return fake
+
+
+def _answer(*picks, summary=""):
+    return {"clip_summary": summary,
+            "picks": [{"song_id": sid, "fit": fit, "reason": reason} for sid, fit, reason in picks]}
+
+
+def _sent_text(call) -> str:
+    return call["content"][-1]["text"]
+
+
+def _sent_songs(call) -> list[dict]:
+    return json.loads(_sent_text(call).split("Songs:\n", 1)[1])
+
+
+def test_model_picks_in_its_order_with_its_reasons(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(
+        ("zeu", 0.91, "Tempoul de 146 BPM ține pasul cu reducerile de Black Friday."),
+        ("tare", 0.74, "Energia caldă se potrivește doar parțial cu un laptop."),
+        ("vis", 0.55, "Ritmul relaxat dă o alternativă calmă."))))
+    res = m.match(brief="black friday macbooks", customer_kind="agency", category="Tehnologie")
+    assert [c["song_id"] for c in res["candidates"]] == ["zeu", "tare", "vis"]
+    first = res["candidates"][0]
+    assert first["score"] == 0.91
+    assert first["reasons"][0] == "Tempoul de 146 BPM ține pasul cu reducerile de Black Friday."
+    assert first["reasons"][1].startswith("Tempo 146") and len(first["reasons"]) == 2
+    assert first["cut"]["song_id"] == "zeu"
+    assert not any("fără model" in r for c in res["candidates"] for r in c["reasons"])
+    assert len(fake.calls) == 1 and fake.calls[0]["system"] == llm.PICK_SYSTEM_PROMPT + llm.PICK_JSON_RULE
+
+    rec = res["explain"]
+    assert rec["status"] == "done" and rec["source"] == "model" and rec["backend"] == "cli"
+    assert rec["model"] == "claude-fake" and rec["saw_frames"] is False and rec["clip_summary"] is None
+    assert rec["songs"][1] == {"song_id": "tare", "fit": 0.74,
+                               "reason": "Energia caldă se potrivește doar parțial cu un laptop."}
+    assert rec["elapsed_s"] >= 0
+
+
+def test_pick_request_offers_all_clear_songs_without_rules(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Bun."))))
+    m.match(brief="black friday macbooks", customer_kind="festival_sponsor", category="Tehnologie")
+    call = fake.calls[0]
+    text = _sent_text(call)
+    assert "Brand category: Tehnologie." in text and "Customer kind: festival_sponsor." in text
+    assert "black friday macbooks" in text
+    songs = _sent_songs(call)
+    assert sorted(s["song_id"] for s in songs) == sorted(s[0] for s in MADE_UP)  # every clear song, no "to_check"
+    assert set(songs[0]) == {"song_id", "title", "artist", "tempo_bpm", "energy", "moods", "mode", "brightness",
+                             "tier"}
+    for banned in ("refused", "rules", "artist_share", "betting", "tobacco"):
+        assert banned not in text  # refusals happen at the licence step, never in the pick
+    assert [b for b in call["content"] if b["type"] == "image"] == []  # no clip: no frames
+    assert 0 < call["timeout"] <= ex.PICK_DEFAULT_TIMEOUT_S
+
+
+def test_unknown_and_repeated_ids_are_dropped_and_filled(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(_answer(
+        ("nu-exista", 0.99, "Inventată."), ("zeu", 0.9, "Rapidă."), ("zeu", 0.2, "Din nou."),
+        ("zzz-unchecked", 0.9, "Nu e oferită."), ("tare", 0.7, "Caldă."))))
+    res = m.match(brief="black friday", category="Tehnologie")
+    ids = [c["song_id"] for c in res["candidates"]]
+    assert ids[:2] == ["zeu", "tare"] and len(ids) == 3 and len(set(ids)) == 3
+    assert "zzz-unchecked" not in ids and "nu-exista" not in ids
+    filler = res["candidates"][2]
+    assert filler["reasons"][-1] == m.FILL_REASON and filler["reasons"][0].startswith("Tempo ")
+    assert [s["song_id"] for s in res["explain"]["songs"]] == ["zeu", "tare"]
+    assert res["candidates"][0]["reasons"][0] == "Rapidă."
+
+
+def test_fewer_than_three_picks_are_filled_from_features(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(_answer(("vis", 0.6, "Singura potrivită."))))
+    res = m.match(brief="ceva", category="Tehnologie")
+    ids = [c["song_id"] for c in res["candidates"]]
+    assert ids[0] == "vis" and len(ids) == 3 and len(set(ids)) == 3
+    assert all(c["reasons"][-1] == m.FILL_REASON for c in res["candidates"][1:])
+    assert res["explain"]["status"] == "done" and len(res["explain"]["songs"]) == 1
+
+
+def test_pick_timeout_falls_back_within_the_cap(made_up, monkeypatch):
+    monkeypatch.setenv("SYNC_NOW_PICK_TIMEOUT", "0.6")
+    _cli_backend(monkeypatch, FakeCli(_answer(("zeu", 0.9, "x")), delay=3.0))
+    t0 = time.monotonic()
+    res = m.match(brief="black friday macbooks")
+    assert time.monotonic() - t0 < 1.5
+    cands = res["candidates"]
+    assert len(cands) == 3 and all(c["reasons"][-1] == m.PICK_TIMEOUT_REASON for c in cands)
+    assert [c["song_id"] for c in cands] == [c["song_id"] for c in m.match(brief="black friday macbooks",
+                                                                             model_pick=False)["candidates"]]
+    rec = res["explain"]
+    assert rec["status"] == "failed" and rec["source"] == "features" and rec["note"] == ex.TIMEOUT_NOTE
+    assert [s["song_id"] for s in rec["songs"]] == [c["song_id"] for c in cands]
+
+
+def test_pick_error_falls_back_and_says_so(made_up, monkeypatch):
+    _cli_backend(monkeypatch, FakeCli(error=llm_cli.CliError("exit 1")))
+    res = m.match(brief="black friday macbooks")
+    assert all(c["reasons"][-1] == m.PICK_ERROR_REASON for c in res["candidates"])
+    assert not any("fără model" in r for c in res["candidates"] for r in c["reasons"])
+    assert res["explain"]["status"] == "failed" and res["explain"]["note"] == ex.ERROR_NOTE
+
+
+def test_unreadable_answer_falls_back(made_up, monkeypatch):
+    fake = FakeCli({"picks": "none"})
+    _cli_backend(monkeypatch, fake)
+    res = m.match(brief="pizza")
+    assert res["explain"]["status"] == "failed" and res["explain"]["note"] == ex.BAD_ANSWER_NOTE
+    assert len(fake.calls) == 1  # one attempt, never a second
+
+
+def test_pick_features_switch_forces_todays_behaviour(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("zeu", 0.9, "x"))))
+    monkeypatch.setenv("SYNC_NOW_PICK", "features")
+    res = m.match(brief="black friday macbooks", category="Tehnologie")
+    assert fake.calls == [] and "explain" not in res
+    assert all(c["reasons"][-1] == m.NO_MODEL for c in res["candidates"])
+
+
+def test_no_backend_means_no_pick(made_up, monkeypatch):
+    monkeypatch.setenv("SYNC_NOW_LLM", "cli")
+    monkeypatch.setattr(llm_cli, "available", lambda: False)  # claude not on PATH
+    monkeypatch.setattr(llm_cli, "ask", lambda *a, **k: pytest.fail("no backend: no call"))
+    res = m.match(brief="black friday")
+    assert "explain" not in res and all(c["reasons"][-1] == m.NO_MODEL for c in res["candidates"])
+
+
+def test_pick_sees_clip_frames_only_without_a_face(made_up, monkeypatch):
+    fake = _cli_backend(monkeypatch, FakeCli(_answer(("ras", 0.8, "Bun."), summary="Un model de test colorat.")))
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: False)
+    res = m.match(clip_path=CLIP)
+    images = [b for b in fake.calls[0]["content"] if b["type"] == "image"]
+    assert 1 <= len(images) <= 4 and "Clip (measured locally)" in _sent_text(fake.calls[0])
+    assert res["explain"]["saw_frames"] is True and res["explain"]["clip_summary"] == "Un model de test colorat."
+
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: True)
+    res = m.match(clip_path=CLIP)
+    assert [b for b in fake.calls[-1]["content"] if b["type"] == "image"] == []
+    assert res["explain"]["saw_frames"] is False and res["explain"]["clip_summary"] is None
+    assert res["explain"]["note"] == ex.FACE_NOTE
+
+    monkeypatch.setattr(m, "frames_have_face", lambda frames: None)  # the check could not run: fail closed
+    res = m.match(clip_path=CLIP)
+    assert [b for b in fake.calls[-1]["content"] if b["type"] == "image"] == []
+    assert res["explain"]["note"] == ex.FACE_UNCHECKED_NOTE
+
+
+def test_api_backend_pick_uses_the_sdk_path(made_up, monkeypatch):
+    client = FakeClient(_answer(("tare", 0.8, "Caldă și energică.")))
+    monkeypatch.setenv("SYNC_NOW_LLM", "api")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setattr(llm, "make_client", lambda timeout: client)
+    monkeypatch.setattr(llm_cli, "ask", lambda *a, **k: pytest.fail("path B must not run"))
+    res = m.match(brief="vacanță", category="Turism")
+    assert res["candidates"][0]["song_id"] == "tare" and res["explain"]["backend"] == "api"
+    params = client.calls[0]
+    assert params["system"] == llm.PICK_SYSTEM_PROMPT
+    assert params["output_config"]["format"]["schema"] == llm.PICK_SCHEMA
+    assert "Brand category: Turism." in params["messages"][0]["content"][-1]["text"]

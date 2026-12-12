@@ -143,15 +143,27 @@ def pick_preloaded(name: str | None) -> str:
     return to_rel(clips[0])
 
 
-def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip_length: float | None) -> dict:
-    result = call_seat(
-        "songbrain.match",
-        "match",
-        brief=brief,
-        clip_path=clip_path,
-        customer_kind=customer_kind,
-        clip_length=clip_length,
-    )
+def category_label(category: str | None) -> str | None:
+    """The Romanian label of a brand category id from the start screen ("tech" -> "Tehnologie"); None if unknown.
+
+    songbrain never imports api.commerce, so the label is looked up here and handed to the matcher."""
+    if not category:
+        return None
+    try:
+        from api.commerce.labels import CATEGORIES
+    except Exception:  # noqa: BLE001 - the commerce half may be missing; the match works without a category
+        return None
+    entry = CATEGORIES.get(category.strip())
+    return entry[0] if entry else None
+
+
+def run_match(brief: str | None, clip_path: str | None, customer_kind: str, clip_length: float | None,
+              category: str | None = None) -> dict:
+    kwargs: dict[str, Any] = {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind,
+                              "clip_length": clip_length}
+    if category:
+        kwargs["category"] = category  # only when set, so a matcher without the parameter keeps working
+    result = call_seat("songbrain.match", "match", **kwargs)
     if not isinstance(result, dict) or not isinstance(result.get("candidates"), list):
         raise SeatUnavailable("songbrain.match.match", "returned no 'candidates' list")
     return result
@@ -224,6 +236,7 @@ class MatchBody(BaseModel):
     clip_id: str | None = None
     clip_path: str | None = None
     customer_kind: CustomerKind = "agency"
+    category: str | None = None  # a category id from the start screen, e.g. "tech" (api/commerce/labels.py)
 
 
 class RenderBody(BaseModel):
@@ -251,7 +264,7 @@ def match(body: MatchBody) -> dict:
         raise HTTPException(422, "send a brief, a clip_id or a clip_path")
     clip_length = probe_duration(to_abs(clip)) if clip else None
     t0 = time.perf_counter()
-    result = run_match(brief, clip, body.customer_kind, clip_length)
+    result = run_match(brief, clip, body.customer_kind, clip_length, category_label(body.category))
     result.setdefault("elapsed_s", round(time.perf_counter() - t0, 3))
     return result
 
@@ -286,17 +299,23 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
     load_seat("sync.render", "render")  # fail fast, before the match, when the renderer is missing
     clip_length = probe_duration(to_abs(clip))
     t0 = time.perf_counter()
-    result = run_match(brief, None if used_preloaded else clip, body.customer_kind, clip_length)
+    # With a model configured the matcher asks it once, here, before any render starts (SYNC_NOW_PICK).
+    result = run_match(brief, None if used_preloaded else clip, body.customer_kind, clip_length,
+                       category_label(body.category))
+    picked = result.pop("explain", None)
     match_s = round(time.perf_counter() - t0, 3)
     for cand in result["candidates"]:
         cut = cand.get("cut")
         if not isinstance(cut, dict):
             raise SeatUnavailable("songbrain.match.match", f"candidate {cand.get('song_id')!r} has no cut")
         cand["job_id"] = store.submit(clip, cut, body.output)
-    # The model's reasons come later: explain() runs on its own thread, after the renders have been queued, and
-    # the phone polls GET /api/explain/{explain_id}. It reads the clip the video plays over (own or pre-loaded).
+    # When the model chose, its pick is the explanation: stored as finished at once ("done", or "failed" when the
+    # pick fell back to features), no second call. Otherwise, as before, explain() runs on its own thread after the
+    # renders have been queued, reading the clip the video plays over; the phone polls GET /api/explain/{id}.
     result["explain_id"] = None
-    if result["candidates"]:
+    if isinstance(picked, dict):
+        result["explain_id"] = explains.put_finished(picked)
+    elif result["candidates"]:
         for_model = [{k: v for k, v in c.items() if k != "job_id"} for c in result["candidates"]]
         result["explain_id"] = explains.start(brief, clip, body.customer_kind, for_model)
     result["clip_path"] = clip

@@ -90,7 +90,7 @@ def make_client(timeout: float):
 
 
 def build_user_content(brief: str | None, customer_kind: str, clip: dict | None, songs: list[dict],
-                       frames: list[bytes]) -> list[dict]:
+                       frames: list[bytes], category: str | None = None) -> list[dict]:
     content: list[dict] = []
     for jpeg in frames[:4]:
         content.append({
@@ -98,7 +98,10 @@ def build_user_content(brief: str | None, customer_kind: str, clip: dict | None,
             "source": {"type": "base64", "media_type": "image/jpeg",
                        "data": base64.standard_b64encode(jpeg).decode("ascii")},
         })
-    lines = [f"Customer kind: {customer_kind}.", f"Brief: {brief.strip() if brief else '(none, match the clip)'}"]
+    lines = [f"Customer kind: {customer_kind}."]
+    if category:
+        lines.append(f"Brand category: {category.strip()[:80]}.")
+    lines.append(f"Brief: {brief.strip() if brief else '(none, match the clip)'}")
     if clip:
         lines.append(
             "Clip (measured locally): duration {d:.1f} s, {n} shot(s), motion {m:.2f}, brightness {b:.2f}, "
@@ -255,3 +258,58 @@ def parse_explain(text: str, song_ids: set[str]) -> dict:
     songs = _songs_from(data, song_ids, max_len=240)
     summary = " ".join(str(data.get("clip_summary") or "").split()).translate(_CEDILLA)[:240]
     return {"clip_summary": summary or None, "songs": songs}
+
+
+# ------------------------------------------------------------------------------------------- the model picks the songs
+
+PICK_SYSTEM_PROMPT = (
+    "You choose songs from a music label's catalogue for a brand's short product video (about ten seconds). "
+    "You get the customer kind, the brand's category, the brand's brief (Romanian or English, sometimes none), "
+    "sometimes the clip's measurements and up to four frames of it, and every song on offer with title, artist, "
+    "tempo in BPM, energy (0 to 1), moods, mode (major or minor), brightness of the sound (0 to 1) and tier "
+    "(hit, new_release, catalogue).\n"
+    "Pick up to three songs, best first. Judge only from the data given here and from what you see in the "
+    "frames; do not rely on anything else you may know about these songs or artists. Prefer variety among the "
+    "three (different tempo, energy or mood), so the brand gets a real choice.\n"
+    "Write in Romanian with correct diacritics (ă, â, î, ș, ț; ș and ț with a comma below).\n"
+    "clip_summary: when frames are attached, one short sentence on what the clip shows: the object, the "
+    "setting, the light, the camera movement. When no frames are attached, an empty string. Never describe, "
+    "guess at or mention people.\n"
+    "For each pick: the song_id exactly as given, a fit from 0 to 1 (how well it suits this brief, category and "
+    "clip) and one concrete sentence of at most 25 words that names what in the brief, the category or the clip "
+    "the song answers and how (its tempo, energy or a mood). When a song is only a partial fit, say so plainly "
+    "in its reason (for example \"se potrivește doar parțial: ...\").\n"
+    "The brand reads this on a phone: plain Romanian only. Say moods in Romanian words (energic, cald, luminos, "
+    "relaxat, calm), never the English labels and never in quotes. Do not quote the 0 to 1 numbers; say them in "
+    "words. A tempo is written like \"100 BPM\"."
+)
+
+PICK_JSON_RULE = (
+    "\nReply with one JSON object only: no prose, no code fences. Its shape: "
+    '{"clip_summary": "", "picks": [{"song_id": "...", "fit": 0.0, "reason": "..."}]}'
+)
+
+PICK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "clip_summary": {"type": "string"},
+        "picks": RESPONSE_SCHEMA["properties"]["songs"],
+    },
+    "required": ["clip_summary", "picks"],
+    "additionalProperties": False,
+}
+
+
+def parse_pick(text: str, song_ids: set[str], limit: int = 3) -> dict:
+    """{"clip_summary": str | None, "picks": [{"song_id", "fit", "reason"}]} in the model's order, unknown and
+    repeated ids and empty reasons dropped, at most `limit`; raises ModelError when no pick is usable."""
+    data = json_object_in(text)
+    picks = data.get("picks")
+    if not isinstance(picks, list):
+        raise ModelError("answer has no pick list")
+    rated = _songs_from({"songs": picks}, song_ids, max_len=240)
+    out = [{"song_id": sid, "fit": v["fit"], "reason": v["reason"]} for sid, v in rated.items() if v["reason"]]
+    if not out:
+        raise ModelError("no pick carries a reason")
+    summary = " ".join(str(data.get("clip_summary") or "").split()).translate(_CEDILLA)[:240]
+    return {"clip_summary": summary or None, "picks": out[:limit]}

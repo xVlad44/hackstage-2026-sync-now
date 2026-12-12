@@ -1,11 +1,15 @@
 """Match songs from the label's catalogue to a brief or a clip (CONTRACTS.md, shape 4).
 
-What is wanted (tempo, energy, moods) comes from a small Romanian/English keyword lexicon for the brief and from
-`sync.clipinfo.describe` for a clip; each clear song's analysis is scored against it. No model call happens here, so
-the match answers in well under a second; the model's richer reasons come later from `songbrain.explain`, which
-reuses the frame sampling and the face guard below.
+When a model backend is configured (SYNC_NOW_LLM, see songbrain.explain) and SYNC_NOW_PICK is not "features", the
+model chooses: `songbrain.explain.pick` is asked once, with all clear songs, the brief, the brand category and the
+clip, under a hard cap (SYNC_NOW_PICK_TIMEOUT, default 8 s). The result then carries "explain" (shape 4b plus
+"status"), so no second model call is needed. Otherwise, or when the pick fails, the feature ranking answers:
+tempo, energy and moods from a Romanian/English keyword lexicon for the brief (and the category) and from
+`sync.clipinfo.describe` for a clip, scored against each clear song's analysis, in well under a second. With no cue
+at all the ranking falls back to a stated default (energy middle-high, hits first, tempos spread), never to ties.
 
 CLI: python -m songbrain.match --brief "..." | --clip clips/x.mp4 [--customer-kind agency] [--clip-length 10]
+     [--category Tehnologie]
 """
 from __future__ import annotations
 
@@ -34,6 +38,10 @@ FRAME_COUNT = 4
 FRAME_WIDTH = 320
 
 NO_MODEL = "Potrivire după tempo și energie, fără model."
+NO_SIGNAL_REASON = "Brieful nu spune ce ritm vrei; am ales piese cu energie și tempo diferite."
+PICK_TIMEOUT_REASON = "Modelul nu a răspuns la timp, așa că piesa e aleasă după tempo și energie."
+PICK_ERROR_REASON = "Modelul nu a fost disponibil, așa că piesa e aleasă după tempo și energie."
+FILL_REASON = "Modelul a ales mai puțin de trei piese; aceasta completează lista după tempo și energie."
 FACE_NOTE = "Cadrele clipului nu au fost trimise modelului: în ele apare o față."
 FACE_UNCHECKED_NOTE = "Cadrele clipului nu au fost trimise modelului: verificarea fețelor nu a putut rula."
 
@@ -65,9 +73,40 @@ _LEXICON_GROUPS: list[tuple[tuple[str, ...], dict]] = [
     (("noapte", "night", "seara", "evening"), {"tempo": 96, "energy": 0.45, "moods": ["calm", "dark"]}),
     (("lumin", "bright", "soare", "sunny", "sun", "insorit"), {"moods": ["bright"]}),
     (("natur", "munte", "mountain", "padure", "forest"), {"tempo": 90, "energy": 0.45, "moods": ["calm", "warm"]}),
-    (("tech", "tehnolog", "gadget"), {"tempo": 118, "energy": 0.7, "moods": ["bright", "energetic"]}),
+    (("tech", "tehnolog", "gadget", "laptop", "macbook", "telefon", "telefoa", "phone", "smartphone", "iphone",
+      "android", "tablet", "electronic", "computer", "calculator", "internet", "abonament"),
+     {"tempo": 118, "energy": 0.7, "moods": ["bright", "energetic"]}),
+    # Retail and sales: a push, bright and quick.
+    (("black friday", "cyber monday", "reduce", "oferta", "oferte", "promo", "promoti", "discount", "shopping",
+      "cumpar", "magazin", "lichidar", "pret", "preturi", "deals"),
+     {"tempo": 122, "energy": 0.8, "moods": ["energetic", "bright"]}),
+    (("gaming", "gamer", "game", "games", "esport", "consol", "playstation", "xbox", "jocuri video"),
+     {"tempo": 132, "energy": 0.88, "moods": ["energetic", "punchy"]}),
+    (("luxoas", "parfum", "perfume", "fragrance", "bijuter", "jewel", "diamant", "diamond", "ceas", "ceasuri"),
+     {"tempo": 88, "energy": 0.45, "moods": ["calm", "soft", "warm"]}),
+    (("moda", "fashion", "haine", "vestimenta", "imbracamint", "cosmetic", "machiaj", "makeup", "beauty",
+      "frumuset"),
+     {"tempo": 112, "energy": 0.65, "moods": ["bright", "happy"]}),
+    (("masin", "auto", "automobil", "autoturism", "car", "cars", "sofat", "drive", "driving"),
+     {"tempo": 120, "energy": 0.75, "moods": ["energetic", "bright"]}),
+    (("vacant", "holiday", "vacation", "calator", "travel", "turism", "turist", "plaj", "beach", "excursi"),
+     {"tempo": 112, "energy": 0.65, "moods": ["bright", "happy", "warm"]}),
+    (("pizza", "burger", "fast food", "mancar", "food", "restaurant", "gust", "gustos", "delicios", "snack",
+      "shaorma"),
+     {"tempo": 108, "energy": 0.65, "moods": ["happy", "bright", "warm"]}),
+    (("bere", "beer", "alcool", "alcohol", "wine", "vinur", "cocktail"),
+     {"tempo": 112, "energy": 0.7, "moods": ["warm", "happy"]}),
+    (("banca", "banci", "bank", "credit", "finant", "asigurar", "insurance", "investi"),
+     {"tempo": 96, "energy": 0.5, "moods": ["calm", "bright"]}),
+    (("pariu", "pariuri", "betting", "casino", "cazino"), {"tempo": 124, "energy": 0.8, "moods": ["energetic"]}),
+    (("valentin", "dragobete"), {"tempo": 84, "energy": 0.4, "moods": ["warm", "soft", "romantic"]}),
 ]
 LEXICON: dict[str, dict] = {stem: hint for stems, hint in _LEXICON_GROUPS for stem in stems}
+# Entries matched only as the whole word (they start too many unrelated words: "autor", "modalitate", "carte").
+EXACT_ONLY = {"auto", "car", "cars", "moda", "game", "games", "deals", "pret", "ceas", "gust", "food", "bere",
+              "promo"}
+# Entries of two words, matched on the plain brief before single words.
+PHRASES = [stem for stem in LEXICON if " " in stem]
 
 # How well a song mood answers a wanted mood (wanted -> {song mood: weight}).
 AFFINITY: dict[str, dict[str, float]] = {
@@ -77,9 +116,10 @@ AFFINITY: dict[str, dict[str, float]] = {
     "easy": {"easy": 1.0, "warm": 0.6, "calm": 0.5, "soft": 0.5},
     "bright": {"bright": 1.0, "happy": 0.8, "uplifting": 0.8, "energetic": 0.5, "easy": 0.3},
     "happy": {"happy": 1.0, "bright": 0.8, "uplifting": 0.8, "energetic": 0.5},
-    "energetic": {"energetic": 1.0, "epic": 0.6, "bright": 0.5, "happy": 0.4, "uplifting": 0.5},
+    "energetic": {"energetic": 1.0, "punchy": 0.8, "epic": 0.6, "bright": 0.5, "happy": 0.4, "uplifting": 0.5},
+    "punchy": {"punchy": 1.0, "energetic": 0.8, "epic": 0.5},
     "romantic": {"romantic": 1.0, "warm": 0.6, "soft": 0.6},
-    "dark": {"dark": 1.0, "calm": 0.3, "tense": 0.5},
+    "dark": {"dark": 1.0, "moody": 0.7, "calm": 0.3, "tense": 0.5},
 }
 
 # Feminine forms, to agree with "atmosferă".
@@ -136,7 +176,7 @@ def _lexicon_hit(token: str) -> str | None:
     if token in LEXICON:
         return token
     for stem in LEXICON:
-        if len(stem) >= 4 and token.startswith(stem):
+        if len(stem) >= 4 and stem not in EXACT_ONLY and " " not in stem and token.startswith(stem):
             return stem
     return None
 
@@ -144,8 +184,23 @@ def _lexicon_hit(token: str) -> str | None:
 def wanted_from_brief(brief: str | None) -> dict:
     """What the brief asks for: {"tempo", "energy", "moods", "hits": [(word as typed, stem)]}."""
     hits: list[tuple[str, str]] = []
-    for word in re.findall(r"[^\W\d_]+", (brief or "").lower()):
-        stem = _lexicon_hit(_plain(word))
+    text = (brief or "").lower()
+    words = re.findall(r"[^\W\d_]+", text)
+    plain_words = [_plain(w) for w in words]
+    joined = " " + " ".join(plain_words) + " "
+    in_phrase: set[int] = set()
+    for phrase in PHRASES:
+        if f" {phrase} " in joined:
+            n = len(phrase.split())
+            for i in range(len(plain_words) - n + 1):
+                if " ".join(plain_words[i:i + n]) == phrase:
+                    hits.append((" ".join(words[i:i + n]), phrase))
+                    in_phrase.update(range(i, i + n))
+                    break
+    for i, word in enumerate(words):
+        if i in in_phrase:
+            continue
+        stem = _lexicon_hit(plain_words[i])
         if stem and stem not in {s for _, s in hits}:
             hits.append((word, stem))
     tempos = [LEXICON[s]["tempo"] for _, s in hits if "tempo" in LEXICON[s]]
@@ -221,7 +276,7 @@ def wanted_from_clip(info: dict) -> dict:
 
 def combine(from_brief: dict, from_clip: dict | None) -> dict:
     want = {"tempo": from_brief["tempo"], "energy": from_brief["energy"], "moods": list(from_brief["moods"]),
-            "hits": from_brief["hits"], "clip_tempo": None}
+            "hits": from_brief["hits"], "hit_source": from_brief.get("source", "brief"), "clip_tempo": None}
     if from_clip:
         want["clip_tempo"] = from_clip["tempo"]
         for key in ("tempo", "energy"):
@@ -319,6 +374,8 @@ def mood_reason(analysis: dict, want: dict) -> str:
     song_moods = (analysis.get("features") or {}).get("moods") or []
     for word, stem in want.get("hits") or []:
         if mood_fit(LEXICON[stem].get("moods", []), song_moods) >= 0.8:
+            if want.get("hit_source") == "category":
+                return f"{text}, cum cere categoria („{word}”)."
             return f"{text}, cum cere brieful („{word}”)."
     return f"{text}."
 
@@ -437,10 +494,88 @@ def cut_for(analysis: dict, target: float) -> dict:
 
 # -------------------------------------------------------------------------------------------------------------- match
 
+# The default when neither the brief nor the clip gives a cue: energy a little above the middle, hits first, and the
+# three spread over different tempos.
+DEFAULT_ENERGY = 0.72
+DEFAULT_TIER = {"hit": 1.0, "new_release": 0.75, "catalogue": 0.5}
+SPREAD_BPM = 15.0
+
+
+def has_signal(want: dict) -> bool:
+    return want.get("tempo") is not None or want.get("energy") is not None or bool(want.get("moods"))
+
+
+def _overall_energy(analysis: dict) -> float:
+    overall = (analysis.get("features") or {}).get("energy")
+    return float(overall) if overall is not None else song_energy(analysis)
+
+
+def default_score(entry: dict, analysis: dict) -> float:
+    """0..1 with no cue: energy near DEFAULT_ENERGY (60 %) and the catalogue tier (40 %)."""
+    energy_fit = _clamp(1.0 - abs(_overall_energy(analysis) - DEFAULT_ENERGY) / 0.4)
+    return 0.6 * energy_fit + 0.4 * DEFAULT_TIER.get(entry.get("tier"), 0.4)
+
+
+def _bpm(s: dict) -> float:
+    return float(s["analysis"].get("tempo_bpm") or 0.0)
+
+
+def spread_by_tempo(scored: list[dict], k: int = MAX_CANDIDATES) -> list[dict]:
+    """Greedy: the best song first, then the best whose tempo is at least SPREAD_BPM from every song taken."""
+    rest = sorted(scored, key=lambda s: (-s["score"], TIER_RANK.get(s["entry"].get("tier"), 9),
+                                         s["analysis"]["song_id"]))
+    chosen: list[dict] = []
+    while rest and len(chosen) < k:
+        far = [s for s in rest if all(abs(_bpm(s) - _bpm(c)) >= SPREAD_BPM for c in chosen)]
+        best = (far or rest)[0]
+        chosen.append(best)
+        rest.remove(best)
+    return chosen + rest
+
+
+def rank(songs: list[tuple[dict, dict]], want: dict) -> tuple[list[dict], bool]:
+    """The feature ranking, best first, and whether it rests on a cue (False: the stated default)."""
+    if has_signal(want):
+        scored = [{"entry": e, "analysis": a, "score": score_song(a, want)} for e, a in songs]
+        scored.sort(key=lambda s: (-s["score"], TIER_RANK.get(s["entry"].get("tier"), 9), s["analysis"]["song_id"]))
+        return scored, True
+    # No cue: report a modest score (0.3..0.7); the default says little about fit.
+    scored = [{"entry": e, "analysis": a, "score": 0.3 + 0.4 * default_score(e, a)} for e, a in songs]
+    return spread_by_tempo(scored), False
+
+
+def _feature_candidate(s: dict, want: dict, info: dict | None, target: float, signal: bool, source_line: str) -> dict:
+    a = s["analysis"]
+    reasons = [tempo_reason(a, want, info), mood_reason(a, want)]
+    if not signal:
+        reasons.append(NO_SIGNAL_REASON)
+    reasons.append(source_line)
+    return {"song_id": a["song_id"], "score": round(_clamp(s["score"]), 2), "reasons": reasons,
+            "cut": cut_for(a, target)}
+
+
+def _pick_backend() -> tuple[Any, str | None]:
+    """(songbrain.explain, backend) when the model should choose, else (None, None). Never raises."""
+    try:
+        from songbrain import explain as explainer
+
+        return explainer, explainer.pick_backend()
+    except Exception as exc:  # noqa: BLE001 - no explainer means the feature ranking answers
+        log.warning("no model pick: %s", exc)
+        return None, None
+
+
 def match(brief: str | None = None, clip_path: str | None = None, customer_kind: str = "agency",
-          clip_length: float | None = None) -> dict:
-    """The Match result (CONTRACTS.md shape 4): up to three clear songs, best first, each with a CutSpec."""
+          clip_length: float | None = None, category: str | None = None, model_pick: bool = True) -> dict:
+    """The Match result (CONTRACTS.md shape 4): up to three clear songs, best first, each with a CutSpec.
+
+    `category` is the brand category's label (for example "Tehnologie"); the model gets it, and the feature
+    ranking reads it like a brief when the brief itself has no cue. With `model_pick` and a backend configured the
+    model chooses (see the module doc) and the result also holds "explain": shape 4b plus "status" ("done" when
+    the model chose, "failed" when it fell back to features). Without a model there is no "explain" key.
+    """
     brief = (brief or "").strip() or None
+    category = (category or "").strip() or None
     clip_abs = None
     info = None
     if clip_path:
@@ -449,13 +584,16 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
             raise FileNotFoundError(f"clip not found: {clip_path}")
         info = clip_info(clip_abs)
 
-    want = combine(wanted_from_brief(brief), wanted_from_clip(info) if info else None)
+    from_brief = wanted_from_brief(brief)
+    if not from_brief["hits"] and category:
+        from_category = wanted_from_brief(category)
+        if from_category["hits"]:
+            from_brief = {**from_category, "source": "category"}
+    want = combine(from_brief, wanted_from_clip(info) if info else None)
     songs = load_clear_songs()
     if not songs:
         return {"candidates": []}
-
-    scored = [{"entry": entry, "analysis": analysis, "score": score_song(analysis, want)} for entry, analysis in songs]
-    scored.sort(key=lambda s: (-s["score"], TIER_RANK.get(s["entry"].get("tier"), 9), s["analysis"]["song_id"]))
+    ranked, signal = rank(songs, want)
 
     if clip_length:
         target = float(clip_length)
@@ -464,13 +602,39 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     else:
         target = DEFAULT_LENGTH
 
+    explainer, backend = _pick_backend() if model_pick else (None, None)
+    if not backend:
+        return {"candidates": [_feature_candidate(s, want, info, target, signal, NO_MODEL)
+                               for s in ranked[:MAX_CANDIDATES]]}
+
+    outcome = explainer.pick(backend, songs, brief=brief, customer_kind=customer_kind, category=category,
+                             clip_path=clip_path, info=info)
+    explain_rec = {"source": "features", "backend": backend, "model": outcome.get("model"),
+                   "saw_frames": bool(outcome.get("saw_frames")), "clip_summary": outcome.get("clip_summary"),
+                   "songs": [], "note": outcome.get("note"), "elapsed_s": outcome.get("elapsed_s")}
+    if not outcome.get("ok"):
+        line = PICK_TIMEOUT_REASON if outcome.get("failure") == "timeout" else PICK_ERROR_REASON
+        candidates = [_feature_candidate(s, want, info, target, signal, line) for s in ranked[:MAX_CANDIDATES]]
+        explain_rec.update(status="failed", error=f"the model pick fell back to features ({outcome.get('failure')})",
+                           songs=explainer.feature_songs(candidates), saw_frames=False, clip_summary=None)
+        return {"candidates": candidates, "explain": explain_rec}
+
+    by_id = {a["song_id"]: a for _, a in songs}
     candidates = []
-    for s in scored[:MAX_CANDIDATES]:
-        a = s["analysis"]
-        reasons = [tempo_reason(a, want, info), mood_reason(a, want), NO_MODEL]
-        candidates.append({"song_id": a["song_id"], "score": round(_clamp(s["score"]), 2),
-                           "reasons": reasons, "cut": cut_for(a, target)})
-    return {"candidates": candidates}
+    for p in outcome["picks"][:MAX_CANDIDATES]:
+        a = by_id[p["song_id"]]
+        candidates.append({"song_id": p["song_id"], "score": round(_clamp(float(p["fit"])), 2),
+                           "reasons": [p["reason"], tempo_reason(a, want, info)], "cut": cut_for(a, target)})
+    taken = {c["song_id"] for c in candidates}
+    for s in ranked:
+        if len(candidates) >= MAX_CANDIDATES:
+            break
+        if s["analysis"]["song_id"] not in taken:
+            candidates.append(_feature_candidate(s, want, info, target, signal, FILL_REASON))
+    explain_rec.update(status="done", source="model",
+                       songs=[{"song_id": p["song_id"], "fit": round(float(p["fit"]), 2), "reason": p["reason"]}
+                              for p in outcome["picks"][:MAX_CANDIDATES]])
+    return {"candidates": candidates, "explain": explain_rec}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -480,13 +644,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--customer-kind", default="agency",
                         choices=["agency", "festival_sponsor", "creator_brand_deal"])
     parser.add_argument("--clip-length", type=float, default=None)
+    parser.add_argument("--category", help="the brand category's label, for example Tehnologie")
     args = parser.parse_args(argv)
     if not args.brief and not args.clip:
         parser.error("give --brief or --clip")
     logging.basicConfig(level=logging.WARNING, format="%(name)s: %(message)s")
     t0 = time.monotonic()
     result = match(brief=args.brief, clip_path=args.clip, customer_kind=args.customer_kind,
-                   clip_length=args.clip_length)
+                   clip_length=args.clip_length, category=args.category)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     print(f"match took {time.monotonic() - t0:.2f} s", file=sys.stderr)
     return 0

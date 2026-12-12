@@ -65,6 +65,7 @@ class Seats:
         self.data = data
         self.explain_backend: str | None = None  # the stand-in explainer is off unless a test turns it on
         self.explain_hook = None
+        self.match_explain: dict | None = None  # what the stand-in matcher returns as its model pick, if any
 
         def select_backend():
             return self.explain_backend, None if self.explain_backend else "niciun model nu este pornit"
@@ -79,13 +80,18 @@ class Seats:
                     "songs": [{"song_id": c["song_id"], "fit": 0.8, "reason": f"Motiv pentru {c['song_id']}."}
                               for c in candidates or []]}
 
-        def match(brief=None, clip_path=None, customer_kind="agency", clip_length=None):
-            self.calls["match"].append(
-                {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind, "clip_length": clip_length})
-            return {"candidates": [
+        def match(brief=None, clip_path=None, customer_kind="agency", clip_length=None, category=None):
+            call = {"brief": brief, "clip_path": clip_path, "customer_kind": customer_kind, "clip_length": clip_length}
+            if category is not None:
+                call["category"] = category
+            self.calls["match"].append(call)
+            result = {"candidates": [
                 {"song_id": f"demo-0{i}", "score": 0.9 - i / 10, "reasons": ["test"], "cut": make_cut(f"demo-0{i}")}
                 for i in (1, 2, 3)
             ]}
+            if self.match_explain is not None:
+                result["explain"] = dict(self.match_explain)
+            return result
 
         def render_cut(cut):
             self.calls["render_cut"].append(cut)
@@ -372,6 +378,51 @@ def test_explain_missing_module_is_off(client, seats, monkeypatch):
     monkeypatch.setitem(sys.modules, "songbrain.explain", None)
     body = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": "agency"}).json()
     assert client.get(f"/api/explain/{body['explain_id']}").json()["status"] == "off"
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+def test_category_id_reaches_the_matcher_as_its_label(client, seats):
+    r = client.post("/api/match", json={"brief": "black friday", "customer_kind": "agency", "category": "tech"})
+    assert r.status_code == 200, r.text
+    assert seats.calls["match"][-1]["category"] == "Tehnologie"
+    body = client.post("/api/match-and-render", json={"brief": "x", "customer_kind": "agency",
+                                                      "category": "coffee"}).json()
+    assert seats.calls["match"][-1]["category"] == "Cafea"
+    client.post("/api/match", json={"brief": "x", "customer_kind": "agency", "category": "no-such-id"})
+    assert "category" not in seats.calls["match"][-1]  # unknown ids are not passed on
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+PICKED = {"status": "done", "source": "model", "backend": "cli", "model": "claude-x", "saw_frames": False,
+          "clip_summary": None, "note": None, "elapsed_s": 3.2,
+          "songs": [{"song_id": "demo-02", "fit": 0.9, "reason": "Alesă de model."}]}
+
+
+def test_model_pick_becomes_the_explanation_without_a_second_call(client, seats):
+    seats.explain_backend = "cli"
+    seats.match_explain = PICKED
+    body = client.post("/api/match-and-render", json={"brief": "cafea", "customer_kind": "agency"}).json()
+    assert "explain" not in body  # moved into the explain record
+    rec = client.get(f"/api/explain/{body['explain_id']}").json()  # finished at once: no polling needed
+    assert rec["status"] == "done" and rec["source"] == "model" and rec["model"] == "claude-x"
+    assert rec["songs"] == PICKED["songs"] and rec["elapsed_s"] == 3.2
+    time.sleep(0.1)
+    assert seats.calls["explain"] == []  # the model is not asked again
+    for c in body["candidates"]:
+        wait_job(client, c["job_id"])
+
+
+def test_failed_model_pick_is_a_failed_explanation(client, seats):
+    seats.explain_backend = "cli"
+    seats.match_explain = {**PICKED, "status": "failed", "source": "features", "note": "Modelul nu a răspuns.",
+                           "error": "the model pick fell back to features (timeout)"}
+    body = client.post("/api/match-and-render", json={"brief": "cafea", "customer_kind": "agency"}).json()
+    rec = client.get(f"/api/explain/{body['explain_id']}").json()
+    assert rec["status"] == "failed" and rec["note"] == "Modelul nu a răspuns."
+    time.sleep(0.1)
+    assert seats.calls["explain"] == []  # no second attempt
     for c in body["candidates"]:
         wait_job(client, c["job_id"])
 

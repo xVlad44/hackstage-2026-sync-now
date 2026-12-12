@@ -14,7 +14,8 @@
       "song_id": "up",
       "video_id": "A7hJdEkGVO0",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "tempo_hint": 98
     },
     {
       "song_id": "of-corso",
@@ -92,7 +93,8 @@
       "song_id": "4-camere",
       "video_id": "PxY5-cNscDk",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "tempo_hint": 138
     },
     {
       "song_id": "tell-me-who",
@@ -168,5 +170,6 @@
       "politics"
     ],
     "artist_share": 0.2
-  }
+  },
+  "tempo_hint_note": "tempo_hint is a published tempo found on 12 Dec 2026 (search snippets: karaoke-version.com and chordu.com for Up, songbpm.com for 4 Camere). It only chooses the octave; the tempo itself comes from the audio."
 }
