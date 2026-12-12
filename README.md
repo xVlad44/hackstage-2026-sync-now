@@ -1,5 +1,14 @@
 # SYNC NOW
 
+**Live build:** <https://hack.xvlad.dev> (the brand's phone flow). The label's console is at
+[/console](https://hack.xvlad.dev/console) and the artist's at [/console/artist](https://hack.xvlad.dev/console/artist).
+It runs from the team's laptop, so it answers only while the laptop is on at the event.
+
+**Film, 2 minutes, in Romanian:** [play it](https://github.com/xVlad44/hackstage-2026-sync-now/raw/main/docs/video/sync-now-prezentare.mp4), or open the file at
+[docs/video/sync-now-prezentare.mp4](docs/video/sync-now-prezentare.mp4).
+
+[![SYNC NOW: the 2-minute film](docs/video/poster.jpg)](https://github.com/xVlad44/hackstage-2026-sync-now/raw/main/docs/video/sync-now-prezentare.mp4)
+
 Built at HACKSTAGE (Bucharest, 12-13 Dec 2026), inside the 24 hours. A brand films ten seconds of its product; a hit
 from the label's catalogue comes back cut on its musical phrases and synced to the clip, with an example price and
 a draft licence. The label's console shows the sale, the split and what its artists' rules refused.
