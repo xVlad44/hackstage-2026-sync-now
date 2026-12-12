@@ -66,7 +66,28 @@ are listed in `LIBRARIES.md`.
 ```
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
-.venv/bin/python tools/make_test_media.py      # made-up songs and clips for testing
+.venv/bin/python tools/make_test_media.py        # made-up songs and clips for testing, into data/
+(cd web && pnpm install && pnpm build)           # the phone flow and the console, into web/dist
+scripts/dev.sh                                   # API and web on port 8000; prints the address for a phone
+scripts/e2e.sh                                   # with the server running: upload, match, render, check
+.venv/bin/python -m api.commerce.seed            # example sales so the console is not empty
 ```
 
-More run steps land here as the parts do.
+The phone flow is at `/`, the label console at `/console`, a draft licence at `/licence/<id>`.
+
+## Adding a real song
+
+1. Put the file at `data/songs/<song_id>/master.<wav|mp3|flac|m4a>`. Optional beside it: `meta.json` with
+   `{"title": "...", "artist": "..."}`.
+2. `.venv/bin/python -m songbrain.analyze --all` writes `analysis.json` for every song that has none.
+3. Add the song to `data/catalogue.json` with its rights (`clear`, `to_check`, `excluded`), tier (`hit`,
+   `new_release`, `catalogue`) and the artist's rules. Only `clear` songs are offered.
+
+`data/` never goes into git: the organiser's files stay on the laptops.
+
+## Checked so far, and not
+
+Checked: every part has tests on generated tones and test-pattern clips; the whole flow runs through the API and
+was clicked through in a desktop browser at phone width.
+
+Not checked yet: a real phone, real phone footage (HEVC, HDR, rotation), a real song, the optional model call.
