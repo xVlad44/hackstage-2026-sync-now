@@ -8,6 +8,7 @@ import './interact.css'
 import { installPointer } from './pointer'
 
 const Console = lazy(() => import('./console/Console'))
+const ArtistConsole = lazy(() => import('./console/ArtistConsole'))
 
 function Loading({ what }: { what: string }) {
   return (
@@ -38,6 +39,14 @@ createRoot(root).render(
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<CustomerFlow />} />
+        <Route
+          path="/console/artist"
+          element={
+            <Suspense fallback={<Loading what="Deschidem consola artistului" />}>
+              <ArtistConsole />
+            </Suspense>
+          }
+        />
         <Route
           path="/console/*"
           element={

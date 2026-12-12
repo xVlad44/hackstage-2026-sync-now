@@ -4,7 +4,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import "./console.css";
+import "./artist.css";
 import { apiSource, createMockSource, deriveSummary, mergeSummary, CUSTOMER_KINDS } from "./data";
 import type { CatalogueSong, Money, Sale, Source, Split, Summary } from "./data";
 import {
@@ -603,6 +605,14 @@ export default function Console() {
     <main className="cn">
       <header className="cn-head">
         <div>
+          <nav className="ac-tabs" aria-label="Consola">
+            <Link className="ac-tab" to={mock ? "/console/artist?mock=1" : "/console/artist"}>
+              Consola artistului
+            </Link>
+            <span className="ac-tab is-on" aria-current="page">
+              Licențe, live
+            </span>
+          </nav>
           <h1>Consola casei de discuri</h1>
           <p className="cn-sub">Ce s-a licențiat azi, cum se împarte fiecare preț exemplu și ce au refuzat regulile artiștilor.</p>
         </div>

@@ -3,12 +3,14 @@
 export const DASH = "—";
 
 const KIND: Record<string, string> = {
+  local_brand: "Brand local",
   festival_sponsor: "Sponsor de festival",
   creator_brand_deal: "Colaborare creator–brand",
   agency: "Agenție",
 };
 
 const KIND_PLURAL: Record<string, string> = {
+  local_brand: "Branduri locale",
   festival_sponsor: "Sponsori de festival",
   creator_brand_deal: "Colaborări creator–brand",
   agency: "Agenții",
@@ -49,6 +51,8 @@ const PLATFORM: Record<string, string> = {
 const TERRITORY: Record<string, string> = {
   RO: "România",
   EU: "UE",
+  CEE: "Europa Centrală și de Est",
+  WORLDWIDE: "global",
   WORLD: "global",
   GLOBAL: "global",
 };
