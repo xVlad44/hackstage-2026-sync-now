@@ -8,6 +8,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { CatalogueSong, Sale } from "../data";
 import { DASH, fmtInt, fmtMoney, fmtWhen, kindLabel, plural, waitedLabel } from "../words";
 import type { ActKind, ActNote, ActState, Decide } from "./actions";
+import { AdScreenBlock, screenWarning } from "./Assist";
+import type { Assist } from "./Assist";
 import { ClipPlayer, clipUrl } from "./Clip";
 import { describeUse, firstArtist, saleCategory, songArtist, songTitle } from "./describe";
 import { Busy, Notice, Retry, useNow, useReducedMotion } from "./ui";
@@ -67,6 +69,7 @@ export function QueueSection({
   note,
   artist,
   stage,
+  assist,
 }: {
   items: Sale[] | null;
   loading: boolean;
@@ -80,6 +83,7 @@ export function QueueSection({
   note: ActNote | null;
   artist: string | null;
   stage: boolean;
+  assist: Assist;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const now = useNow(30_000);
@@ -167,6 +171,7 @@ export function QueueSection({
               now={now}
               stage={stage}
               isNew={i === 0 && newestIsNew}
+              assist={assist}
             />
           ))}
         </ul>
@@ -183,6 +188,7 @@ function QueueCard({
   now,
   stage,
   isNew,
+  assist,
 }: {
   sale: Sale;
   songs: Map<string, CatalogueSong>;
@@ -191,6 +197,7 @@ function QueueCard({
   now: number;
   stage: boolean;
   isNew: boolean;
+  assist: Assist;
 }) {
   const brand = sale.customer_name ?? DASH;
   const title = songTitle(sale, songs);
@@ -198,7 +205,18 @@ function QueueCard({
   const use = describeUse(sale);
   const waited = waitedLabel(sale.created_at, now);
 
-  const decide = <DecideControls sale={sale} act={act} handlers={handlers} brand={brand} artist={firstArtist(credit)} />;
+  // On the stage nothing may sit above the decide buttons: the warning opens below them, with the description.
+  const decide = (
+    <DecideControls
+      sale={sale}
+      act={act}
+      handlers={handlers}
+      brand={brand}
+      artist={firstArtist(credit)}
+      warning={stage ? null : screenWarning(assist, sale.sale_id)}
+    />
+  );
+  const screen = <AdScreenBlock sale={sale} assist={assist} withWarning={stage} />;
 
   return (
     <li className={`cn-card${isNew ? " cn-card--new" : ""}`}>
@@ -220,6 +238,7 @@ function QueueCard({
         </div>
 
         {stage && decide}
+        {stage && screen}
 
         <dl className="cn-facts cn-card__facts">
           <div>
@@ -256,6 +275,7 @@ function QueueCard({
           <p>{sale.pending_reason ?? "Regula artistului cere acordul pentru această cerere."}</p>
         </div>
 
+        {!stage && screen}
         {!stage && decide}
       </div>
     </li>
@@ -270,6 +290,7 @@ export function DecideControls({
   handlers,
   brand,
   artist,
+  warning = null,
 }: {
   sale: Sale;
   act: ActState | null;
@@ -277,6 +298,8 @@ export function DecideControls({
   brand: string;
   /** The song's first credited artist: a remembered brand covers all of their songs. */
   artist: string | null;
+  /** What the model saw in the ad that needs a second look, shown above the buttons. */
+  warning?: string | null;
 }) {
   const reduced = useReducedMotion();
   const tickId = useId();
@@ -329,6 +352,7 @@ export function DecideControls({
 
   return (
     <div className="cn-decide">
+      {warning && <p className="cn-warn">{warning}</p>}
       {ruleNever && (
         <p className="cn-rulenow">
           <span className="cn-strong">Regula artistului este acum „Niciodată”.</span> Cererea nu mai poate fi aprobată;

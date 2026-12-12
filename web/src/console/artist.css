@@ -1301,6 +1301,175 @@
   padding: 24px;
 }
 
+/* ---------- the model's help: rules in the artist's words, and what an ad shows ---------- */
+
+/* the panel is the glass; inside it the textarea and the buttons are glass pills, the proposal is flat */
+.ac-assist {
+  display: grid;
+  gap: 12px;
+  padding: 20px 24px;
+}
+
+.ac-assist-h {
+  font-family: var(--display);
+  font-size: 18px;
+  line-height: 1.2;
+}
+
+.ac-assist-form {
+  display: grid;
+  gap: 6px;
+}
+
+.ac-assist-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ac .ac-assist-text {
+  width: 100%;
+  min-height: 88px;
+  padding: 12px 16px;
+  font-size: 15px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.ac-assist-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.ac-assist-ex {
+  flex: 1 1 320px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ac-assist-count {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ac-assist-busy,
+.ac-look-busy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ac-assist-error,
+.ac-look-error {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--a);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ac-proposal {
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--a);
+  animation: sn-pop 0.35s var(--spring) backwards;
+}
+
+.ac-proposal-h {
+  font-family: var(--body);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.ac-proposal-sum {
+  font-size: 15px;
+}
+
+.ac-proposal-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.ac-proposal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+
+.ac-proposal-cat {
+  font-weight: 700;
+}
+
+.ac-proposal-modes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.ac-proposal-songs {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.ac-proposal-unclear,
+.ac-proposal-by {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* on the request card: a quiet action, then the answer, flat inside the card */
+.ac-look-ask {
+  justify-self: start;
+}
+
+.ac-look {
+  display: grid;
+  gap: 4px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--line);
+  font-size: 15px;
+}
+
+.ac-look .ac-link {
+  justify-self: start;
+}
+
+.ac-look-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ac-look-by {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* the sentence the artist must read before deciding: above the buttons, in words, not colour alone */
+.ac-look-warn {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--a);
+  background: color-mix(in srgb, var(--a) 8%, transparent);
+  font-size: 15px;
+  font-weight: 600;
+}
+
 /* ---------- the message line ---------- */
 
 .ac-toast {
@@ -1397,6 +1566,14 @@
 
   .ac-detail {
     padding: 18px;
+  }
+
+  .ac-assist {
+    padding: 16px;
+  }
+
+  .ac-assist-row .btn {
+    flex: 1 1 auto;
   }
 
   .ac-req {

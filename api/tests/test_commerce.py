@@ -31,6 +31,9 @@ CATALOGUE = {"songs": [
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("SYNC_NOW_DATA", str(tmp_path))
+    # Another test file may have imported api.main, which loads the laptop's .env: the public address set there
+    # would replace the request's own address in every QR and licence link.
+    monkeypatch.delenv("SYNC_NOW_PUBLIC_BASE", raising=False)
     (tmp_path / "catalogue.json").write_text(json.dumps(CATALOGUE), encoding="utf-8")
     for i, song in enumerate(CATALOGUE["songs"]):
         d = tmp_path / "songs" / song["song_id"]

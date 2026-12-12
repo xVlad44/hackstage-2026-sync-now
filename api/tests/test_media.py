@@ -42,6 +42,7 @@ def data(tmp_path, monkeypatch, tiny_video) -> Path:
     shutil.copy(tiny_video, d / "clips/preloaded/b_second.mp4")
     monkeypatch.setenv("SYNC_NOW_DATA", str(d))
     monkeypatch.setenv("SYNC_NOW_WEB_DIST", str(tmp_path / "no-dist"))
+    monkeypatch.delenv("SYNC_NOW_ACCESS_KEY", raising=False)  # the laptop's .env may switch the demo gate on
     return d
 
 
@@ -582,8 +583,8 @@ def test_health(client, seats):
 
 def test_health_reports_the_extra_routers(client, monkeypatch):
     h = client.get("/api/health").json()
-    assert set(h["extras"]) == {"routes_account", "routes_insights", "routes_detect"}
-    assert all(v == {"ok": True, "error": None} for v in h["extras"].values())
+    named = ("routes_account", "routes_insights", "routes_detect")  # others may be added by their owners
+    assert all(h["extras"][k] == {"ok": True, "error": None} for k in named)
     monkeypatch.setitem(app.state.extras, "routes_detect", {"ok": False, "error": "ImportError: scipy"})
     h = client.get("/api/health").json()
     assert h["extras"]["routes_detect"] == {"ok": False, "error": "ImportError: scipy"}
@@ -823,3 +824,166 @@ def test_short_clips_still_render_side_by_side(client, seats, monkeypatch):
     jobs = [wait_job(client, c["job_id"]) for c in body["candidates"]]
     assert all(j["status"] == "done" and j["waits_for"] is None for j in jobs)
     assert body["clip_length_s"] < 2 and body["max_clip_s"] == 60.0
+
+
+# ---------------------------------------------------------------- montage length (target_length_s)
+
+
+def test_a_15_second_montage_from_a_longer_clip_keeps_the_clip_whole(client, seats, data, long_video, monkeypatch):
+    from api import routes_media as rm
+
+    monkeypatch.setattr(rm, "MAX_CLIP_S", rm.DEFAULT_MAX_CLIP_S)
+    up = upload(client, long_video).json()
+    body = client.post("/api/match", json={"clip_id": up["clip_id"], "target_length_s": 15}).json()
+    call = seats.calls["match"][-1]
+    assert call["clip_length"] == 15.0 and call["clip_path"] == up["clip_path"]  # the clip is not trimmed for it
+    assert body["target_length_s"] == 15.0 and body["clip_length_s"] > 20 and body["clip_trimmed_to_s"] is None
+    body = client.post("/api/match", json={"clip_id": up["clip_id"], "target_length_s": 30}).json()
+    assert body["target_length_s"] is None and seats.calls["match"][-1]["clip_length"] > 20  # 22 s: the whole clip
+    for none in ({}, {"target_length_s": None}):
+        body = client.post("/api/match", json={"clip_id": up["clip_id"], **none}).json()
+        assert body["target_length_s"] is None and seats.calls["match"][-1]["clip_length"] > 20
+    body = client.post("/api/match-and-render", json={"clip_id": up["clip_id"], "target_length_s": 15.0}).json()
+    jobs = [wait_job(client, c["job_id"]) for c in body["candidates"]]
+    assert body["target_length_s"] == 15.0 and {j["clip_path"] for j in jobs} == {up["clip_path"]}
+    assert seats.calls["match"][-1]["clip_length"] == 15.0
+    body = client.post("/api/match", json={"brief": "cafea", "target_length_s": 30}).json()  # no clip
+    assert body["target_length_s"] == 30.0 and seats.calls["match"][-1]["clip_length"] == 30.0
+
+
+@pytest.mark.parametrize("bad", [20, 0, "lung", True, [15]])
+def test_a_montage_length_other_than_15_or_30_is_refused_in_romanian(client, seats, bad):
+    for route in ("/api/match", "/api/match-and-render"):
+        r = client.post(route, json={"brief": "cafea", "target_length_s": bad})
+        assert r.status_code == 422 and r.json()["error"] == "bad_target_length"
+        assert r.json()["message"] == "Alege un montaj de 15 sau 30 de secunde, sau tot clipul."
+    assert seats.calls["match"] == []
+
+
+# ---------------------------------------------------------------- several clips in, one montage out
+
+
+class Joiner:
+    """Stands in for sync.join (another seat): records the parts, writes the first one as the joined clip."""
+
+    def __init__(self, monkeypatch, fail_at: int | None = None):
+        self.calls: list[list[str]] = []
+        joiner = self
+
+        class JoinError(Exception):
+            def __init__(self, index: int, reason: str):
+                super().__init__(index, reason)
+                self.index, self.reason = index, reason
+
+        def join_clips(paths, out):
+            joiner.calls.append([p.name for p in paths])
+            if fail_at is not None:
+                raise JoinError(fail_at, "no video stream")
+            shutil.copy(paths[0], out)
+            return {"duration": 1.0 * len(paths), "width": 160, "height": 288,
+                    "parts": [{"start": float(i), "end": i + 0.96} for i in range(len(paths))]}
+
+        mod = types.ModuleType("sync.join")
+        mod.join_clips, mod.JoinError = join_clips, JoinError
+        monkeypatch.setitem(sys.modules, "sync.join", mod)
+
+
+def parts(*blobs: tuple[str, bytes]) -> list:
+    return [("file", (name, blob, "video/mp4")) for name, blob in blobs]
+
+
+def test_two_clips_are_joined_in_the_order_sent(client, data, tiny_video, monkeypatch):
+    joiner = Joiner(monkeypatch)
+    blob = tiny_video.read_bytes()
+    r = client.post("/api/clips", files=parts(("b.mp4", blob), ("a.MOV", blob), ("c.mp4", blob)))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert joiner.calls == [["01.mp4", "02.mov", "03.mp4"]]  # the order sent, not by name
+    assert body["parts"] == 3 and body["part_lengths_s"] == [0.96, 0.96, 0.96]
+    assert body["clip_path"] == f"clips/{body['clip_id']}.mp4" and (data / body["clip_path"]).is_file()
+    assert body["bytes"] == 3 * len(blob) and body["max_clip_s"] > 0 and body["clip_trimmed_to_s"] is None
+    assert not any((data / "clips" / "parts").iterdir())  # the parts are removed once joined
+    one = upload(client, tiny_video).json()
+    assert one["parts"] == 1 and one["part_lengths_s"] == [one["duration"]] and joiner.calls[1:] == []
+
+
+def test_an_unreadable_part_is_named_and_nothing_is_kept(client, data, tiny_video, monkeypatch):
+    joiner = Joiner(monkeypatch)
+    blob = tiny_video.read_bytes()
+    r = client.post("/api/clips", files=parts(("a.mp4", blob), ("b.mp4", b"not a video")))
+    assert r.status_code == 422 and r.json()["error"] == "unreadable_part"
+    assert r.json()["message"] == "Al doilea clip nu a putut fi citit. Alege altul sau încarcă-le pe rând."
+    assert joiner.calls == [] and not any(p.name.startswith("c_") for p in (data / "clips").iterdir())
+    r = client.post("/api/clips", files=parts(("a.mp4", b""), ("b.mp4", blob)))
+    assert r.status_code == 422 and r.json()["message"].startswith("Primul clip e gol.")
+    Joiner(monkeypatch, fail_at=2)  # the joiner itself cannot read the third part
+    r = client.post("/api/clips", files=parts(("a.mp4", blob), ("b.mp4", blob), ("c.mp4", blob)))
+    assert r.status_code == 422 and r.json()["error"] == "unreadable_part"
+    assert r.json()["message"] == "Al treilea clip nu a putut fi citit. Alege altul sau încarcă-le pe rând."
+    assert not any(p.name.startswith("c_") for p in (data / "clips").iterdir())
+    assert not any((data / "clips" / "parts").iterdir())
+
+
+def test_at_most_six_parts_and_200_mb_for_the_whole_request(client, data, tiny_video, monkeypatch):
+    from api import routes_media as rm
+
+    Joiner(monkeypatch)
+    blob = tiny_video.read_bytes()
+    r = client.post("/api/clips", files=parts(*[(f"{i}.mp4", blob) for i in range(7)]))
+    assert r.status_code == 422 and r.json() == {**r.json(), "error": "too_many_parts",
+                                                 "message": "Cel mult 6 clipuri la un montaj."}
+    assert client.post("/api/clips", files=parts(*[(f"{i}.mp4", blob) for i in range(6)])).json()["parts"] == 6
+    monkeypatch.setattr(rm, "MAX_UPLOAD_BYTES", int(len(blob) * 1.5))  # one part fits, two do not
+    r = client.post("/api/clips", files=parts(("a.mp4", blob), ("b.mp4", blob)))
+    assert r.status_code == 413 and r.json()["error"] == "file_too_large"
+    assert r.json()["message"].startswith("Clipurile au împreună peste 200 MB.")
+
+
+def test_without_the_joiner_several_parts_answer_503_and_keep_nothing(client, data, tiny_video, monkeypatch):
+    monkeypatch.setitem(sys.modules, "sync.join", None)
+    blob = tiny_video.read_bytes()
+    r = client.post("/api/clips", files=parts(("a.mp4", blob), ("b.mp4", blob)))
+    assert r.status_code == 503 and r.json()["seat"] == "sync.join.join_clips"
+    assert not any(p.name.startswith("c_") for p in (data / "clips").iterdir())
+
+
+# ---------------------------------------------------------------- end card (account_id, end_card)
+
+
+def test_an_account_closes_each_montage_with_its_name_and_the_credit(client, seats, data, monkeypatch):
+    from api import accounts
+
+    name = accounts.find_account("bauturi_exemplu")["name"]
+    (data / "songs/demo-02").mkdir(parents=True, exist_ok=True)
+    (data / "songs/demo-02/analysis.json").write_text(json.dumps({"artist": "Ana Exemplu", "title": "Vara"}))
+    plain = sys.modules["sync.render"].render
+    monkeypatch.setattr(sys.modules["sync.render"], "render",
+                        lambda job: {**plain(job), "end_card": bool(job.get("end_card"))})
+    body = client.post("/api/match-and-render", json={"brief": "x", "account_id": "bauturi_exemplu"}).json()
+    lines = {c["song_id"]: c["end_card_lines"] for c in body["candidates"]}
+    assert lines["demo-02"] == [name, "Muzică: Ana Exemplu, Vara"] and lines["demo-01"] == [name]  # no credit
+    jobs = {c["song_id"]: wait_job(client, c["job_id"]) for c in body["candidates"]}
+    sent = {j["cut"]["song_id"]: j.get("end_card") for j in seats.calls["render"]}
+    assert sent["demo-02"] == {"lines": [name, "Muzică: Ana Exemplu, Vara"], "seconds": 1.6}
+    assert all(j["end_card"] is True for j in jobs.values())  # the renderer said it drew the card
+    match = client.post("/api/match", json={"brief": "x", "account_id": "bauturi_exemplu"}).json()
+    assert match["candidates"][1]["end_card_lines"] == [name, "Muzică: Ana Exemplu, Vara"]
+
+
+def test_no_account_or_end_card_false_means_no_card(client, seats):
+    for ask in ({"brief": "x"}, {"brief": "x", "account_id": "bauturi_exemplu", "end_card": False},
+                {"brief": "x", "account_id": "nu-exista"}):
+        before = len(seats.calls["render"])
+        body = client.post("/api/match-and-render", json=ask).json()
+        assert all(c["end_card_lines"] is None for c in body["candidates"]), ask
+        jobs = [wait_job(client, c["job_id"]) for c in body["candidates"]]
+        assert all(j["end_card"] is False for j in jobs)
+        assert all("end_card" not in job for job in seats.calls["render"][before:])
+
+
+def test_render_passes_an_end_card_through_unchanged(client, seats):
+    card = {"lines": ["Brand Exemplu", "Muzică: Ana Exemplu, Vara"], "seconds": 2.0, "extra": 1}
+    r = client.post("/api/render", json={"clip_path": "clips/preloaded/a_first.mp4", "cut": make_cut("demo-01"),
+                                         "end_card": card}).json()
+    job = wait_job(client, r["job_id"])
+    assert seats.calls["render"][-1]["end_card"] == card and job["end_card"] is False  # the stand-in drew none

@@ -117,10 +117,13 @@ class JobStore:
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="render")
 
-    def submit(self, clip_path: str, cut: dict, output: dict | None = None, after: str | None = None) -> str:
+    def submit(self, clip_path: str, cut: dict, output: dict | None = None, after: str | None = None,
+               end_card: dict | None = None) -> str:
         """Queue a render. Raises SeatUnavailable at once if sync.render does not import. With `after` (a job id
         that has not finished yet), the render waits, "queued" with "waits_for", and starts once that job is done or
-        failed: the first montage over a long clip then has the machine to itself."""
+        failed: the first montage over a long clip then has the machine to itself. `end_card` ({"lines",
+        "seconds"}) goes into the RenderJob as it is; the job's "end_card" is then what the renderer reports (true
+        when it drew the card), false otherwise."""
         load_seat("sync.render", "render")
         job_id = "r_" + uuid.uuid4().hex[:10]
         request = {
@@ -129,6 +132,8 @@ class JobStore:
             "cut": copy.deepcopy(cut),
             "output": {**DEFAULT_OUTPUT, **(output or {})},
         }
+        if isinstance(end_card, dict):
+            request["end_card"] = copy.deepcopy(end_card)
         record = {
             "job_id": job_id,
             "status": "queued",
@@ -143,6 +148,7 @@ class JobStore:
             "song_id": cut.get("song_id"),
             "submitted_at": time.time(),
             "waits_for": None,
+            "end_card": False,  # true once the renderer says it drew the closing card
         }
         with self._lock:
             self._jobs[job_id] = record
@@ -176,6 +182,7 @@ class JobStore:
             status = result.get("status") or ("done" if result.get("video_path") else "failed")
             fields = {k: v for k, v in result.items() if k != "job_id"}
             fields["status"] = status
+            fields["end_card"] = bool(result.get("end_card")) and "end_card" in request
             fields.setdefault("elapsed_s", round(time.perf_counter() - t0, 3))
             if status == "failed":
                 technical = str(fields.get("error") or "sync.render.render reported failed without an error")

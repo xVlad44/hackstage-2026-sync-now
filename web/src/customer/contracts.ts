@@ -49,6 +49,11 @@ export interface MatchMeta {
   pinnedLabel?: string | null
   /** The filmed clip was longer and the server used its first N seconds (added 12 Dec); null otherwise. */
   clipTrimmedTo?: number | null
+  /** What a saved run was matched on ("product" for the same product); its words are `pinnedLabel`, never ours. */
+  pinKind?: string | null
+  /** The montage length asked for and the clip's own length, as the answer gives them; null when missing. */
+  targetLength?: number | null
+  clipLength?: number | null
 }
 
 const PICKED_LABEL: Record<PickedBy, string> = {
@@ -103,6 +108,15 @@ export function readMatchMeta(raw: unknown): MatchMeta {
     pinned,
     pinnedLabel: pinned ? (str(o.pinned_label)?.trim() ?? null) : null,
     clipTrimmedTo: trimmed !== null && trimmed > 0 ? trimmed : null,
+    pinKind: pinned ? str(o.pin_kind) : null,
+    targetLength: (() => {
+      const t = num(o.target_length_s)
+      return t !== null && t > 0 ? t : null
+    })(),
+    clipLength: (() => {
+      const l = num(o.clip_length_s)
+      return l !== null && l > 0 ? l : null
+    })(),
   }
 }
 

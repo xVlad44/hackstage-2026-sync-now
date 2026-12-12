@@ -8,6 +8,8 @@ import { eventsFromSale } from "../data";
 import type { CatalogueSong, Sale, SaleDecision, SaleDetail, SaleEvent, Source } from "../data";
 import { DASH, byLabel, decidedByText, fmtMoney, fmtWhen, lowerFirst, secondsLabel } from "../words";
 import type { ActState } from "./actions";
+import { AdScreenBlock, screenWarning } from "./Assist";
+import type { Assist } from "./Assist";
 import { ClipPlayer, clipUrl } from "./Clip";
 import { firstArtist, songArtist, songTitle } from "./describe";
 import { DecideControls, FAILED, SENDING } from "./Queue";
@@ -25,6 +27,7 @@ export function SaleDetailPanel({
   onRevoke,
   handlers,
   gone,
+  assist,
 }: {
   id: string;
   sale: Sale;
@@ -35,6 +38,7 @@ export function SaleDetailPanel({
   handlers: DecideHandlers;
   /** Someone else decided first (409); the list is being read again. */
   gone: boolean;
+  assist: Assist;
 }) {
   const [load, setLoad] = useState<Load>({ phase: "loading", detail: null });
   const [attempt, setAttempt] = useState(0);
@@ -156,8 +160,10 @@ export function SaleDetailPanel({
           )}
         </dl>
         {waiting && gone && <p className="cn-gone">Cererea a fost deja decisă. Lista se actualizează.</p>}
+        {waiting && !gone && <AdScreenBlock sale={sale} assist={assist} withWarning={false} />}
         {waiting && !gone && (
           <DecideControls
+            warning={screenWarning(assist, sale.sale_id)}
             sale={sale}
             act={act}
             handlers={handlers}

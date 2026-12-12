@@ -6,10 +6,14 @@ import {
   countModes,
   createArtistMockSource,
   differences,
+  mockProposal,
   modeForAll,
   parsePrice,
+  readAdLook,
+  readAssistHealth,
   readDecided,
   readPending,
+  readProposal,
   readRules,
   readToday,
   removeBrandBody,
@@ -209,5 +213,65 @@ describe("the example source", () => {
     expect(t.issued_total).toEqual({ amount: 900, currency: "EUR" });
     const brands = (await src.rules(MOCK_ARTIST)).brands;
     expect(brands.every((b) => b.artist === MOCK_ARTIST)).toBe(true);
+  });
+});
+
+describe("the model's help", () => {
+  const { songs, categories } = readRules(rulesBody);
+
+  it("reads a proposal and drops what it cannot apply", () => {
+    const p = readProposal(
+      {
+        changes: [
+          { category: "alcohol", label: "Alcool", from: "mixed", to: "refused", songs: 3 },
+          { category: "coffee", from: "auto", to: "auto", songs: 3 },
+          { category: "politics", label: "Politică", from: "refused", to: "sometimes" },
+          { category: "politics", from: "approval", to: "refused" },
+        ],
+        unclear: ["ceva neclar", 4],
+        summary: "Propun două schimbări.",
+        applied: false,
+        written_by: "claude",
+      },
+      categories,
+    );
+    expect(p.changes).toEqual([
+      { category: "alcohol", label: "Alcool", from: "mixed", to: "refused", songs: 3 },
+      { category: "politics", label: "Politică", from: "approval", to: "refused", songs: null },
+    ]);
+    expect(p.unclear).toEqual(["ceva neclar"]);
+    expect(p.summary).toBe("Propun două schimbări.");
+    expect(readProposal(null)).toEqual({ changes: [], unclear: [], summary: null, written_by: null });
+  });
+
+  it("reads what the model saw in an ad", () => {
+    expect(readAdLook({ checked: true, summary: "O sticlă.", seen_categories: ["Alcool", { id: "betting", label: "Pariuri" }], warning: "Atenție la alcool." })).toEqual({
+      checked: true, summary: "O sticlă.", seen_categories: ["Alcool", "Pariuri"], warning: "Atenție la alcool.", note: null, written_by: null,
+    });
+    expect(readAdLook({ checked: false, note: "O față în cadre." }).checked).toBe(false);
+  });
+
+  it("knows from /api/health whether the help is there", () => {
+    expect(readAssistHealth({ extras: { routes_assist: { ok: true } } })).toBe(true);
+    expect(readAssistHealth({ extras: { routes_assist: { ok: false, error: "ImportError" } } })).toBe(false);
+    expect(readAssistHealth({ extras: { routes_insights: { ok: true } } })).toBe(false);
+    expect(readAssistHealth({ status: "ok" })).toBeNull();
+  });
+
+  it("the example's stand-in proposes from plain words and says what it did not understand", () => {
+    const mine = songsOf(songs, "X");
+    const p = mockProposal("Fără politică. Alcoolul doar cu acordul meu. Ceva despre vreme.", mine, categories);
+    expect(p.changes.map((c) => [c.category, c.from, c.to])).toEqual([["alcohol", "mixed", "approval"]]);
+    expect(p.unclear).toEqual(["Ceva despre vreme"]);
+    expect(p.written_by).toBe("example");
+  });
+
+  it("the example source answers both", async () => {
+    const src = createArtistMockSource();
+    expect(await src.assistReady()).toBe(true);
+    const look = await src.lookAtAd("s_103");
+    expect(look.warning).not.toBeNull();
+    const p = await src.proposeRules(MOCK_ARTIST, "Fără pariuri.", []);
+    expect(p.changes[0]).toMatchObject({ category: "betting", to: "refused" });
   });
 });

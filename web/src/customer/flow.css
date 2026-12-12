@@ -1084,3 +1084,67 @@
 .price-row .price-amount {
   font-size: 24px;
 }
+
+/* ---- several clips chosen together: the list before the upload ---- */
+
+.st-chosen {
+  display: grid;
+  gap: calc(var(--space) * 2);
+}
+
+.st-chosen:focus {
+  outline: none;
+}
+
+.st-chosen:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.st-chosen-sum {
+  margin: 0;
+  font-weight: 600;
+}
+
+.st-chosen-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.st-chosen-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: calc(var(--space) * 3);
+  min-height: var(--touch);
+  border-top: 1px solid var(--line);
+}
+
+.st-chosen-row:first-child {
+  border-top: 0;
+}
+
+.st-chosen-n {
+  color: var(--muted);
+  min-width: 1.2em;
+}
+
+.st-chosen-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn.st-chosen-out {
+  width: auto;
+  padding: 0 calc(var(--space) * 2);
+  margin-right: calc(var(--space) * -2);
+}
+
+/* "Alege mai multe clipuri": a quiet action right under the main one, so the dock stays short */
+.btn.st-many {
+  min-height: var(--touch);
+}

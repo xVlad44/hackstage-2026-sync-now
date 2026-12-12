@@ -364,3 +364,105 @@
     width: auto;
   }
 }
+
+/* ---- "Scrie textul postării": three texts for the post, one chosen, copied with its hashtags and credit ---- */
+
+.cm-post {
+  display: grid;
+  gap: calc(var(--space) * 3);
+}
+
+.cm-post-busy {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--space) * 2);
+  min-height: var(--btn-h);
+  margin: 0;
+  font-weight: 600;
+}
+
+.cm-post-list {
+  display: grid;
+  gap: calc(var(--space) * 2);
+}
+
+.cm-post-option {
+  display: grid;
+  gap: calc(var(--space) * 1.5);
+  width: 100%;
+  min-height: var(--touch);
+  padding: calc(var(--space) * 3) calc(var(--space) * 3.5);
+  text-align: left;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* the chosen one: a stronger edge and a check, so the choice never rests on colour alone */
+.cm-post-option.is-on {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.cm-post-option:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.cm-post-text {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(var(--space) * 2);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.cm-post-text .icon {
+  margin-top: 3px;
+}
+
+.cm-post-tags {
+  overflow-wrap: anywhere;
+}
+
+.cm-post-credit {
+  margin: 0;
+  font-weight: 600;
+}
+
+.cm-post-actions {
+  display: grid;
+  gap: calc(var(--space) * 2);
+}
+
+.cm-post-copied {
+  min-height: 1.4em;
+  margin: 0;
+}
+
+.cm-post-hand {
+  min-height: 120px;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.45;
+}
+
+@media (min-width: 1024px) {
+  .cm-post-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--space) * 3);
+  }
+
+  .cm-post-actions > .btn {
+    width: auto;
+  }
+
+  .cm-post-actions > .btn-secondary {
+    min-width: 210px;
+  }
+}

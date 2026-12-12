@@ -108,10 +108,72 @@
   padding-top: calc(var(--space) * 2);
 }
 
+.rs-more-actions {
+  display: grid;
+  gap: calc(var(--space) * 2);
+}
+
+.rs-more-actions .rs-search-open {
+  color: var(--ink);
+}
+
+/* "Caută o piesă anume": a glass panel holding glass rows (two layers), under the songs, scrolling inside itself */
+:root .panel.rs-search {
+  gap: calc(var(--space) * 3);
+}
+
+.rs-search-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: calc(var(--space) * 3);
+}
+
+.rs-search-head .rs-search-close {
+  width: auto;
+  min-height: var(--touch);
+  padding: 0 calc(var(--space) * 1);
+  color: var(--ink);
+}
+
+.rs-search-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: calc(var(--space) * 2);
+  max-height: min(44dvh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+:root .rs-search-row {
+  justify-content: flex-start;
+}
+
+.rs-search-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rs-search-title {
+  font-weight: 600;
+}
+
 @media (min-width: 1024px) {
-  .rs-more-songs > .btn {
-    justify-self: start;
+  .rs-more-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--space) * 3);
+  }
+
+  .rs-more-actions > .btn {
     width: auto;
+  }
+
+  .rs-more-actions > .btn-secondary {
     min-width: 210px;
   }
 }
@@ -345,4 +407,22 @@
     opacity: 0;
     transform: scale(2.6);
   }
+}
+
+/* under the video: the montage's length against the clip's, and the end card's lines; quiet, centred */
+.rs-notes {
+  display: grid;
+  gap: var(--space);
+  max-width: 40ch;
+  text-align: center;
+}
+
+.rs-notes p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* "Altă durată": the same three chips as on the start screen */
+.rs-length {
+  padding-top: var(--space);
 }

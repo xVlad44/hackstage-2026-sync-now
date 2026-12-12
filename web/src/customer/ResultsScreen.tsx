@@ -1,16 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
-import { videoUrlOf, type Choice, type ExplainResult } from '../api'
+import { videoUrlOf, type CatalogueSong, type Choice, type ExplainResult } from '../api'
 import type { MatchMeta } from './contracts'
-import { bpm, secs, span } from './format'
-import { fromModel, type MoreState, type SongRule, type SongView } from './model'
-import { Notice, StatusChip } from './ui'
+import { bpm, firstSeconds, secs, span } from './format'
+import { LENGTHS, fromModel, type MoreState, type SongRule, type SongView } from './model'
+import { ChipChoice, Notice, StatusChip } from './ui'
 import VideoPlayer from './VideoPlayer'
 import BeatDots from './results/BeatDots'
 import CategoryBlock from './results/CategoryBlock'
 import SongMap from './results/SongMap'
 import SoundSwitch, { type SoundMode } from './results/SoundSwitch'
 import { createPlayhead } from './results/playhead'
-import { readCategory, rememberPick } from './results/read'
+import { readCategory, rememberPick, ruleWords } from './results/read'
+import SongSearch from './results/SongSearch'
 import { refusalLine } from './commerce/commerceApi'
 import './results/results.css'
 
@@ -30,9 +31,7 @@ function renderStatus(s: SongView, refusal: string | undefined) {
 
 /** The artist's rule for the chosen song, one quiet line; nothing for an automatic draft. */
 function ruleLine(rule: SongRule | null | undefined): string | null {
-  if (rule === 'approval') return 'Cu acordul artistului'
-  if (rule === 'refused') return 'Artistul nu acceptă această categorie'
-  return null
+  return ruleWords(rule)
 }
 
 /**
@@ -65,21 +64,107 @@ function reasonsOf(s: SongView): { main: string; more: string[] } {
   return { main, more }
 }
 
+/** "42 s": whole seconds for the montage-length line. */
+function wholeSecs(n: number): string {
+  return `${Math.max(1, Math.round(n))} s`
+}
+
+/** The lengths worth offering: "Cât clipul", and 15 or 30 s only when shorter than the clip (once its length is known). */
+function lengthChoices(clipLength: number | null): { value: string; label: string }[] {
+  return LENGTHS.filter((l) => l.seconds === null || clipLength === null || l.seconds < clipLength - 0.05).map((l) => ({
+    value: l.value,
+    label: l.label,
+  }))
+}
+
+/** The end card's lines as one sentence, or null when the montage has none (no lines, or the job says it has none). */
+function endCardLine(s: SongView | null): string | null {
+  if (!s || s.job?.end_card === false) return null
+  const raw: unknown = s.candidate.end_card_lines
+  if (!Array.isArray(raw)) return null
+  const lines = raw
+    .filter((l): l is string => typeof l === 'string')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 2)
+  return lines.length ? `Montajul se încheie cu un carton: ${lines.join(' · ')}` : null
+}
+
 const CATEGORY_HINT = 'Alege mai întâi categoria: regulile artistului țin cont de ea.'
 const MAX_NUDGE = 120
 
 /**
- * "Arată alte 3 piese" and its optional words, after the cards (in the scrolling part, so the video above stays in
- * view). Off with its sentence once the catalogue has nothing more; a failure says the server's words.
+ * "Arată alte 3 piese" with its optional words, and "Caută o piesă anume" with its panel, after the cards (in the
+ * scrolling part, so the video above stays in view). Each is off with its sentence when it cannot help; a failure
+ * says the server's words and the set in view stays.
  */
-function MoreSongs({ more, onMore }: { more: MoreState; onMore: (nudge: string) => void }) {
+function MoreSongs({
+  more,
+  onMore,
+  pick,
+  canPick,
+  catalogue,
+  category,
+  onPickSong,
+  lengths,
+  length,
+  onLength,
+}: {
+  more: MoreState
+  onMore: (nudge: string) => void
+  pick: MoreState
+  canPick: boolean
+  catalogue: CatalogueSong[]
+  category: string | null
+  onPickSong: (songId: string) => void
+  /** "Altă durată": the lengths worth offering for this clip, and the one the set in view has. */
+  lengths: { value: string; label: string }[]
+  length: string
+  onLength: (seconds: number | null) => void
+}) {
   const [nudge, setNudge] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [lengthOpen, setLengthOpen] = useState(false)
+  const searchToggle = useRef<HTMLButtonElement>(null)
+  const lengthToggle = useRef<HTMLButtonElement>(null)
+  const refocus = useRef(false)
+  const lengthRefocus = useRef(false)
+  const lengthId = useId()
   const nudgeId = useId()
   const noteId = useId()
-  const off = more.state === 'loading' || more.state === 'done'
+  const panelId = useId()
+  const busy = more.state === 'loading' || pick.state === 'loading'
+  const off = busy || more.state === 'done'
   const ask = () => {
     if (!off) onMore(nudge)
   }
+
+  // Closing the panel (Escape, "Închide", a chosen song) puts the keyboard back on its action.
+  useEffect(() => {
+    if (searchOpen || !refocus.current) return
+    refocus.current = false
+    searchToggle.current?.focus()
+  }, [searchOpen])
+  const closeSearch = () => {
+    refocus.current = true
+    setSearchOpen(false)
+  }
+  useEffect(() => {
+    if (lengthOpen || !lengthRefocus.current) return
+    lengthRefocus.current = false
+    lengthToggle.current?.focus()
+  }, [lengthOpen])
+  // Only one of the two panels is open at a time.
+  const openLength = () => {
+    setSearchOpen(false)
+    setLengthOpen(true)
+  }
+  const closeLength = () => {
+    lengthRefocus.current = true
+    setLengthOpen(false)
+  }
+  const canLength = lengths.length > 1
+
   return (
     <div className="rs-more-songs">
       <div className="field">
@@ -103,15 +188,69 @@ function MoreSongs({ more, onMore }: { more: MoreState; onMore: (nudge: string) 
           }}
         />
       </div>
-      <button
-        type="button"
-        className="btn btn-secondary"
-        aria-disabled={off}
-        aria-describedby={more.state === 'done' && more.message ? noteId : undefined}
-        onClick={ask}
-      >
-        {more.state === 'loading' ? 'Căutăm alte piese' : 'Arată alte 3 piese'}
-      </button>
+      <div className="rs-more-actions">
+        <button
+          type="button"
+          className="btn btn-secondary"
+          aria-disabled={off}
+          aria-describedby={more.state === 'done' && more.message ? noteId : undefined}
+          onClick={ask}
+        >
+          {more.state === 'loading' ? 'Căutăm alte piese' : 'Arată alte 3 piese'}
+        </button>
+        {canPick && (
+          <button
+            ref={searchToggle}
+            type="button"
+            className="btn btn-quiet rs-search-open"
+            aria-expanded={searchOpen}
+            aria-controls={searchOpen ? panelId : undefined}
+            aria-disabled={busy}
+            onClick={() => {
+              if (busy) return
+              if (searchOpen) closeSearch()
+              else {
+                setLengthOpen(false)
+                setSearchOpen(true)
+              }
+            }}
+          >
+            Caută o piesă anume
+          </button>
+        )}
+        {canLength && (
+          <button
+            ref={lengthToggle}
+            type="button"
+            className="btn btn-quiet rs-search-open"
+            aria-expanded={lengthOpen}
+            aria-controls={lengthOpen ? lengthId : undefined}
+            aria-disabled={busy}
+            onClick={() => {
+              if (busy) return
+              if (lengthOpen) closeLength()
+              else openLength()
+            }}
+          >
+            Altă durată
+          </button>
+        )}
+      </div>
+      {lengthOpen && canLength && (
+        <div id={lengthId} className="rs-length">
+          <ChipChoice
+            legend="Durata montajului"
+            name="montage-length-again"
+            options={lengths}
+            value={length}
+            onChange={(v) => {
+              closeLength()
+              if (v === length) return
+              onLength(LENGTHS.find((l) => l.value === v)?.seconds ?? null)
+            }}
+          />
+        </div>
+      )}
       {more.state === 'done' && more.message && (
         <p className="label" id={noteId}>
           {more.message}
@@ -121,6 +260,20 @@ function MoreSongs({ more, onMore }: { more: MoreState; onMore: (nudge: string) 
         <Notice tone="accent" title="Nu am putut aduce alte piese">
           {more.message && <p className="label">{more.message}</p>}
         </Notice>
+      )}
+      {pick.state === 'error' && pick.message && <Notice tone="accent" title={pick.message.replace(/[.\s]+$/, '')} />}
+      {searchOpen && (
+        <div id={panelId}>
+          <SongSearch
+            catalogue={catalogue}
+            category={category}
+            onClose={closeSearch}
+            onChoose={(id) => {
+              closeSearch()
+              onPickSong(id)
+            }}
+          />
+        </div>
       )}
     </div>
   )
@@ -205,14 +358,31 @@ export default function ResultsScreen({
   more,
   onMore,
   onSet,
+  pick,
+  canPick,
+  catalogue,
+  onPickSong,
+  onLength,
+  joined,
 }: {
-  /** Which set of songs is in view, of how many ("Setul 2 din 2"). */
-  sets: { index: number; count: number }
-  /** Who picked a set asked for with "Arată alte 3 piese"; null for the first pick. */
+  /** Which set of songs is in view, of how many ("Setul 2 din 2"), what it is in words ("aceleași piese, 30 s"), and
+   *  its montage length against the clip's (the answer's word; null when the whole clip is used or unknown). */
+  sets: { index: number; count: number; note: string | null; target: number | null; clipLength: number | null }
+  /** "Altă durată": the songs in view, cut again at this length (null: as long as the clip). */
+  onLength: (seconds: number | null) => void
+  /** Several clips chosen together: how many were sent, and how many the server joined (null: it did not say). */
+  joined: { asked: number; parts: number | null } | null
+  /** Who picked a set asked for with "Arată alte 3 piese" or "Caută o piesă anume"; null for the first pick. */
   setLabel: string | null
   more: MoreState
   onMore: (nudge: string) => void
   onSet: (index: number) => void
+  /** "Caută o piesă anume": the customer's own song being cut, or why it could not be. */
+  pick: MoreState
+  canPick: boolean
+  /** The catalogue the flow loaded, searched on the phone. */
+  catalogue: CatalogueSong[]
+  onPickSong: (songId: string) => void
   songs: SongView[]
   explain: ExplainResult | null
   hasBrief: boolean
@@ -271,11 +441,14 @@ export default function ResultsScreen({
   useEffect(() => {
     if (sets.count > seenSets.current) {
       triedFirst.current = false
-      setNewSaid(songs.length === 1 ? 'O piesă nouă' : `${songs.length} piese noi`)
+      const note = sets.note
+      setNewSaid(
+        note ? note.charAt(0).toLocaleUpperCase('ro-RO') + note.slice(1) : songs.length === 1 ? 'O piesă nouă' : `${songs.length} piese noi`,
+      )
       listRef.current?.querySelector<HTMLElement>('.song')?.focus()
     }
     seenSets.current = sets.count
-  }, [sets.count, songs.length])
+  }, [sets.count, sets.note, songs.length])
 
   useEffect(() => {
     if (songSrc && !triedFirst.current && !userPicked) {
@@ -334,7 +507,7 @@ export default function ResultsScreen({
 
   const needsCategory = cat?.needsChoice === true
   const songReady = Boolean(current && current.job?.status === 'done' && !currentRefusal)
-  const searching = more.state === 'loading'
+  const searching = more.state === 'loading' || pick.state === 'loading'
   const canChoose = songReady && !needsCategory && !searching
   const placeholder = (() => {
     if (!current) return <p>Alege o piesă din listă.</p>
@@ -362,6 +535,16 @@ export default function ResultsScreen({
 
   const picked = setLabel ?? pickedLine(meta, explain, hasBrief)
   const trimmed = typeof meta?.clipTrimmedTo === 'number' ? Math.round(meta.clipTrimmedTo) : null
+  // A shorter montage than the clip, as the answer says it: the render took the liveliest parts.
+  const shorter =
+    sets.target !== null && sets.clipLength !== null && sets.target < sets.clipLength - 0.05
+      ? `Montaj de ${wholeSecs(sets.target)} din ${filmed ? 'clipul tău' : 'clipul pregătit'} de ${wholeSecs(sets.clipLength)}, din cele mai vii momente`
+      : null
+  const endCard = showing === 'song' && songSrc ? endCardLine(current) : null
+  // Several clips sent, and an older server that kept the first one only.
+  const firstOnly = joined !== null && joined.asked > 1 && joined.parts === null
+  const parts = joined && joined.parts !== null && joined.parts > 1 ? joined.parts : null
+  const lengthValue = sets.target === 15 ? '15' : sets.target === 30 ? '30' : 'clip'
 
   const lead =
     songs.length === 1 ? 'O piesă pentru clipul tău.' : `${songs.length} piese pentru clipul tău. Atinge una ca să vezi montajul ei.`
@@ -394,10 +577,22 @@ export default function ResultsScreen({
               onTime={playhead.emit}
             />
             {showing === 'song' && songSrc && current && (
-              <BeatDots key={current.candidate.song_id} job={current.job} cut={current.candidate.cut ?? null} playhead={playhead} />
+              <BeatDots
+                key={current.candidate.song_id}
+                job={current.job}
+                cut={current.candidate.cut ?? null}
+                playhead={playhead}
+                parts={parts}
+              />
             )}
             {showing === 'original' && <p className="label rs-beats-caption rs-original-note">{originalWords}</p>}
           </div>
+          {(shorter || endCard) && (
+            <div className="rs-notes">
+              {shorter && <p className="label">{shorter}</p>}
+              {endCard && <p className="label">{endCard}</p>}
+            </div>
+          )}
           {canCompare && (
             <SoundSwitch
               mode={showing}
@@ -429,7 +624,8 @@ export default function ResultsScreen({
             <p className="explain-seen">Ce am văzut în clip: {explain.clip_summary}</p>
           )}
           {picked && <p className="label rs-picked">{picked}</p>}
-          {trimmed !== null && <p className="label">Am folosit primele {trimmed} secunde din clip</p>}
+          {firstOnly && <p className="label">Am folosit doar primul clip</p>}
+          {trimmed !== null && <p className="label">Am folosit {firstSeconds(trimmed)} din clip</p>}
         </div>
       </div>
 
@@ -443,6 +639,7 @@ export default function ResultsScreen({
             )}
             <span className="label rs-set-count">
               Setul {sets.index + 1} din {sets.count}
+              {sets.note ? `: ${sets.note}` : ''}
             </span>
             {sets.index < sets.count - 1 && (
               <button type="button" className="btn btn-quiet rs-set-btn" onClick={() => onSet(sets.index + 1)}>
@@ -455,7 +652,7 @@ export default function ResultsScreen({
         {searching ? (
           <p className="rs-busy tone-busy" role="status">
             <span className="dot" aria-hidden="true" />
-            Căutăm alte piese
+            {pick.state === 'loading' ? (pick.label ?? 'Tăiem și montăm piesa aleasă') : 'Căutăm alte piese'}
           </p>
         ) : (
           <div className="list" role="radiogroup" aria-label="Piese găsite" ref={listRef}>
@@ -478,7 +675,18 @@ export default function ResultsScreen({
           </div>
         )}
 
-        <MoreSongs more={more} onMore={onMore} />
+        <MoreSongs
+          more={more}
+          onMore={onMore}
+          pick={pick}
+          canPick={canPick}
+          catalogue={catalogue}
+          category={category}
+          onPickSong={onPickSong}
+          lengths={lengthChoices(sets.clipLength)}
+          length={lengthValue}
+          onLength={onLength}
+        />
         <p className="visually-hidden" aria-live="polite">
           {newSaid}
         </p>

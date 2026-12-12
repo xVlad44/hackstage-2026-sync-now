@@ -107,6 +107,7 @@ def data(tmp_path, monkeypatch, video) -> Path:
     monkeypatch.setenv("SYNC_NOW_DATA", str(d))
     monkeypatch.setenv("SYNC_NOW_WEB_DIST", str(tmp_path / "no-dist"))
     monkeypatch.delenv("SYNC_NOW_PINS", raising=False)
+    monkeypatch.delenv("SYNC_NOW_ACCESS_KEY", raising=False)  # the laptop's .env may switch the demo gate on
     return d
 
 
@@ -508,3 +509,259 @@ def test_other_songs_never_ask_the_category_again(client, seats):
     assert first["category_confirm"]["needed"] is True  # one weak word: asked on the first answer
     body = client.post("/api/match", json={"brief": "un meniu nou", "exclude_song_ids": ["s-mid"]}).json()
     assert body["category_confirm"]["needed"] is False and body["category_confirm"]["suggestions"] == []
+
+
+# ---------------------------------------------------------------------------- songs the customer chose: song_ids
+
+CUSTOMER_LABEL = "Piesă aleasă de tine, tăiată și montată automat"
+CHOSEN_NONE = "Piesa aleasă nu poate fi oferită acum."
+
+
+def add_songs(data: Path, *extra: tuple[str, str, str]) -> None:
+    """Catalogue entries beside the four clear songs: (song_id, rights, title), each with an analysis.json."""
+    catalogue = json.loads((data / "catalogue.json").read_text())
+    for sid, rights, title in extra:
+        (data / "songs" / sid).mkdir(parents=True)
+        (data / "songs" / sid / "analysis.json").write_text(json.dumps({**_analysis(sid, 100.0, 0.5, []),
+                                                                        "title": title}))
+        catalogue["songs"].append({"song_id": sid, "rights": rights, "tier": "catalogue"})
+    (data / "catalogue.json").write_text(json.dumps(catalogue))
+
+
+def test_a_chosen_song_is_cut_and_rendered_with_the_model_off(client, seats, data):
+    for body in both(client, {"brief": "cafea", "song_ids": ["s-fast", "s-calm"]}):
+        assert [c["song_id"] for c in body["candidates"]] == ["s-fast", "s-calm"]  # the customer's order
+        assert (body["picked_by"], body["picked_by_label"]) == ("customer", CUSTOMER_LABEL)
+        assert body["pinned"] is False and body["pinned_label"] is None
+        assert body["not_offered"] == [] and body["message"] is None and body["round"] == 1
+        assert body["more_available"] is True  # two more clear songs in the catalogue
+        first = body["candidates"][0]
+        assert first["reason_main"].startswith("Aleasă de tine. Am tăiat refrenul (")
+        assert first["reasons_more"][0].startswith("Tempo 140")  # the measured tempo line stays
+        # Cut for the clip's length: 15 s with no clip; the pre-loaded clip's length for match-and-render.
+        assert first["score"] is None and first["cut"]["length"] == (body["clip_length_s"] or 15.0)
+    assert all(c["job_id"] for c in body["candidates"])  # match-and-render: one montage each
+    assert all(client.get(f"/api/jobs/{c['job_id']}").json()["status"] == "done" for c in body["candidates"])
+    assert body["explain_id"] is None  # nothing for a model to explain
+    assert seats.live_calls[-1]["song_ids"] == ["s-fast", "s-calm"] and "recent" not in seats.live_calls[-1]
+    assert recent_songs.ids() == []  # the customer's songs do not feed the rotation
+    line = last_log(data)
+    assert line["picked_by"] == "customer" and line["song_ids"] == ["s-fast", "s-calm"]
+
+
+def test_a_chosen_song_never_asks_the_model_even_when_one_is_on(client, seats):
+    seats.explainer = FakeExplainer()
+    body = client.post("/api/match", json={"brief": "cafea", "clip_path": "clips/own.mp4",
+                                           "song_ids": [" s-warm ", "s-warm", 7]}).json()
+    assert [c["song_id"] for c in body["candidates"]] == ["s-warm"]  # trimmed, once; 7 is not in the catalogue
+    assert body["not_offered"] == [{"song_id": "7", "title": None, "reason": "Piesa nu e în catalog"}]
+    assert seats.explainer.look_calls == [] and seats.explainer.pick_calls == []
+    assert "explain" not in body and body["picked_by"] == "customer"
+
+
+def test_a_song_with_rights_to_check_is_not_rendered(client, seats, data):
+    add_songs(data, ("s-check", "to_check", "Piesă de verificat"), ("s-gone", "excluded", "Piesă scoasă"))
+    ask = {"brief": "cafea", "song_ids": ["s-check", "s-warm", "nu-exista"]}
+    for body in both(client, ask):
+        assert [c["song_id"] for c in body["candidates"]] == ["s-warm"]
+        assert body["not_offered"] == [
+            {"song_id": "s-check", "title": "Piesă de verificat", "reason": "Drepturile piesei sunt de verificat"},
+            {"song_id": "nu-exista", "title": None, "reason": "Piesa nu e în catalog"}]
+    assert len(body["candidates"]) == 1 and body["candidates"][0]["job_id"]  # one montage, for s-warm only
+    for body in both(client, {"brief": "cafea", "song_ids": ["s-check", "s-gone"]}):
+        assert body["candidates"] == [] and body["message"] == CHOSEN_NONE
+        assert [n["reason"] for n in body["not_offered"]] == ["Drepturile piesei sunt de verificat",
+                                                              "Piesa nu e în catalog"]
+        assert body["not_offered"][1]["title"] == "Piesă scoasă"
+        assert body["more_available"] is True  # the catalogue still has songs to show
+    assert body["explain_id"] is None
+
+
+def test_a_pinned_clip_with_song_ids_is_not_replayed(client, seats, data):
+    save_pin(data, "Cafenea de cartier", "clips/own.mp4", None, WEAK_COFFEE)
+    ask = {"brief": "cafenea de cartier", "clip_path": "clips/own.mp4"}
+    assert client.post("/api/match", json=ask).json()["pinned"] is True  # the rehearsed scene, as rehearsed
+    for body in both(client, {**ask, "song_ids": ["s-mid"]}):
+        assert body["pinned"] is False and body["pinned_label"] is None
+        assert [c["song_id"] for c in body["candidates"]] == ["s-mid"] and body["picked_by"] == "customer"
+    assert len(seats.live_calls) == 2  # both answers came from the live matcher, none from the pin
+
+
+def test_the_reason_has_the_section_and_the_times(client, seats):
+    body = client.post("/api/match", json={"brief": "cafea", "song_ids": ["s-warm"]}).json()
+    cand = body["candidates"][0]
+    # The stand-in cutter cuts 0.5–15.5 s of a song whose chorus is its only phrase; no clip: a 15 s cut.
+    assert cand["reason_main"] == ("Aleasă de tine. Am tăiat refrenul (0:00–0:16), cea mai potrivită parte "
+                                   "pentru un clip de 15 s.")
+    assert cand["reasons"][0] == cand["reason_main"] and cand["reasons_more"] == cand["reasons"][1:]
+
+
+def test_the_category_sent_stands_and_excludes_do_not_touch_chosen_songs(client, seats):
+    ask = {"brief": "un meniu nou", "category": "coffee", "category_confirmed": True,
+           "song_ids": ["s-warm"], "exclude_song_ids": ["s-warm", "s-calm", "s-fast"], "nudge": "mai lent"}
+    for body in both(client, ask):
+        assert [c["song_id"] for c in body["candidates"]] == ["s-warm"]  # chosen, although turned down before
+        assert body["category_used"] == "coffee" and body["category_confirm"]["needed"] is False
+        assert body["round"] == 2  # the rounds count as for any answer
+    call = seats.live_calls[-1]
+    assert "exclude" not in call and "nudge" not in call and call["category_confirmed"] is True
+
+
+def test_a_flagged_song_is_not_offered_for_kids_even_when_chosen(client, seats, data):
+    (data / "songs" / "s-fast" / "meta.json").write_text(json.dumps({"notes": {"flags": ["explicit_language"]}}))
+    body = client.post("/api/match", json={"brief": "jucării", "category": "kids", "category_confirmed": True,
+                                           "song_ids": ["s-fast", "s-calm"]}).json()
+    assert [c["song_id"] for c in body["candidates"]] == ["s-calm"]
+    assert body["not_offered"] == [{"song_id": "s-fast", "title": "s-fast",
+                                    "reason": "Piesa nu e potrivită pentru reclame pentru copii"}]
+
+
+def test_the_clip_is_not_measured_again_for_a_chosen_song(client, seats, monkeypatch):
+    measured: list[str] = []
+    clipinfo = sys.modules["sync.clipinfo"]
+    plain = clipinfo.describe
+    monkeypatch.setattr(clipinfo, "describe", lambda p: measured.append(p) or plain(p))
+    ask = {"brief": "cafea", "clip_path": "clips/own.mp4"}
+    client.post("/api/match", json=ask)
+    assert len(measured) == 1
+    body = client.post("/api/match", json={**ask, "song_ids": ["s-mid"]}).json()
+    assert len(measured) == 1 and [c["song_id"] for c in body["candidates"]] == ["s-mid"]
+
+
+def test_song_ids_with_a_new_length_recut_the_same_songs_without_a_model(client, seats):
+    seats.explainer = FakeExplainer()
+    for length in (15, 30):
+        body = client.post("/api/match", json={"brief": "cafea", "song_ids": ["s-warm", "s-mid"],
+                                               "target_length_s": length}).json()
+        assert [c["song_id"] for c in body["candidates"]] == ["s-warm", "s-mid"]
+        assert all(c["cut"]["length"] == length for c in body["candidates"]) and body["target_length_s"] == length
+        assert body["candidates"][0]["reason_main"].endswith(f"pentru un clip de {length} s.")
+    assert seats.explainer.look_calls == [] and seats.explainer.pick_calls == []
+
+
+# ------------------------------------------------------------ a saved pick for a product filmed live (pin_kind)
+
+PRODUCT_LABEL = "Piese alese de Claude la repetiție, pentru același produs. Tăierea și montajul se fac acum."
+SODA = {"id": "soft_drinks", "label": "Băuturi răcoritoare", "source": "model", "confidence": 0.9,
+        "why": "o doză de cola"}
+
+
+def save_product_pin(data: Path, words: list[str], category: str = "soft_drinks", **extra) -> dict:
+    """A pin rehearsed on another recording of the product: its clip bytes are not the request's."""
+    pin = {"key": pins.pin_key(None, "f" * 40, None), "brief": None, "clip_sha1": "f" * 40,
+           "clip_path": "clips/repetitie.mp4", "category_sent": None, "created_at": "2026-12-12T18:00:00",
+           "label": "Doza de cola", "picked_by": "model",
+           "candidates": [{"song_id": "s-fast", "score": 0.92, "reason": "Alertă, ca o doză deschisă."},
+                          {"song_id": "s-calm", "score": 0.7, "reason": "Liniștită, pentru final."}],
+           "clip_summary": "O doză de cola pe masă.", "saw_frames": True, "detected_category": SODA,
+           "category_used": category, "product": {"category": category, "words": words}, **extra}
+    pins.save(pin)
+    return pin
+
+
+def product_look(cid: str = "soft_drinks", confidence: float = 0.9, why: str = "o doză de Coca-Cola",
+                 summary: str = "O mână ține o doză roșie.") -> FakeExplainer:
+    return FakeExplainer(look=look_reads(cid, confidence, why=why, summary=summary))
+
+
+LIVE = {"clip_path": "clips/own.mp4"}
+
+
+def test_a_product_pin_replays_for_the_same_product_filmed_again(client, seats, data):
+    pin = save_product_pin(data, ["cola", "doza"])
+    seats.explainer = product_look()
+    for body in both(client, LIVE):
+        assert body["pinned"] is True and body["pin_kind"] == "product" and body["picked_by"] == "pin"
+        assert body["pinned_label"] == PRODUCT_LABEL and body["picked_by_label"] == PRODUCT_LABEL
+        assert [c["song_id"] for c in body["candidates"]][:2] == ["s-fast", "s-calm"]
+        assert body["candidates"][0]["reason_main"] == "Alertă, ca o doză deschisă."
+        det = body["detected_category"]
+        assert (det["id"], det["source"], det["confidence"]) == ("soft_drinks", "model", 0.9)  # the live look
+        assert det["why"] == "o doză de Coca-Cola" and body["category_used"] == "soft_drinks"
+        assert body["category_confirm"]["needed"] is False
+    assert len(seats.explainer.look_calls) == 2 and seats.explainer.pick_calls == []  # looked, never picked
+    explain = client.get(f"/api/explain/{body['explain_id']}").json()
+    assert explain["source"] == "pin" and explain["pin_kind"] == "product" and explain["note"] == PRODUCT_LABEL
+    assert explain["product_words"] == ["cola", "doza"] and explain["pin_key"] == pin["key"]
+    line = last_log(data)
+    assert line["picked_by"] == "pin" and line["pin_kind"] == "product" and line["pin_key"] == pin["key"]
+
+
+def test_an_exact_pin_says_clip_and_a_live_pick_says_null(client, seats, data):
+    save_pin(data, "Cafenea de cartier", "clips/own.mp4", None, WEAK_COFFEE)
+    body = client.post("/api/match", json={"brief": "cafenea de cartier", **LIVE}).json()
+    assert body["pinned"] is True and body["pin_kind"] == "clip"
+    body = client.post("/api/match", json={"brief": "altceva", **LIVE}).json()
+    assert body["pinned"] is False and body["pin_kind"] is None
+
+
+@pytest.mark.parametrize("look, why", [
+    (dict(cid="coffee"), "another category"),
+    (dict(why="o sticlă de apă", summary="O sticlă pe masă."), "none of the words"),
+    (dict(confidence=0.7), "a look under 0.75"),
+])
+def test_no_product_match_when_the_look_does_not_fit(client, seats, data, look, why):
+    save_product_pin(data, ["cola", "doza"])
+    seats.explainer = product_look(**look)
+    body = client.post("/api/match", json=LIVE).json()
+    assert body["pinned"] is False and body["pin_kind"] is None, why
+    assert len(seats.explainer.pick_calls) == 1  # the live pick answered
+
+
+def test_no_product_match_on_words_alone_with_excludes_or_switched_off(client, seats, data, monkeypatch):
+    save_product_pin(data, ["cola", "doza"])
+    body = client.post("/api/match", json={"brief": "o doză de cola", **LIVE}).json()  # the model is off
+    assert body["detected_category"]["source"] == "words" and body["pinned"] is False
+    seats.explainer = product_look()
+    body = client.post("/api/match", json={**LIVE, "exclude_song_ids": ["s-warm"]}).json()
+    assert body["pinned"] is False and len(seats.explainer.pick_calls) == 1
+    body = client.post("/api/match", json={**LIVE, "song_ids": ["s-warm"]}).json()
+    assert body["pinned"] is False and body["picked_by"] == "customer"
+    monkeypatch.setenv("SYNC_NOW_PRODUCT_PINS", "off")
+    body = client.post("/api/match", json=LIVE).json()
+    assert body["pinned"] is False and len(seats.explainer.pick_calls) == 2
+    monkeypatch.delenv("SYNC_NOW_PRODUCT_PINS")
+    assert client.post("/api/match", json=LIVE).json()["pin_kind"] == "product"  # on again
+
+
+def test_product_words_match_without_case_or_diacritics():
+    assert pins.words_found(["doza", "doze", "cola"], ["Dozele de COCA-COLA", None]) == ["doze", "cola"]
+    assert pins.words_found(["ceas"], ["Ceasul de mână"]) == ["ceas"]  # up to four more letters
+    assert pins.words_found(["cola"], ["o colaborare"]) == [] and pins.clean_words(" Doză, cola,doza ,") == [
+        "doza", "cola"]
+    assert pins.product_of({"product": {"category": "soft_drinks", "words": []}}) is None
+
+
+# ------------------------------------------------------------------------------- tools/demo_pin.py, product forms
+
+
+def demo_pin_tool():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("demo_pin_tool", Path(__file__).resolve().parents[2]
+                                                  / "tools" / "demo_pin.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    return tool
+
+
+def test_the_tool_pins_a_product_changes_its_words_and_clears_it(client, seats, data, capsys):
+    tool = demo_pin_tool()
+    seats.explainer = product_look()
+    client.post("/api/match", json=LIVE)  # a rehearsal: the look read soft_drinks
+    client.post("/api/match", json={**LIVE, "song_ids": ["s-warm"]})  # the customer's own song: not a pick
+    assert tool.main(["pin", "2", "--label", "x"]) == 1 and "song_ids" in capsys.readouterr().err
+    assert tool.main(["pin", "1", "--label", "Doza de cola", "--product", "cola, Doză"]) == 0
+    saved = next(iter(pins.load_all().values()))
+    assert saved["product"] == {"category": "soft_drinks", "words": ["cola", "doza"]}
+    assert "product: soft_drinks, words cola, doza" in capsys.readouterr().out
+    assert tool.main(["product", "doza de cola", "--words", "suc,cutie"]) == 0
+    assert pins.load_all()[saved["key"]]["product"] == {"category": "soft_drinks", "words": ["suc", "cutie"]}
+    capsys.readouterr()
+    assert tool.main(["list"]) == 0 and "words suc, cutie" in capsys.readouterr().out
+    assert tool.main(["check"]) == 0 and "product: soft_drinks" in capsys.readouterr().out
+    assert tool.main(["product", saved["key"], "--clear"]) == 0
+    assert "product" not in pins.load_all()[saved["key"]]
+    capsys.readouterr()
+    assert tool.main(["list"]) == 0 and "product: none" in capsys.readouterr().out
+    assert tool.main(["product", "nu exista", "--words", "a"]) == 1

@@ -14,6 +14,7 @@ import {
   isMock,
   mediaUrl,
   tempoFromBeats,
+  type CaptionRequest,
   type CatalogueSong,
   type ExplainResult,
   type MatchAndRenderRequest,
@@ -37,6 +38,7 @@ import {
   ruleFor,
   sceneIdFromUrl,
   storeSale,
+  isJoined,
   withView,
   type AccountState,
   type Origin,
@@ -217,6 +219,10 @@ export default function CustomerFlow() {
   const [refused, setRefused] = useState<Record<string, string>>({})
   const [use, setUse] = useState<SaleUse>(BASE_USE)
   const [sale, setSale] = useState<Sale | null>(null)
+  /** "Durata montajului" on the start screen: null is as long as the clip; else 15 or 30 seconds. */
+  const [targetLength, setTargetLength] = useState<number | null>(null)
+  const targetRef = useRef<number | null>(null)
+  targetRef.current = targetLength
   const [saleOrigin, setSaleOrigin] = useState<Origin | null>(null)
   const runAbort = useRef<AbortController | null>(null)
   /** The pending "Arată alte 3 piese" request. */
@@ -472,6 +478,7 @@ export default function CustomerFlow() {
         sets: [],
         view: 0,
         more: { state: 'idle', message: null },
+        pick: { state: 'idle', message: null },
         request: null,
       })
       show('working')
@@ -481,26 +488,35 @@ export default function CustomerFlow() {
         let trimmedOnUpload: number | null = null
         if (source.type === 'clip') {
           const up = await api.uploadClip(
-            source.file,
+            source.files && source.files.length > 1 ? source.files : source.file,
             (p) => setRun((r) => (r && r.source === source ? { ...r, upload: p } : r)),
             ac.signal,
           )
           clipId = isObj(up) && typeof up.clip_id === 'string' && up.clip_id ? up.clip_id : null
           if (!clipId) throw new ApiError(200, 'Serverul nu a confirmat clipul încărcat. Încearcă din nou.', up)
-          const t: unknown = (up as unknown as Obj).clip_trimmed_to_s
+          const upObj = up as unknown as Obj
+          const t: unknown = upObj.clip_trimmed_to_s
           trimmedOnUpload = isNum(t) && t > 0 ? t : null
-          setRun((r) => (r && r.source === source ? { ...r, phase: 'matching' } : r))
+          // Several clips: how many the server joined; an older server keeps the first only and does not say.
+          const parts = isNum(upObj.parts) && upObj.parts > 0 ? Math.round(upObj.parts) : null
+          setRun((r) =>
+            r && r.source === source ? { ...r, phase: 'matching', uploadTrimmedTo: trimmedOnUpload, parts } : r,
+          )
         }
         // No category is sent: the engine works it out from the clip and the words. A scene sends its own body.
+        const target = targetRef.current
+        // The account goes with every pick: its name and the song's credit close each montage (the end card).
         const body: MatchAndRenderRequest =
           source.type === 'preloaded' && source.request
-            ? source.request
+            ? { ...source.request, account_id: source.request.account_id ?? who.account_id }
             : {
                 brief: briefOf(source) || null,
                 clip_id: clipId,
                 preloaded: source.type === 'preloaded' ? source.clipId : null,
                 customer_kind: asCustomerKind(who.customer_kind),
                 category: null,
+                account_id: who.account_id,
+                ...(target ? { target_length_s: target } : {}),
               }
         const res: unknown = await api.matchAndRender(body, ac.signal)
         if (ac.signal.aborted) return
@@ -537,7 +553,19 @@ export default function CustomerFlow() {
                 candidates,
                 explainId,
                 explain,
-                sets: [{ candidates, explainId, explain, label: null, fresh: false }],
+                sets: [
+                  {
+                    candidates,
+                    explainId,
+                    explain,
+                    label: null,
+                    fresh: false,
+                    // the answer's word only: null when the whole clip was used (or an older server)
+                    target: meta.targetLength ?? null,
+                    clipLength: meta.clipLength ?? null,
+                    note: null,
+                  },
+                ],
                 view: 0,
                 request: body,
               }
@@ -781,7 +809,8 @@ export default function CustomerFlow() {
   }, [step, runSource, runPinned])
 
   // The customer's own clip with its own sound: a local URL for a filmed clip, released when the run goes.
-  const ownFile = run?.source.type === 'clip' ? run.source.file : null
+  // (several joined clips have no local file that matches: their sound is the server's joined clip)
+  const ownFile = run?.source.type === 'clip' && !isJoined(run.source) ? run.source.file : null
   const [ownClipUrl, setOwnClipUrl] = useState<string | null>(null)
   useEffect(() => {
     if (!ownFile) {
@@ -802,7 +831,7 @@ export default function CustomerFlow() {
 
   const clipUrl = useMemo((): string | null => {
     if (!run) return null
-    if (run.source.type === 'clip') return ownClipUrl
+    if (run.source.type === 'clip') return isJoined(run.source) ? (run.clipUrl ?? null) : ownClipUrl
     const name = stem(run.source.clipId)
     const listed = name ? preloaded.clips.find((c) => stem(c.clip_id) === name)?.video_url : undefined
     return run.clipUrl ?? listed ?? null
@@ -812,7 +841,7 @@ export default function CustomerFlow() {
 
   const askMore = useCallback(
     async (nudgeRaw: string) => {
-      if (!run || !run.request || run.more.state === 'loading' || run.more.state === 'done') return
+      if (!run || !run.request || run.more.state === 'loading' || run.more.state === 'done' || run.pick.state === 'loading') return
       const source = run.source
       const shown = Array.from(new Set(run.sets.flatMap((s) => s.candidates.map((c) => c.song_id))))
       const nudge = nudgeRaw.trim()
@@ -860,7 +889,20 @@ export default function CustomerFlow() {
         const more: Run['more'] = o.more_available === false ? { state: 'done', message: allSeen } : { state: 'idle', message: null }
         setRun((r) => {
           if (!r || r.source !== source) return r
-          const sets = [...r.sets, { candidates: fresh, explainId, explain, label, fresh: true }]
+          const prev = r.sets[r.view]
+          const sets = [
+            ...r.sets,
+            {
+              candidates: fresh,
+              explainId,
+              explain,
+              label,
+              fresh: true,
+              target: meta.targetLength ?? null,
+              clipLength: meta.clipLength ?? prev?.clipLength ?? null,
+              note: null,
+            },
+          ]
           return withView({ ...r, sets, more }, sets.length - 1)
         })
         setSelected(fresh[0]?.song_id ?? null)
@@ -873,19 +915,173 @@ export default function CustomerFlow() {
     [run, category, activeAccount],
   )
 
-  /** Brings an earlier (or later) set back into view, without a new request. */
+  /** Brings an earlier (or later) set back into view, without a new request; with `songId`, that song chosen. */
   const showSet = useCallback(
-    (i: number) => {
-      if (!run || !run.sets[i] || run.more.state === 'loading') return
+    (i: number, songId?: string) => {
+      if (!run || !run.sets[i] || run.more.state === 'loading' || run.pick.state === 'loading') return
       const set = run.sets[i]
       const ready = set.candidates.find((c) => run.jobs[c.job_id]?.status === 'done' && !refused[c.song_id])
+      const asked = songId ? set.candidates.find((c) => c.song_id === songId) : undefined
       setRun((r) => (r ? withView(r, i) : r))
-      setSelected((ready ?? set.candidates[0])?.song_id ?? null)
-      setUserPicked(false)
+      setSelected((asked ?? ready ?? set.candidates[0])?.song_id ?? null)
+      setUserPicked(Boolean(asked))
     },
     [run, refused],
   )
 
+  // ---- the customer's own song: "Caută o piesă anume" cuts and renders the chosen song as a new set ----
+
+  const askSong = useCallback(
+    async (songId: string) => {
+      if (!run || !run.request || run.more.state === 'loading' || run.pick.state === 'loading') return
+      // A song already shown is not asked for again: its set comes back into view with it chosen.
+      const at = run.sets.findIndex((s) => s.candidates.some((c) => c.song_id === songId))
+      if (at >= 0) {
+        showSet(at, songId)
+        return
+      }
+      const source = run.source
+      const body: MatchAndRenderRequest = {
+        ...run.request,
+        category: category ?? run.meta?.categoryUsed ?? null,
+        category_confirmed: true,
+        account_id: activeAccount.account_id,
+        song_ids: [songId],
+      }
+      moreAbort.current?.abort()
+      const ac = new AbortController()
+      moreAbort.current = ac
+      const setPick = (pick: Run['pick']) => setRun((r) => (r && r.source === source ? { ...r, pick } : r))
+      setPick({ state: 'loading', message: null })
+      try {
+        const res: unknown = await api.matchAndRender(body, ac.signal)
+        if (ac.signal.aborted) return
+        const o: Obj = isObj(res) ? res : {}
+        const candidates = readCandidates(res)
+        if (!candidates.length) {
+          const said = typeof o.message === 'string' && o.message.trim() ? o.message.trim() : null
+          const first = Array.isArray(o.not_offered) ? o.not_offered[0] : null
+          const why = isObj(first) && typeof first.reason === 'string' && first.reason.trim() ? first.reason.trim() : null
+          const text = [said, why].filter((t): t is string => t !== null).join(' ')
+          setPick({ state: 'error', message: text || 'Piesa aleasă nu a putut fi montată acum' })
+          return
+        }
+        // An older server ignores the chosen song and picks others: keep the set in view.
+        const chosen = candidates.filter((c) => c.song_id === songId).slice(0, 1)
+        if (!chosen.length) {
+          setPick({ state: 'error', message: 'Piesa aleasă nu a putut fi montată acum' })
+          return
+        }
+        const sentLabel = typeof o.picked_by_label === 'string' && o.picked_by_label.trim() ? o.picked_by_label.trim() : null
+        const label = sentLabel && o.pinned !== true ? sentLabel : 'Piesă aleasă de tine, tăiată și montată automat'
+        const lengths = readMatchMeta(res)
+        const explainId = typeof o.explain_id === 'string' && o.explain_id ? o.explain_id : null
+        const explain: ExplainResult | null = explainId ? { explain_id: explainId, status: 'running' } : null
+        setRun((r) => {
+          if (!r || r.source !== source) return r
+          const prev = r.sets[r.view]
+          const sets = [
+            ...r.sets,
+            {
+              candidates: chosen,
+              explainId,
+              explain,
+              label,
+              fresh: true,
+              target: lengths.targetLength ?? null,
+              clipLength: lengths.clipLength ?? prev?.clipLength ?? null,
+              note: null,
+            },
+          ]
+          return withView({ ...r, sets, pick: { state: 'idle', message: null } }, sets.length - 1)
+        })
+        setSelected(songId)
+        setUserPicked(true)
+      } catch (e) {
+        if (isAbort(e) || ac.signal.aborted) return
+        setPick({ state: 'error', message: messageOf(e) })
+      }
+    },
+    [run, category, activeAccount, showSet],
+  )
+
+  // ---- "Altă durată": the songs of the set in view, cut and rendered again at another length ----
+
+  const askLength = useCallback(
+    async (seconds: number | null) => {
+      if (!run || !run.request || run.more.state === 'loading' || run.pick.state === 'loading') return
+      const from = run.sets[run.view]
+      if (!from) return
+      const songIds = from.candidates.map((c) => c.song_id)
+      const source = run.source
+      // The first pick's body, without what belonged to other requests, with the same songs and the new length.
+      const base: MatchAndRenderRequest = { ...run.request }
+      delete base.target_length_s
+      delete base.exclude_song_ids
+      delete base.nudge
+      const body: MatchAndRenderRequest = {
+        ...base,
+        category: category ?? run.meta?.categoryUsed ?? null,
+        category_confirmed: true,
+        account_id: activeAccount.account_id,
+        song_ids: songIds,
+        ...(seconds ? { target_length_s: seconds } : {}),
+      }
+      const words = seconds ? `${seconds} s` : 'cât clipul'
+      moreAbort.current?.abort()
+      const ac = new AbortController()
+      moreAbort.current = ac
+      const setPick = (pick: Run['pick']) => setRun((r) => (r && r.source === source ? { ...r, pick } : r))
+      setPick({ state: 'loading', message: null, label: `Montăm aceleași piese, ${words}` })
+      try {
+        const res: unknown = await api.matchAndRender(body, ac.signal)
+        if (ac.signal.aborted) return
+        const o: Obj = isObj(res) ? res : {}
+        // The same songs, in the same order; an older server that picks others gives nothing to show here.
+        const got = readCandidates(res)
+        const same = songIds
+          .map((id) => got.find((c) => c.song_id === id))
+          .filter((c): c is RenderedCandidate => c !== undefined)
+        if (!same.length) {
+          const said = typeof o.message === 'string' && o.message.trim() ? o.message.trim() : null
+          setPick({ state: 'error', message: said ?? 'Nu am putut monta din nou piesele la altă durată' })
+          return
+        }
+        const lengths = readMatchMeta(res)
+        // Chosen songs come back with no reasons from the model: the same songs keep the reasons they had.
+        const sentId = typeof o.explain_id === 'string' && o.explain_id ? o.explain_id : null
+        const explainId = sentId ?? from.explainId
+        const explain: ExplainResult | null = sentId ? { explain_id: sentId, status: 'running' } : from.explain
+        setRun((r) => {
+          if (!r || r.source !== source) return r
+          const sets = [
+            ...r.sets,
+            {
+              candidates: same,
+              explainId,
+              explain,
+              // the same songs from the same pick: the same words about who picked them
+              label: from.label,
+              fresh: from.fresh,
+              target: lengths.targetLength ?? null,
+              clipLength: lengths.clipLength ?? from.clipLength ?? null,
+              note: `aceleași piese, ${words}`,
+            },
+          ]
+          // Later requests of this run ("other songs", a chosen song) keep the length chosen last.
+          const request: MatchAndRenderRequest = { ...base, ...(seconds ? { target_length_s: seconds } : {}) }
+          return withView({ ...r, sets, request, pick: { state: 'idle', message: null } }, sets.length - 1)
+        })
+        const keep = same.find((c) => c.song_id === selected) ?? same[0]
+        setSelected(keep?.song_id ?? null)
+        setUserPicked(Boolean(keep && keep.song_id === selected))
+      } catch (e) {
+        if (isAbort(e) || ac.signal.aborted) return
+        setPick({ state: 'error', message: messageOf(e) })
+      }
+    },
+    [run, category, activeAccount, selected],
+  )
   /** "Începe din nou": the account the page opened with, the default use, no run, no request kept. */
   const reset = useCallback(() => {
     runAbort.current?.abort()
@@ -906,6 +1102,7 @@ export default function CustomerFlow() {
     setNotice(null)
     setBriefFallback(false)
     setUse(defaultUse.current)
+    setTargetLength(null)
     const opened = openAccount.current
     if (opened) setAccount((a) => ({ ...a, account: opened }))
     rewind()
@@ -990,6 +1187,22 @@ export default function CustomerFlow() {
 
   // Another song is worth offering only when the catalogue does not refuse it for this category as well.
   const outcomeCategory = sale?.category ?? category
+
+  // "Scrie textul postării" on the draft: the account, the category of the draft, what the model saw in the clip
+  // (when it said) and the words that went with the run.
+  const postText = useMemo((): Omit<CaptionRequest, 'song_id'> | null => {
+    if (!sale) return null
+    const summaries = [run?.explain ?? null, ...(run?.sets ?? []).map((x) => x.explain)]
+      .map((e) => (typeof e?.clip_summary === 'string' ? e.clip_summary.trim() : ''))
+      .filter(Boolean)
+    const said = run ? briefOf(run.source) : words.trim()
+    return {
+      account_id: activeAccount.account_id,
+      category: outcomeCategory ?? null,
+      ...(summaries[0] ? { clip_summary: summaries[0] } : {}),
+      ...(said ? { words: said } : {}),
+    }
+  }, [sale, run, words, activeAccount.account_id, outcomeCategory])
   const others = useMemo(
     () =>
       sale
@@ -1034,6 +1247,15 @@ export default function CustomerFlow() {
 
   const kind = asCustomerKind(activeAccount.customer_kind)
 
+  /** The clip's length when the answer does not give it: read on the phone, or the prepared clip's listed length. */
+  const measuredClipLength = useMemo((): number | null => {
+    if (!run) return null
+    if (run.source.type === 'clip') return isJoined(run.source) ? null : (run.source.seconds ?? null)
+    const name = stem(run.source.clipId)
+    const d = name ? preloaded.clips.find((c) => stem(c.clip_id) === name)?.duration : undefined
+    return typeof d === 'number' && d > 0 ? d : null
+  }, [run, preloaded.clips])
+
   return (
     <div className="flow">
       <AppBar current={STEP_INDEX[step]} onHome={reset} />
@@ -1054,6 +1276,16 @@ export default function CustomerFlow() {
           onWords={setWords}
           notice={notice}
           onFile={(file, seconds) => void start({ type: 'clip', file, brief: words.trim() || undefined, seconds }, activeAccount)}
+          onFiles={(files, seconds) => {
+            const first = files[0]
+            if (!first) return
+            void start(
+              { type: 'clip', file: first, files: files.length > 1 ? files : undefined, brief: words.trim() || undefined, seconds },
+              activeAccount,
+            )
+          }}
+          length={targetLength}
+          onLength={setTargetLength}
           onPreloaded={() => {
             setBriefFallback(false)
             show('brief')
@@ -1110,11 +1342,23 @@ export default function CustomerFlow() {
           categories={options.categories}
           onCategory={(id: string) => setCategory(id)}
           clipUrl={clipUrl}
-          sets={{ index: run.view, count: run.sets.length }}
+          sets={{
+            index: run.view,
+            count: run.sets.length,
+            note: run.sets[run.view]?.note ?? null,
+            target: run.sets[run.view]?.target ?? null,
+            clipLength: run.sets[run.view]?.clipLength ?? measuredClipLength,
+          }}
           setLabel={run.sets[run.view]?.fresh ? (run.sets[run.view]?.label ?? null) : null}
           more={run.request ? run.more : { state: 'done', message: null }}
           onMore={(nudge) => void askMore(nudge)}
           onSet={showSet}
+          pick={run.pick}
+          canPick={run.request !== null}
+          catalogue={catalogue}
+          onPickSong={(id) => void askSong(id)}
+          onLength={(seconds) => void askLength(seconds)}
+          joined={isJoined(run.source) ? { asked: run.source.type === 'clip' ? (run.source.files?.length ?? 0) : 0, parts: run.parts ?? null } : null}
         />
       )}
       {step === 'use' && selectedSong && category && (
@@ -1142,6 +1386,7 @@ export default function CustomerFlow() {
           onPickAnother={pickAnother}
           onRestart={reset}
           onSale={onSaleUpdate}
+          postText={postText}
         />
       )}
     </div>

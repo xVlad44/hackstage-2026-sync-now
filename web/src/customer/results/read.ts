@@ -3,6 +3,7 @@
 
 import type { Choice, CutSpec, RenderResult } from '../../api'
 import type { MatchMeta } from '../contracts'
+import { clips } from '../format'
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -22,6 +23,15 @@ export function countRo(n: number, one: string, many: string): string {
   if (n === 1) return `1 ${one}`
   const tail = n % 100
   return n >= 20 && (tail === 0 || tail >= 20) ? `${n} de ${many}` : `${n} ${many}`
+}
+
+// ---- the artist's rule, in words ----
+
+/** The quiet line for a song in the category in force; nothing for an automatic draft. */
+export function ruleWords(rule: 'auto' | 'approval' | 'refused' | null | undefined): string | null {
+  if (rule === 'approval') return 'Cu acordul artistului'
+  if (rule === 'refused') return 'Artistul nu acceptă această categorie'
+  return null
 }
 
 // ---- the industry ----
@@ -224,9 +234,22 @@ export function cutMarks(job: RenderResult | null | undefined, cut: CutSpec | nu
   return { times: beats.filter((_, i) => i % step === 0), kind: 'beats', total: beats.length, length }
 }
 
-export function marksCaption(m: Marks): string {
+/**
+ * The line under the video. The engine's own edit is said plainly: a one-take clip is cut on the beat grid from
+ * its liveliest parts; a clip with three or more shots of its own ("multishot") keeps them and moves the changes
+ * onto beats.
+ */
+export function marksCaption(m: Marks, mode?: string | null, parts?: number | null): string {
   const n = m.total
-  if (m.kind === 'shots') return n === 1 ? 'O tăietură, pe bătaie' : `${countRo(n, 'tăietură', 'tăieturi')}, toate pe bătăi`
+  // Several clips joined into one: their seams are shot changes, moved onto beats like any other.
+  if (typeof parts === 'number' && parts > 1) {
+    return `Montaj automat din ${clips(parts)}: schimbările de cadru mutate pe bătăi`
+  }
+  if (mode === 'multishot') return 'Montaj automat: schimbările de cadru mutate pe bătăi'
+  if (m.kind === 'shots') {
+    const cuts = n === 1 ? 'o tăietură pe bătaie' : `${countRo(n, 'tăietură', 'tăieturi')} pe bătăi`
+    return `Montaj automat: ${cuts}, din cele mai vii momente ale clipului`
+  }
   if (m.kind === 'downbeats') return `${countRo(n, 'timp tare', 'timpi tari')} ai piesei în clip`
   return n === 1 ? 'O bătaie a piesei în clip' : `${countRo(n, 'bătaie', 'bătăi')} ale piesei în clip`
 }

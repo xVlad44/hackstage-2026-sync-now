@@ -10,6 +10,12 @@ The key hashes the brief normalised (`normalise_brief`), the sha1 of the clip fi
 the category the request sent (null without one); the customer kind is not part of it. `run_match` looks a request's
 key up before calling the matcher (`lookup`) and, on a hit, builds the result from the pin (`replay`).
 SYNC_NOW_PINS=off turns the lookup off. Pins are written by tools/demo_pin.py from lines of data/logs/match.jsonl.
+
+A pin for a product (a rehearsed object filmed live, so the clip's bytes differ every time) also carries
+`"product": {"category": "<category id>", "words": ["cola", "doza"]}`. When no pin matches the exact clip, the
+API's live look at the clip may still find it (`lookup_product`): the look read that category itself (source
+"model", confidence PRODUCT_CONFIDENCE or more) and one of the words is in the look's own text. The pin's songs and
+reasons are then replayed for the new clip, like an exact pin. SYNC_NOW_PRODUCT_PINS=off turns this off.
 """
 from __future__ import annotations
 
@@ -29,7 +35,11 @@ from common.paths import data_dir, to_abs
 log = logging.getLogger("sync_now.pins")
 
 PINS_ENV = "SYNC_NOW_PINS"
+PRODUCT_ENV = "SYNC_NOW_PRODUCT_PINS"
 OFF_VALUES = {"off", "0", "false", "no"}
+PRODUCT_CONFIDENCE = 0.75  # the look must be at least this sure of the category to replay a product pin
+MAX_PRODUCT_WORDS = 12
+WORD_ENDING = 4  # letters a word may have after a product word and still match it: "ceas" in "ceasul"
 MAX_CANDIDATES = 3
 # The reason on a song that fills the place of a pinned song no longer on offer (chosen now, by features).
 FILL_REASON = "Completează lista după tempo și energie."
@@ -40,6 +50,11 @@ _PUNCT_RE = re.compile(r"[^\w\s]|_")
 
 def enabled() -> bool:
     return os.environ.get(PINS_ENV, "").strip().lower() not in OFF_VALUES
+
+
+def product_enabled() -> bool:
+    """Product pins are on unless SYNC_NOW_PRODUCT_PINS (or SYNC_NOW_PINS) is off."""
+    return enabled() and os.environ.get(PRODUCT_ENV, "").strip().lower() not in OFF_VALUES
 
 
 def pins_dir() -> Path:
@@ -165,6 +180,66 @@ def lookup(brief: str | None, clip_path: str | None, category: str | None) -> di
     return pins.get(pin_key(brief, sha, category))
 
 
+# ------------------------------------------------------------------------------------------------------------ product
+
+def clean_words(raw: Any) -> list[str]:
+    """"cola, Doză" or ["cola", "Doză"] -> ["cola", "doza"]: each word as normalise_brief writes it, each once, at
+    most MAX_PRODUCT_WORDS."""
+    items = raw.split(",") if isinstance(raw, str) else (raw if isinstance(raw, list) else [])
+    out: list[str] = []
+    for item in items:
+        word = normalise_brief(item) if isinstance(item, str) else ""
+        if word and word not in out:
+            out.append(word)
+    return out[:MAX_PRODUCT_WORDS]
+
+
+def product_of(pin: dict) -> dict | None:
+    """{"category", "words"} when the pin can match by product (a category and at least one word), else None."""
+    block = pin.get("product") if isinstance(pin, dict) else None
+    if not isinstance(block, dict):
+        return None
+    category = str(block.get("category") or "").strip()
+    words = clean_words(block.get("words"))
+    return {"category": category, "words": words} if category and words else None
+
+
+def words_found(words: list[str], texts: list[str | None] | tuple) -> list[str]:
+    """The product words that occur in `texts`, compared as normalise_brief writes them (no case, no diacritics):
+    a word matches at the start of a word of the text, which may go on for up to WORD_ENDING letters ("ceas" in
+    "ceasul", "cola" in "coca-cola"). Stems that change ("doza", "dozele") need both forms listed."""
+    text = normalise_brief(" ".join(t for t in texts or () if isinstance(t, str)))
+    return [w for w in words if re.search(rf"(?<!\w){re.escape(w)}\w{{0,{WORD_ENDING}}}(?!\w)", text)]
+
+
+def has_product_pins() -> bool:
+    return product_enabled() and any(product_of(p) for p in load_all().values())
+
+
+def lookup_product(detected: dict | None, texts: list[str | None] | tuple) -> tuple[dict, list[str]] | None:
+    """(the pin, the words found) for a clip whose live look read `detected` and said `texts` (its why and its
+    summary); None when product pins are off, the detection is not the model's own, its confidence is under
+    PRODUCT_CONFIDENCE, or no pin's product has that category and one of its words in the texts. With several, the
+    one with the most words found, then the newest."""
+    if not product_enabled():
+        return None
+    det = detected if isinstance(detected, dict) else {}
+    confidence = det.get("confidence")
+    if (det.get("source") != "model" or not det.get("id") or not isinstance(confidence, (int, float))
+            or confidence < PRODUCT_CONFIDENCE):
+        return None
+    best: tuple[tuple, dict, list[str]] | None = None
+    for pin in load_all().values():
+        product = product_of(pin)
+        if not product or product["category"] != det["id"]:
+            continue
+        found = words_found(product["words"], texts)
+        rank = (len(found), pin.get("created_at") or "")
+        if found and (best is None or rank > best[0]):
+            best = (rank, pin, found)
+    return (best[1], best[2]) if best else None
+
+
 # ------------------------------------------------------------------------------------------------------------- replay
 
 def replay(pin: dict, brief: str | None, clip_path: str | None, clip_length: float | None,
@@ -218,4 +293,5 @@ def from_log_line(line: dict, label: str = "", line_no: int | None = None) -> di
         "candidates": cands[:MAX_CANDIDATES], "clip_summary": line.get("clip_summary"),
         "saw_frames": bool(line.get("saw_frames")),
         "detected_category": detected if isinstance(detected, dict) else None,
+        "category_used": line.get("category_used"),
     }

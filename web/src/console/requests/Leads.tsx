@@ -4,6 +4,8 @@
 
 import type { CatalogueSong, Sale } from "../data";
 import { DASH, fmtInt, fmtWhen, kindLabel, plural } from "../words";
+import { LeadBriefBlock } from "./Assist";
+import type { Assist } from "./Assist";
 import { ClipPlayer, clipUrl } from "./Clip";
 import { describeUse, saleCategory, songArtist, songTitle } from "./describe";
 import { Notice, Retry, StatusChip } from "./ui";
@@ -16,6 +18,7 @@ export function LeadsSection({
   retrying,
   songs,
   artist,
+  assist,
 }: {
   items: Sale[] | null;
   loading: boolean;
@@ -24,6 +27,7 @@ export function LeadsSection({
   retrying: boolean;
   songs: Map<string, CatalogueSong>;
   artist: string | null;
+  assist: Assist;
 }) {
   const n = items?.length ?? 0;
   return (
@@ -57,7 +61,7 @@ export function LeadsSection({
       {items && n > 0 && (
         <ul className="cn-cards" aria-label="Campanii pregătite pentru echipa de parteneriate">
           {items.map((s) => (
-            <LeadCard key={s.sale_id} sale={s} songs={songs} />
+            <LeadCard key={s.sale_id} sale={s} songs={songs} assist={assist} />
           ))}
         </ul>
       )}
@@ -65,7 +69,7 @@ export function LeadsSection({
   );
 }
 
-function LeadCard({ sale, songs }: { sale: Sale; songs: Map<string, CatalogueSong> }) {
+function LeadCard({ sale, songs, assist }: { sale: Sale; songs: Map<string, CatalogueSong>; assist: Assist }) {
   const brand = sale.customer_name ?? DASH;
   const title = songTitle(sale, songs);
   const credit = songArtist(sale, songs);
@@ -126,6 +130,8 @@ function LeadCard({ sale, songs }: { sale: Sale; songs: Map<string, CatalogueSon
             </dd>
           </div>
         </dl>
+
+        <LeadBriefBlock sale={sale} brand={brand} assist={assist} />
       </div>
     </li>
   );

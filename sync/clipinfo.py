@@ -6,10 +6,14 @@ per-frame motion curve the renderer uses to find the liveliest parts of a one-ta
 Frames are decoded once by ffmpeg (rotation honoured, resampled to a 30 fps grid, downscaled to 64 px wide) and
 piped to numpy. Shot changes come from our own frame-difference detector: a cut needs both a jump in the colour
 histogram and a pixel difference far above the local level, which keeps pans and handheld shake from counting.
+
+A clip made by `sync.join` has a sidecar `<clip>.parts.json` with its part boundaries. They are added as certain
+cuts (two similar-looking parts can join without a visible jump), when the sidecar's size matches the clip's.
 """
 from __future__ import annotations
 
 import copy
+import json
 import os
 import subprocess
 import threading
@@ -102,11 +106,43 @@ def _detect_cuts(frames: np.ndarray) -> tuple[list[int], np.ndarray]:
     return cuts, pix
 
 
+def parts_sidecar(clip_path: str | os.PathLike) -> Path:
+    """Where `sync.join` writes the part boundaries of a joined clip: `<clip>.parts.json` beside it."""
+    p = Path(clip_path)
+    return p.with_name(p.name + ".parts.json")
+
+
+def _forced_cuts(path: Path, size: int, n: int) -> list[int]:
+    """Frame indices of the joins recorded in the clip's sidecar, if it belongs to this very file."""
+    side = parts_sidecar(path)
+    try:
+        data = json.loads(side.read_text())
+        if int(data.get("size") or -1) != size:
+            return []  # left over from another file at this path
+        starts = [float(p["start"]) for p in data.get("parts") or []][1:]
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
+    return sorted({f for f in (int(round(s * GRID_FPS)) for s in starts) if 0 < f < n})
+
+
+def _merge_cuts(detected: list[int], forced: list[int]) -> list[int]:
+    """Forced cuts always count; a detected cut closer than MIN_SHOT to one of them is the same change."""
+    if not forced:
+        return detected
+    min_gap = int(round(MIN_SHOT * GRID_FPS))
+    keep = [c for c in detected if all(abs(c - f) >= min_gap for f in forced)]
+    return sorted(set(keep) | set(forced))
+
+
 def analyze(clip_path: str | os.PathLike) -> dict:
     """describe() plus internals: {"describe": {...}, "motion_curve": np.ndarray (per 1/30 s), "probe": {...}}."""
     path = resolve(clip_path)
     st = path.stat()
-    key = (str(path.resolve()), st.st_mtime_ns, st.st_size)
+    try:
+        side_mtime = parts_sidecar(path).stat().st_mtime_ns
+    except OSError:
+        side_mtime = 0
+    key = (str(path.resolve()), st.st_mtime_ns, st.st_size, side_mtime)
     with _cache_lock:
         hit = _cache.get(key)
         key_lock = _key_locks.setdefault(key, threading.Lock())
@@ -125,6 +161,7 @@ def _analyze(path: Path, key: tuple) -> dict:
     frames = _read_frames(path, info)
     n = frames.shape[0]
     cuts, pix = _detect_cuts(frames)
+    cuts = _merge_cuts(cuts, _forced_cuts(path, key[2], n))
 
     duration = info["duration"] or (n / GRID_FPS)
     bounds = [0.0] + [c / GRID_FPS for c in cuts] + [duration]

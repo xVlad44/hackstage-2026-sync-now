@@ -1087,6 +1087,112 @@ def wanted_for(brief: str | None, info: dict | None, cue_text: str | None, nudge
     return want
 
 
+# ------------------------------------------------------------------------------------- a song the customer chose
+
+MAX_CHOSEN = 3
+# The sections as the phone's cards name them (web/src/customer/results/read.ts), with the article.
+SECTION_ARTICLED = {"intro": "introul", "verse": "strofa", "chorus": "refrenul", "bridge": "puntea",
+                    "outro": "finalul"}
+CHOSEN_REASON = "Aleasă de tine. Am tăiat {where} ({span}), cea mai potrivită parte pentru un clip de {length} s."
+NOT_OFFERED_RIGHTS = "Drepturile piesei sunt de verificat"
+NOT_OFFERED_GONE = "Piesa nu e în catalog"
+NOT_OFFERED_UNREADY = "Piesa nu e încă pregătită pentru montaj"
+NOT_OFFERED_KIDS = "Piesa nu e potrivită pentru reclame pentru copii"
+
+
+def clean_song_ids(raw: list | tuple | None) -> list[str]:
+    """The songs the customer chose: strings (or numbers), trimmed, each once, in their order, at most MAX_CHOSEN."""
+    out: list[str] = []
+    for item in raw or []:
+        sid = str(item).strip() if isinstance(item, (str, int)) and not isinstance(item, bool) else ""
+        if sid and sid not in out:
+            out.append(sid)
+    return out[:MAX_CHOSEN]
+
+
+def catalogue_entries() -> dict[str, dict]:
+    """Every catalogue entry by song id, whatever its rights; {} when catalogue.json cannot be read."""
+    try:
+        catalogue = _read_json(data_dir() / "catalogue.json")
+    except (OSError, ValueError):
+        return {}
+    songs = catalogue.get("songs") if isinstance(catalogue, dict) else None
+    return {str(e["song_id"]): e for e in songs or [] if isinstance(e, dict) and e.get("song_id")}
+
+
+def cut_sections(analysis: dict, start: float, end: float) -> list[str]:
+    """The section labels the cut runs through, in order (sections, else phrases), each once in a row, at most
+    three; a stretch of under half a second is not counted."""
+    spans = [(s.get("label"), s.get("start"), s.get("end")) for s in analysis.get("sections") or []]
+    if not spans:
+        spans = [(p.get("section"), p.get("start"), p.get("end")) for p in analysis.get("phrases") or []]
+    labels: list[str] = []
+    for label, s0, s1 in sorted(spans, key=lambda x: float(x[1] or 0.0)):
+        try:
+            overlap = min(end, float(s1)) - max(start, float(s0))
+        except (TypeError, ValueError):
+            continue
+        name = str(label or "unknown")
+        if overlap >= 0.5 and (not labels or labels[-1] != name):
+            labels.append(name)
+    return labels[:3]
+
+
+def chosen_reason(analysis: dict, cut: dict, target: float) -> str:
+    """What the engine did with a song the customer chose, from measured facts only."""
+    start, end = float(cut.get("start") or 0.0), float(cut.get("end") or 0.0)
+    words = [SECTION_ARTICLED.get(lab, "un fragment") for lab in cut_sections(analysis, start, end)]
+    where = ", apoi ".join(dict.fromkeys(words)) or "un fragment"
+    return CHOSEN_REASON.format(where=where, span=span_text(start, end), length=_num(target))
+
+
+def _catalogue_title(sid: str, entry: dict | None) -> str | None:
+    """A catalogue song's title (its entry's, else its analysis.json's); None for an id not in the catalogue (no
+    file is read for it)."""
+    if entry is None:
+        return None
+    title = entry.get("title")
+    if not title:
+        try:
+            title = _read_json(data_dir() / "songs" / sid / "analysis.json").get("title")
+        except (OSError, ValueError, AttributeError):
+            title = None
+    return str(title) if title else None
+
+
+def chosen_candidates(song_ids: list[str], songs: list[tuple[dict, dict]], want: dict, info: dict | None,
+                      target: float, category: str | None = None) -> tuple[list[dict], list[dict]]:
+    """(candidates, not_offered) for the songs the customer chose, in their order. `songs` are the clear songs
+    with an analysis (load_clear_songs). Each one on offer gets its best passage for `target` from the cutter
+    (cut_for, chorus first, whole bars, as a picked song does), "score" None, reason_main CHOSEN_REASON and the
+    measured tempo line in reasons_more. Any other comes back in not_offered as {"song_id", "title", "reason"}:
+    rights to check, taken out of the catalogue or unknown, not analysed yet, or a song the notes flag while the
+    category is kids (never offered there, chosen or not). No model is asked."""
+    by_id = {a["song_id"]: a for _, a in songs}
+    entries = catalogue_entries()
+    candidates: list[dict] = []
+    not_offered: list[dict] = []
+    for sid in song_ids:
+        a = by_id.get(sid)
+        entry = entries.get(sid)
+        if a is not None and not (song_flags(a) and category in FLAG_EXCLUDED_CATEGORIES):
+            cut = cut_for(a, target)
+            candidates.append(with_reason_fields({"song_id": sid, "score": None,
+                                                  "reasons": [chosen_reason(a, cut, target),
+                                                              tempo_reason(a, want, info)], "cut": cut}))
+            continue
+        if a is not None:
+            reason, title = NOT_OFFERED_KIDS, a.get("title")
+        elif entry is None or entry.get("rights") == "excluded":
+            reason, title = NOT_OFFERED_GONE, _catalogue_title(sid, entry)
+        elif entry.get("rights") != "clear":
+            reason, title = NOT_OFFERED_RIGHTS, _catalogue_title(sid, entry)
+        else:  # clear, but no readable analysis yet
+            reason, title = NOT_OFFERED_UNREADY, _catalogue_title(sid, entry)
+        not_offered.append({"song_id": sid, "title": title or None, "reason": reason})
+    return candidates, not_offered
+
+
 def more_available(shown: list[str] | tuple = (), category: str | None = None,
                    exclude: list[str] | tuple | set = (), songs: list[tuple[dict, dict]] | None = None) -> bool:
     """True when at least one song on offer for `category` is neither shown nor excluded: clear rights, an
@@ -1134,10 +1240,21 @@ def _with_id(first: dict | None, second: dict) -> dict:
 def match(brief: str | None = None, clip_path: str | None = None, customer_kind: str = "agency",
           clip_length: float | None = None, category: str | None = None, model_pick: bool = True,
           recent: list[str] | None = None, categories: list[dict] | None = None,
-          category_confirmed: bool = False, exclude: list[str] | None = None, nudge: str | None = None) -> dict:
+          category_confirmed: bool = False, exclude: list[str] | None = None, nudge: str | None = None,
+          song_ids: list[str] | None = None, look_hook: Any = None) -> dict:
     """The Match result (CONTRACTS.md shape 4): up to three clear songs, best first, each with a CutSpec, plus
     "detected_category", "category_used", "category_conflict", "category_confirm" and "more_available" (a song
     on offer for the category used would remain after this answer).
+
+    Songs the customer chose: `song_ids` (one to three catalogue ids, clean_song_ids) are the candidates, in that
+    order, with no model and no ranking (chosen_candidates); `exclude` and `nudge` are ignored, the clip's
+    measurements are reused when kept, and the answer adds "not_offered" (the chosen songs that cannot be offered,
+    each with a Romanian reason). The category rules are the same as for any answer.
+
+    `look_hook(detected, texts)`: called once after a successful look that read a category, with that detection
+    (source "model") and the look's own words [its "why", the clip summary]. When it returns something other than
+    None the pick is not made: the answer is {"candidates": [], "look_hit": <what it returned>,
+    "detected_category": <the detection>, "look": {...}} (the API replays a pin saved for the same product).
 
     Other songs: `exclude` lists songs the customer already turned down; they are never offered, never picked and
     never returned (the model is told their titles). `nudge` is the customer's few words about what they want
@@ -1168,6 +1285,9 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
     """
     recent = [str(r) for r in recent or [] if r]
     brief = (brief or "").strip() or None
+    chosen = clean_song_ids(song_ids)
+    if chosen:  # the customer's own songs: nothing is turned down, nothing to nudge
+        exclude, nudge = None, None
     excluded = {str(x).strip() for x in exclude or [] if str(x or "").strip()}
     nudge = " ".join(str(nudge or "").split())[:MAX_NUDGE] or None
     fresh = bool(excluded or nudge)  # a request for other songs
@@ -1198,13 +1318,17 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
         clip_abs = to_abs(clip_path)
         if not clip_abs.exists():
             raise FileNotFoundError(f"clip not found: {clip_path}")
-        info = clip_info(clip_abs, reuse=fresh)
+        info = clip_info(clip_abs, reuse=fresh or bool(chosen))
 
     rule_category = req_id or by_words["id"]
     want = wanted_for(brief, info, category_cue_text(rule_category, req_text, labels), nudge)
     all_songs = load_clear_songs()
     restricted = restricted_categories([e for e, _ in all_songs]) if all_songs else None
     songs = [(e, a) for e, a in all_songs if a["song_id"] not in excluded]
+    if chosen:
+        target = target_length(clip_length, info)
+        candidates, not_offered = chosen_candidates(chosen, all_songs, want, info, target, rule_category)
+        return finish({"candidates": candidates, "not_offered": not_offered}, by_words)
     declined = [str(a.get("title") or a["song_id"]) for _, a in all_songs if a["song_id"] in excluded]
     if not songs:
         return finish({"candidates": []}, by_words)
@@ -1235,6 +1359,13 @@ def match(brief: str | None = None, clip_path: str | None = None, customer_kind:
                  if look_ok and isinstance(seen.get("category"), dict) else None)
     if look_ok:
         hint_texts += [seen.get("product"), (from_look or {}).get("why"), seen.get("clip_summary")]
+    if look_hook is not None and from_look and from_look.get("id"):
+        hit = look_hook(dict(from_look), [from_look.get("why"), seen.get("clip_summary")])
+        if hit is not None:
+            return {"candidates": [], "look_hit": hit, "detected_category": from_look,
+                    "look": {"status": "ok", "model": seen.get("model"), "clip_summary": seen.get("clip_summary"),
+                             "elapsed_s": round(float(seen.get("elapsed_s") or 0.0), 2),
+                             "reused": bool(seen.get("reused"))}}
     # 2. The category to pick for. The clip beats the form: a category sent may have been chosen before filming;
     #    when the look reads another one with confidence CONFLICT_CONFIDENCE or more, the songs are for that one.
     #    Unless the customer confirmed the category sent (a correction on the results screen): then it stays.
@@ -1338,7 +1469,7 @@ def candidates_from_picks(picks: list[dict], brief: str | None = None, clip_path
         clip_abs = to_abs(clip_path)
         if not clip_abs.exists():
             raise FileNotFoundError(f"clip not found: {clip_path}")
-        info = clip_info(clip_abs)
+        info = clip_info(clip_abs, reuse=True)  # the same bytes measured earlier measure the same
     # The same wanted tempo, energy and moods as match() computes for this request.
     want = wanted_for(brief, info, category_cue_text(req_id or by_words["id"], req_text, labels))
     songs = load_clear_songs()

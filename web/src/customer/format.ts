@@ -36,6 +36,14 @@ export function percent(part: number, total: number): string {
   return `${int.format(Math.min(100, Math.floor((part / total) * 100)))}%`
 }
 
+/** "primele 15 secunde", "primele 60 de secunde". */
+export function firstSeconds(n: number): string {
+  const s = Math.round(n)
+  if (s === 1) return 'prima secundă'
+  const tail = s % 100
+  return s >= 20 && (tail === 0 || tail >= 20) ? `primele ${s} de secunde` : `primele ${s} secunde`
+}
+
 /** 1 clip, 2 clipuri, 20 de clipuri. */
 export function clips(n: number): string {
   if (n === 1) return '1 clip'

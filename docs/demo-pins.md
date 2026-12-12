@@ -47,6 +47,30 @@ Other commands:
 Run `check` before going on stage. Pins live in `data/pins/<key>.json` (never committed). The tool uses
 `$SYNC_NOW_DATA` when set, like the server.
 
+## A pin for a product filmed live
+
+On stage the object is filmed again, so the clip's bytes never match a pin. A pin may also carry the product:
+`"product": {"category": "soft_drinks", "words": ["cola", "doza"]}`. When a request has a clip, no exact pin and
+none of `exclude_song_ids`, `nudge` or `song_ids`, the live look at the clip runs as usual; if it reads the pin's
+category itself (source "model", confidence 0.75 or more) and its own words (the `why` and the clip summary, without
+case or diacritics) contain one of the pin's words, the pin's songs and reasons are replayed for this clip: no pick
+call, the cut and the montages are made now. A word matches at the start of a word, with up to four more letters
+("ceas" in "ceasul"); Romanian changes some stems, so list the forms the look says ("doza,doze"). With the model off, on its time limit or on a less sure look there is no product match and the
+live pick answers. The answer says `"pinned": true`, `"pin_kind": "product"` (`"clip"` for an exact pin, null for a
+live pick), and the detected category is the live one. `SYNC_NOW_PRODUCT_PINS=off` turns product matching off.
+
+    .venv/bin/python tools/demo_pin.py pin 42 --label "Doza de cola" --product "cola,doza"   # the run's category
+    .venv/bin/python tools/demo_pin.py product "Doza de cola" --words "cola,doza,suc"      # add or change
+    .venv/bin/python tools/demo_pin.py product "Doza de cola" --clear                      # remove it
+
+`list` and `check` show which pins match by product and with which words. Rehearse with the same object and light
+as on stage and read `clip_summary` in the log line: the words should be ones the look actually says.
+
+A product pin is a saved rehearsal run, and every screen must say so: `pinned_label` and `picked_by_label` read
+"Piese alese de Claude la repetiție, pentru același produs. Tăierea și montajul se fac acum." (a run pinned from
+the audio-measurement ranking: "Piese alese la repetiție, după măsurători audio, pentru același produs. Tăierea și
+montajul se fac acum.").
+
 ## Switching pins off
 
 Start the server with `SYNC_NOW_PINS=off` and every request goes through the live pick. Pins stay on disk.

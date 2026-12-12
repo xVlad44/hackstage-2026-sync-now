@@ -10,7 +10,12 @@ How the picture is made (one ffmpeg run):
               timeline (a piecewise-linear map, exact integer ticks), `fps=30:round=down` fills the grid
   framing     a centre crop that fills 1080x1920; one-take edits alternate full and ~115% punch-in framings
               (two crops of the same stream, overlaid for the punched pieces)
+  end card    optional (`job["end_card"]`): over the last 1.0 to 3.0 s the picture is dimmed to about a third and
+              the brand and the song's credit stand on it; a PNG drawn by Pillow, laid on with `overlay`, alpha
+              faded in. The length and the music do not change. The result says `"end_card": true | false`.
   encode      h264_videotoolbox (libx264 veryfast as fallback), yuv420p, AAC 160 kb/s, +faststart
+
+sync/join.py uses the same normalise helpers and encoders to join several clips into one source clip.
 
 The edit decision list:
   three or more shots  keep their order, move each shot change onto a beat (downbeats preferred) by trimming
@@ -299,17 +304,22 @@ def _nested_if(cases: list[tuple[str, str]], default: str) -> str:
     return expr
 
 
-def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: int, hdr_mode: str) -> str:
-    """The filter chain from [0:v] to [vout]."""
-    rot = info["rotation"]
-    W, H = info["width"], info["height"]
-    # pre-scale so the punched framing is about native output resolution; never upscale here
-    cover = max(out_w / W, out_h / H)
-    s = min(1.0, cover * PUNCH)
-    sw, sh = _even(W * s), _even(H * s)
-    # sizes in the raw (unrotated) orientation, for the scaler that runs before the transpose
-    rw, rh = (sh, sw) if rot in (90, 270) else (sw, sh)
+def _hdr_modes(hdr: bool) -> list[str]:
+    """The HDR paths to try in order: on the GPU first, then in software; SDR needs none."""
+    return ["vt", "sw"] if hdr else ["none"]
 
+
+def _hw_input_args(hdr_mode: str) -> list[str]:
+    """Decoder options for one input; "vt" keeps the frames on the GPU for scale_vt."""
+    if hdr_mode == "vt":
+        return ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
+    return ["-hwaccel", "videotoolbox"]
+
+
+def _normalise_steps(info: dict, rw: int, rh: int, hdr_mode: str) -> list[str]:
+    """Filter steps that scale a source to rw x rh (raw, unrotated orientation), bring HDR to SDR bt709 and then
+    turn it upright by hand. The input must be opened with -noautorotate and `_hw_input_args(hdr_mode)`."""
+    rot = info["rotation"]
     chain = []
     if hdr_mode == "vt":
         chain.append(f"scale_vt=w={rw}:h={rh}:color_matrix=bt709:color_primaries=bt709:color_transfer=bt709")
@@ -329,6 +339,21 @@ def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: 
         chain.append("transpose=cclock")
     elif rot == 180:
         chain.append("hflip,vflip")
+    return chain
+
+
+def _video_graph(pieces: list[dict], info: dict, out_w: int, out_h: int, n_out: int, hdr_mode: str) -> str:
+    """The filter chain from [0:v] to [vout]."""
+    rot = info["rotation"]
+    W, H = info["width"], info["height"]
+    # pre-scale so the punched framing is about native output resolution; never upscale here
+    cover = max(out_w / W, out_h / H)
+    s = min(1.0, cover * PUNCH)
+    sw, sh = _even(W * s), _even(H * s)
+    # sizes in the raw (unrotated) orientation, for the scaler that runs before the transpose
+    rw, rh = (sh, sw) if rot in (90, 270) else (sw, sh)
+
+    chain = _normalise_steps(info, rw, rh, hdr_mode)
     chain.append("setpts=PTS-STARTPTS")
     chain.append(f"fps={FPS}")
     sel = "+".join(f"between(n,{p['src0']},{p['src1'] - 1})" for p in pieces)
@@ -424,11 +449,196 @@ def _audio_input(cut: dict, length: float) -> tuple[list[str], str, str | None]:
     return args, ",".join(af), note
 
 
-def _encoders() -> list[list[str]]:
+def _encoders(intermediate: bool = False) -> list[list[str]]:
+    """h264_videotoolbox first, libx264 as the fallback. `intermediate` (a joined source that is rendered again)
+    spends more bits so the second encode starts from a clean picture."""
+    if intermediate:
+        vt = ["-c:v", "h264_videotoolbox", "-b:v", "14M", "-maxrate", "20M", "-bufsize", "28M",
+              "-profile:v", "high", "-allow_sw", "1"]
+        x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-profile:v", "high"]
+        return [vt, x264]
     vt = ["-c:v", "h264_videotoolbox", "-b:v", "6M", "-maxrate", "9M", "-bufsize", "12M",
           "-profile:v", "high", "-allow_sw", "1"]
     x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-profile:v", "high"]
     return [vt, x264]
+
+
+# ---------------------------------------------------------------------------------------------- end card
+# The card lies over the last seconds of the montage: the picture dimmed to about a third, the brand large and the
+# song's credit smaller, white, centred. ffmpeg here has no drawtext, so Pillow draws a transparent PNG at the output
+# size and `overlay` lays it on, its alpha faded in. Nothing is appended: the length and the music stay as they are.
+CARD_SECONDS, CARD_MIN, CARD_MAX = 1.6, 1.0, 3.0
+CARD_DIM_ALPHA = 170  # black at 170/255 over the picture keeps a third of its brightness
+CARD_FADE_FRAMES = 8
+RO_GLYPHS = "ăâîșțĂÂÎȘȚ"
+_FONT_DIRS_LINUX = ["/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/dejavu", "/usr/share/fonts/TTF"]
+CARD_FONTS: list[tuple[str, str]] = [  # (brand, credit); the first that exists and draws Romanian wins
+    ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf"),
+    ("/Library/Fonts/Arial Bold.ttf", "/Library/Fonts/Arial.ttf"),
+    ("/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/SFNS.ttf"),
+    *[(f"{d}/DejaVuSans-Bold.ttf", f"{d}/DejaVuSans.ttf") for d in _FONT_DIRS_LINUX],
+    ("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+    ("/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+     "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"),
+    ("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
+    ("/usr/share/fonts/noto/NotoSans-Bold.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf"),
+]
+
+
+def _card_request(job: dict) -> tuple[list[str], float] | None:
+    """The job's end card as (one or two lines, seconds clamped to 1.0..3.0), or None when it asks for none."""
+    spec = job.get("end_card")
+    if not isinstance(spec, dict):
+        return None
+    raw = spec.get("lines")
+    if isinstance(raw, str):
+        raw = [raw]
+    lines = [" ".join(str(x).split()) for x in (raw or []) if x is not None]
+    lines = [x for x in lines if x][:2]
+    try:
+        seconds = float(spec.get("seconds") if spec.get("seconds") is not None else CARD_SECONDS)
+    except (TypeError, ValueError):
+        seconds = CARD_SECONDS
+    if not math.isfinite(seconds):
+        seconds = CARD_SECONDS
+    return lines, min(CARD_MAX, max(CARD_MIN, seconds))
+
+
+def _glyphs_ok(font, text: str) -> bool:
+    """Every visible character of `text` is drawn by the font itself: measured against its missing-glyph box."""
+    missing = font.getmask("\U0010FFFD")
+    missing_key = (missing.size, bytes(missing))
+    for ch in sorted(set(text)):
+        if ch.isspace():
+            continue
+        m = font.getmask(ch)
+        if m.size[0] * m.size[1] == 0 or (m.size, bytes(m)) == missing_key or not any(bytes(m)):
+            return False
+    # the comma below of ș and ț: the glyph must reach below the plain letter's baseline
+    if "ș" in text and font.getbbox("ș")[3] <= font.getbbox("s")[3]:
+        return False
+    return True
+
+
+def card_fonts(lines: list[str] | None = None) -> tuple[str, str] | None:
+    """(brand font, credit font) paths: $SYNC_NOW_CARD_FONT when it is usable, else the first system font that
+    draws Romanian diacritics (and every character of `lines`). None when there is none."""
+    try:
+        from PIL import ImageFont
+    except ImportError:
+        return None
+    need = RO_GLYPHS + "".join(lines or [])
+    env = os.environ.get("SYNC_NOW_CARD_FONT")
+    cands = ([(env, env)] if env else []) + CARD_FONTS
+    for bold, regular in cands:
+        if not Path(bold).is_file():
+            continue
+        if not Path(regular).is_file():
+            regular = bold
+        try:
+            if all(_glyphs_ok(ImageFont.truetype(p, 48), need) for p in {bold, regular}):
+                return bold, regular
+        except OSError:
+            continue
+    return None
+
+
+def _wrap(text: str, font, max_w: float) -> tuple[list[str], bool]:
+    """Greedy word wrap; a word wider than the row is broken by characters (second value True)."""
+    rows: list[str] = []
+    cur = ""
+    broke = False
+    for word in text.split():
+        trial = f"{cur} {word}" if cur else word
+        if font.getlength(trial) <= max_w:
+            cur = trial
+            continue
+        if cur:
+            rows.append(cur)
+            cur = ""
+        while font.getlength(word) > max_w and len(word) > 1:
+            k = len(word) - 1
+            while k > 1 and font.getlength(word[:k]) > max_w:
+                k -= 1
+            rows.append(word[:k])
+            word = word[k:]
+            broke = True
+        cur = word
+    if cur:
+        rows.append(cur)
+    if len(rows) == 2 and not broke:  # balance two rows: the split that makes the wider row narrowest
+        words = text.split()
+        best = None
+        for i in range(1, len(words)):
+            a, b = " ".join(words[:i]), " ".join(words[i:])
+            wa, wb = font.getlength(a), font.getlength(b)
+            if max(wa, wb) <= max_w and (best is None or max(wa, wb) < best[0]):
+                best = (max(wa, wb), [a, b])
+        if best:
+            rows = best[1]
+    return rows, broke
+
+
+def _fit_line(text: str, path: str, size: int, min_size: int, max_w: float):
+    """The largest font size from `size` down that sets `text` in at most two rows without breaking a word."""
+    from PIL import ImageFont
+
+    s = size
+    while True:
+        font = ImageFont.truetype(path, s)
+        rows, broke = _wrap(text, font, max_w)
+        if (len(rows) <= 2 and not broke) or s <= min_size:
+            return font, rows
+        s = max(min_size, int(s * 0.92))
+
+
+def draw_end_card(lines: list[str], width: int, height: int, fonts: tuple[str, str] | None = None):
+    """The card as an RGBA Pillow image at the output size: black at CARD_DIM_ALPHA over the whole frame, the first
+    line large (the brand), the second smaller (the credit), white, centred, wrapped inside the side margins.
+    None when no usable font exists."""
+    from PIL import Image, ImageDraw
+
+    fonts = fonts or card_fonts(lines)
+    if fonts is None:
+        return None
+    unit = min(width, height)
+    margin = int(round(width * 0.09))
+    max_w = width - 2 * margin
+    specs = [(fonts[0], int(unit * 0.085), int(unit * 0.05))]  # brand
+    if len(lines) > 1:
+        specs.append((fonts[1], int(unit * 0.040), int(unit * 0.028)))  # credit
+    blocks = []
+    for text, (path, size, min_size) in zip(lines, specs):
+        font, rows = _fit_line(text, path, size, min_size, max_w)
+        asc, desc = font.getmetrics()
+        blocks.append((font, rows, int(round((asc + desc) * 1.08))))
+    gap = int(unit * 0.045) if len(blocks) > 1 else 0
+    total = sum(len(rows) * lh for _, rows, lh in blocks) + gap
+    y = int(round(height * 0.48 - total / 2))
+    text_layer = Image.new("RGBA", (width, height), (255, 255, 255, 0))
+    draw = ImageDraw.Draw(text_layer)
+    for k, (font, rows, lh) in enumerate(blocks):
+        for row in rows:
+            draw.text((width / 2, y), row, font=font, fill=(255, 255, 255, 255), anchor="ma")
+            y += lh
+        if k == 0:
+            y += gap
+    card = Image.new("RGBA", (width, height), (0, 0, 0, CARD_DIM_ALPHA))
+    return Image.alpha_composite(card, text_layer)
+
+
+def _card_graph(graph: str, card_input: int, n_out: int, n_card: int) -> str:
+    """Lay the card (input `card_input`, a looped PNG) over the last `n_card` frames of [vout]."""
+    assert graph.endswith("[vout]")
+    k0 = n_out - n_card
+    fade = min(CARD_FADE_FRAMES, max(1, n_card - 1))
+    return (
+        f"{graph[:-len('[vout]')]}[vbase];"
+        f"[{card_input}:v]format=rgba,trim=end_frame={n_card},fade=t=in:s=0:n={fade}:alpha=1,"
+        f"settb=1/{FPS},setpts=N+{k0}[card];"
+        f"[vbase][card]overlay=0:0:eof_action=pass,format=yuv420p[vout]"
+    )
 
 
 # ------------------------------------------------------------------------------------------------ render
@@ -437,8 +647,9 @@ def render(job: dict) -> dict:
     t0 = time.perf_counter()
     job_id = str(job.get("job_id") or f"r_{uuid.uuid4().hex[:8]}")
     result = {"job_id": job_id, "status": "failed", "video_path": None, "duration": None, "shots": [],
-              "elapsed_s": None, "error": None}
+              "elapsed_s": None, "error": None, "end_card": False}
     tmp = None
+    card_png = None
     try:
         cut = job["cut"]
         output = job.get("output") or {}
@@ -470,39 +681,71 @@ def render(job: dict) -> dict:
         tmp = out_abs.with_name(f".{out_abs.stem}.{uuid.uuid4().hex}.tmp.mp4")
 
         a_args, a_filter, a_note = _audio_input(cut, length)
-        hdr_modes = ["vt", "sw"] if info["hdr"] else ["none"]
+
+        # the end card, when the job asks for one: drawn now, laid on in the same ffmpeg run
+        card_note = None
+        n_card = 0
+        card_req = _card_request(job)
+        if card_req is not None:
+            card_lines, card_secs = card_req
+            img = None
+            if not card_lines:
+                card_note = "end card skipped: no lines"
+            else:
+                try:
+                    img = draw_end_card(card_lines, out_w, out_h)
+                    if img is None:
+                        card_note = ("end card skipped: no font with Romanian diacritics found "
+                                     "(set SYNC_NOW_CARD_FONT)")
+                except Exception as exc:  # noqa: BLE001 - a card problem never fails the render
+                    card_note = f"end card skipped: {type(exc).__name__}: {exc}"
+            if img is not None:
+                card_png = out_abs.with_name(f".{out_abs.stem}.{uuid.uuid4().hex}.card.png")
+                img.save(card_png, compress_level=1)
+                n_card = min(n_out, int(round(card_secs * FPS)))
+
         last_err = ""
         done = False
-        for hdr_mode in hdr_modes:
-            graph = _video_graph(pieces, info, out_w, out_h, n_out, hdr_mode)
-            graph += f";[1:a]{a_filter}[aout]"
-            if hdr_mode == "vt":
-                v_in = ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
-            else:
-                v_in = ["-hwaccel", "videotoolbox"]
-            for enc in _encoders():
-                cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-                       "-noautorotate", *v_in, "-i", str(clip), *a_args,
-                       "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]",
-                       *enc, "-pix_fmt", "yuv420p", "-r", str(FPS),
-                       "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-                       "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
-                       "-t", f"{n_out / FPS:.6f}", "-movflags", "+faststart", str(tmp)]
-                proc = subprocess.run(cmd, capture_output=True, text=True)
-                if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
-                    done = True
-                    result["pipeline"] = f"{hdr_mode}/{enc[1]}"
+        used_card = False
+        for with_card in ([True, False] if card_png else [False]):
+            for hdr_mode in _hdr_modes(info["hdr"]):
+                graph = _video_graph(pieces, info, out_w, out_h, n_out, hdr_mode)
+                c_args: list[str] = []
+                if with_card:
+                    graph = _card_graph(graph, 2, n_out, n_card)
+                    c_args = ["-loop", "1", "-framerate", str(FPS), "-t", f"{(n_card + 3) / FPS:.6f}",
+                              "-i", str(card_png)]
+                graph += f";[1:a]{a_filter}[aout]"
+                v_in = _hw_input_args(hdr_mode)
+                for enc in _encoders():
+                    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                           "-noautorotate", *v_in, "-i", str(clip), *a_args, *c_args,
+                           "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]",
+                           *enc, "-pix_fmt", "yuv420p", "-r", str(FPS),
+                           "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+                           "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+                           "-t", f"{n_out / FPS:.6f}", "-movflags", "+faststart", str(tmp)]
+                    proc = subprocess.run(cmd, capture_output=True, text=True)
+                    if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+                        done = True
+                        used_card = with_card
+                        result["pipeline"] = f"{hdr_mode}/{enc[1]}"
+                        break
+                    last_err = (proc.stderr or "").strip()[-600:]
+                if done:
                     break
-                last_err = (proc.stderr or "").strip()[-600:]
             if done:
                 break
+            if with_card:
+                card_note = f"end card skipped: ffmpeg could not lay it on ({last_err[-200:]})"
         if not done:
             raise RuntimeError(f"ffmpeg failed: {last_err}")
         os.replace(tmp, out_abs)
         tmp = None
+        result["end_card"] = used_card
 
         dur = _probe_duration(out_abs)
-        notes = [x for x in (note, a_note, result.get("note")) if x]
+        notes = [x for x in (note, a_note, result.get("note"), card_note) if x]
         result.update({
             "status": "done",
             "video_path": to_rel(out_abs),
@@ -517,11 +760,12 @@ def render(job: dict) -> dict:
         result["status"] = "failed"
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:
-        if tmp is not None and tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+        for leftover in (tmp, card_png):
+            if leftover is not None and leftover.exists():
+                try:
+                    leftover.unlink()
+                except OSError:
+                    pass
         result["elapsed_s"] = round(time.perf_counter() - t0, 3)
     return result
 

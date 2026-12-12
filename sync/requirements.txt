@@ -1,2 +1,3 @@
 # sync/ uses only packages already in the shared .venv, plus ffmpeg/ffprobe 8.x on PATH
 numpy
+pillow

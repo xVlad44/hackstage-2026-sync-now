@@ -1381,3 +1381,26 @@ def test_more_available_counts_only_songs_on_offer_for_the_category(made_up, no_
     others = [s[0] for s in MADE_UP if s[0] not in ("zeu", "ras")]
     assert m.more_available(["ras"], "kids", others) is False  # only zeu is left, and it is never for kids
     assert m.more_available(["ras"], "coffee", others) is True
+
+
+# ------------------------------------------------------------------------------------- a song the customer chose
+
+SECTIONED = {"song_id": "x", "sections": [{"label": "verse", "start": 80.0, "end": 104.0},
+                                          {"label": "chorus", "start": 104.0, "end": 130.0},
+                                          {"label": "bridge", "start": 130.0, "end": 140.0}]}
+
+
+def test_the_chosen_reason_names_the_section_and_the_times():
+    assert m.chosen_reason(SECTIONED, {"start": 104.2, "end": 113.4}, 9.6) == (
+        "Aleasă de tine. Am tăiat refrenul (1:44–1:53), cea mai potrivită parte pentru un clip de 9,6 s.")
+    assert m.chosen_reason(SECTIONED, {"start": 96.0, "end": 126.0}, 30.0) == (
+        "Aleasă de tine. Am tăiat strofa, apoi refrenul (1:36–2:06), cea mai potrivită parte pentru un clip de "
+        "30 s.")
+    phrases_only = {"song_id": "y", "sections": [], "phrases": [{"section": "intro", "start": 0.0, "end": 8.0}]}
+    assert "Am tăiat introul (0:00–0:08)" in m.chosen_reason(phrases_only, {"start": 0.0, "end": 8.0}, 8.0)
+    assert "Am tăiat un fragment (" in m.chosen_reason({"song_id": "z"}, {"start": 1.0, "end": 9.0}, 8.0)
+
+
+def test_clean_song_ids_keeps_order_and_caps_at_three():
+    assert m.clean_song_ids([" a ", "a", "b", True, None, 7, "c", "d"]) == ["a", "b", "7"]
+    assert m.clean_song_ids(None) == [] and m.clean_song_ids(["  "]) == []

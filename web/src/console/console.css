@@ -675,8 +675,9 @@
     grid-template-areas:
       "head decide"
       "facts decide"
-      "why decide";
-    grid-template-rows: auto auto 1fr;
+      "why decide"
+      "screen decide";
+    grid-template-rows: auto auto auto 1fr;
     gap: 12px 32px;
   }
   .cn-card__head {
@@ -687,6 +688,10 @@
   }
   .cn-card__body > .cn-why {
     grid-area: why;
+    align-self: start;
+  }
+  .cn-card__body > .cn-assist-wrap {
+    grid-area: screen;
     align-self: start;
   }
   .cn-card__body > .cn-decide {
@@ -828,8 +833,9 @@
   gap: 8px 12px;
   font-size: 14px;
 }
+/* empty, it takes no room but stays a live region (so its first words are announced) */
 .cn-act:empty {
-  display: none;
+  margin-top: -8px;
 }
 .cn-done {
   display: flex;
@@ -1020,6 +1026,62 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* what the model prepared (a campaign summary, what the ad shows): a quiet action, then the answer, flat inside
+   the card (two glass layers at most) */
+.cn-assist-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.cn-assist__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 14px;
+}
+.cn-assist__status:empty {
+  margin-top: -8px;
+}
+.cn-assist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: stretch;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 15px;
+}
+.cn-assist__text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cn-assist__text h4 {
+  margin: 6px 0 0;
+  font-weight: 400;
+}
+.cn-assist__summary {
+  font-size: 15px;
+}
+.cn-assist__btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* the model's warning about the ad: a clear notice above the decide buttons, words first, cobalt edge */
+.cn-warn {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--a);
+  border-radius: var(--radius);
+  font-size: 15px;
+  font-weight: 600;
 }
 
 /* the leads' next step */

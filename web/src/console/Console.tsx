@@ -44,6 +44,8 @@ import {
 import { useSaleActions } from "./requests/actions";
 import type { ActState } from "./requests/actions";
 import { ArtistPicker } from "./requests/ArtistView";
+import { useAssist } from "./requests/Assist";
+import type { Assist } from "./requests/Assist";
 import { SaleDetailPanel } from "./requests/Detail";
 import { describeUse, saleCategory, songArtist, songTitle } from "./requests/describe";
 import { LeadsSection } from "./requests/Leads";
@@ -347,6 +349,7 @@ export function SalesSection({
   handlers,
   gone,
   artist,
+  assist,
 }: {
   sales: Sale[] | null;
   /** The server's list stopped at SALES_LIMIT rows: there are older ones. */
@@ -362,6 +365,7 @@ export function SalesSection({
   handlers: DecideHandlers;
   gone: Set<string>;
   artist: string | null;
+  assist: Assist;
 }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState("");
@@ -532,6 +536,7 @@ export function SalesSection({
                 onRevoke={onRevoke}
                 handlers={handlers}
                 gone={gone.has(s.sale_id)}
+                assist={assist}
               />
             ))}
           </tbody>
@@ -567,6 +572,7 @@ function SaleRow({
   onRevoke,
   handlers,
   gone,
+  assist,
 }: {
   sale: Sale;
   isNew: boolean;
@@ -578,6 +584,7 @@ function SaleRow({
   onRevoke: (sale: Sale) => void;
   handlers: DecideHandlers;
   gone: boolean;
+  assist: Assist;
 }) {
   const use = describeUse(sale);
   const title = songTitle(sale, songs);
@@ -692,6 +699,7 @@ function SaleRow({
               onRevoke={onRevoke}
               handlers={handlers}
               gone={gone}
+              assist={assist}
             />
           </td>
         </tr>
@@ -846,6 +854,7 @@ export default function Console() {
   const { sales, pending, leads, summary, catalogue, lastOk, retry, retrying, refresh } = useConsoleData(source);
   const { fresh, announce } = useNewRows(sales.data);
   const { acts, run, send, cancel, apply, gone, note } = useSaleActions(source, refresh);
+  const assist = useAssist(source);
 
   // The artist filter lives in the address (?artist=INNA), so a reload or a shared link keeps it. The stage
   // (?stage=1) never filters.
@@ -990,6 +999,7 @@ export default function Console() {
             note={note}
             artist={artist}
             stage={stage}
+            assist={assist}
           />
 
           <LeadsSection
@@ -1000,6 +1010,7 @@ export default function Console() {
             retrying={retrying}
             songs={songs}
             artist={artist}
+            assist={assist}
           />
 
           {!stage && <TodaySection artist={artist} />}
@@ -1018,6 +1029,7 @@ export default function Console() {
             handlers={handlers}
             gone={gone}
             artist={artist}
+            assist={assist}
           />
 
           {!stage && (

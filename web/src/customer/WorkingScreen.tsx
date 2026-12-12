@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { megabytes, percent } from './format'
-import { MAX_CLIP_SECONDS, type Run, type SongView } from './model'
+import { clips, firstSeconds, megabytes, percent } from './format'
+import { MAX_CLIP_SECONDS, isJoined, type Run, type SongView } from './model'
 import { Notice, StatusChip, type Tone } from './ui'
 
 type StepState = 'done' | 'now' | 'next' | 'failed'
@@ -61,6 +61,18 @@ export default function WorkingScreen({
         { label: 'Citim clipul', state: matchState, detail: detected ?? undefined },
         { label: 'Alegem piesele', state: matchState, detail: matched ? count(total, 'piesă', 'piese') : undefined },
       ]
+  const up = run.upload
+  const uploading = run.phase === 'uploading'
+  const uploadDone = up !== null && !uploading && failedAt !== 'upload'
+  // Several clips: the server joins them once every byte has arrived, before it answers the upload.
+  const joined = isJoined(run.source)
+  if (joined) {
+    const sent = up !== null && up.total > 0 && up.loaded >= up.total
+    const joinState: StepState =
+      failedAt === 'upload' ? (sent ? 'failed' : 'next') : uploadDone ? 'done' : uploading && sent ? 'now' : 'next'
+    const parts = typeof run.parts === 'number' && run.parts > 1 ? run.parts : null
+    stages.unshift({ label: 'Lipim clipurile', state: joinState, detail: joinState === 'done' && parts ? clips(parts) : undefined })
+  }
   stages.push(
     { label: 'Tăiem pe frază', state: matched ? 'done' : 'next', detail: matched ? count(total, 'tăietură', 'tăieturi') : undefined },
     { label: 'Montăm pe bătăi', state: matched ? 'now' : 'next', detail: matched ? `${doneCount} din ${total} gata` : undefined },
@@ -68,11 +80,10 @@ export default function WorkingScreen({
   // After a failure, only what was done and the step that failed are shown: nothing reads as still coming.
   const shown = failed ? stages.filter((s) => s.state === 'done' || s.state === 'failed') : stages
 
-  const up = run.upload
-  const uploading = run.phase === 'uploading'
-  const uploadDone = up !== null && !uploading && failedAt !== 'upload'
   const seconds = run.source.type === 'clip' ? (run.source.seconds ?? null) : null
-  const longClip = seconds !== null && seconds > MAX_CLIP_SECONDS + 0.5
+  // The server's word wins (said on the upload); before it, the length read on the phone against the default limit.
+  const keptSeconds =
+    typeof run.uploadTrimmedTo === 'number' ? run.uploadTrimmedTo : seconds !== null && seconds > MAX_CLIP_SECONDS + 0.5 ? MAX_CLIP_SECONDS : null
 
   return (
     <main className="screen">
@@ -87,15 +98,25 @@ export default function WorkingScreen({
 
       <div className="pane">
         {up && (
-          <section className="panel" aria-label="Încărcarea clipului">
+          <section className="panel" aria-label={joined ? 'Încărcarea clipurilor' : 'Încărcarea clipului'}>
             <p className="row-between">
-              <span>{failedAt === 'upload' ? 'Încărcarea s-a oprit' : uploading ? 'Încărcăm clipul' : 'Clip încărcat'}</span>
+              <span>
+                {failedAt === 'upload'
+                  ? 'Încărcarea s-a oprit'
+                  : uploading
+                    ? joined
+                      ? 'Încărcăm clipurile'
+                      : 'Încărcăm clipul'
+                    : joined
+                      ? 'Clipuri încărcate'
+                      : 'Clip încărcat'}
+              </span>
               <span className="num">{uploadDone ? '100%' : percent(up.loaded, up.total)}</span>
             </p>
             <div
               className="bar"
               role="progressbar"
-              aria-label="Încărcarea clipului"
+              aria-label={joined ? 'Încărcarea clipurilor' : 'Încărcarea clipului'}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={uploadDone ? 100 : Math.floor((up.loaded / Math.max(1, up.total)) * 100)}
@@ -105,7 +126,7 @@ export default function WorkingScreen({
             <p className="label num">
               {megabytes(uploadDone ? up.total : up.loaded)} din {megabytes(up.total)}
             </p>
-            {filmed && longClip && <p className="label">Folosim primele {MAX_CLIP_SECONDS} secunde</p>}
+            {filmed && keptSeconds !== null && <p className="label">Folosim {firstSeconds(keptSeconds)}</p>}
           </section>
         )}
 
@@ -124,7 +145,10 @@ export default function WorkingScreen({
         )}
 
         {failed && (
-          <Notice tone="accent" title={failedAt === 'upload' ? 'Clipul nu s-a încărcat' : 'Nu am putut alege piesele'}>
+          <Notice
+            tone="accent"
+            title={failedAt === 'upload' ? (joined ? 'Clipurile nu s-au încărcat' : 'Clipul nu s-a încărcat') : 'Nu am putut alege piesele'}
+          >
             <p>{run.error ?? 'Serverul a răspuns cu o eroare. Încearcă din nou.'}</p>
           </Notice>
         )}

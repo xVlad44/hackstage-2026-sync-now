@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { licencePageUrl, licenceQrUrl, mediaUrl, videoUrlOf, type Sale } from '../api'
+import { licencePageUrl, licenceQrUrl, mediaUrl, videoUrlOf, type CaptionRequest, type Sale } from '../api'
 import { money } from './format'
 import type { Origin, SongView } from './model'
 import { Notice, focusHeading } from './ui'
 import VideoPlayer from './VideoPlayer'
 import { capitalise, duration, readDecision, refusalLine, saleExtras, type DecisionView } from './commerce/commerceApi'
 import { CreditLine } from './commerce/parts'
+import PostText from './commerce/PostText'
 import { useSaleWatch, type SaleWatch } from './commerce/useSaleWatch'
 import './commerce/commerce.css'
 
@@ -62,7 +63,11 @@ export default function OutcomeScreen({
   onPickAnother,
   onRestart,
   onSale,
+  postText = null,
 }: {
+  /** What "Scrie textul postării" sends besides the song: the account, the category in force, what the model saw in
+   *  the clip and the customer's words; null when the text is not offered. */
+  postText?: Omit<CaptionRequest, 'song_id'> | null
   sale: Sale
   song: SongView | null
   categoryLabel: string
@@ -123,7 +128,7 @@ export default function OutcomeScreen({
       view = <DraftView key="revoked" {...common} video={null} revoked origin={origin} />
       break
     default:
-      view = <DraftView key="draft" {...common} video={video} revoked={false} origin={origin} />
+      view = <DraftView key="draft" {...common} video={video} revoked={false} origin={origin} postText={postText} />
   }
 
   return (
@@ -329,7 +334,13 @@ function DraftView({
   video,
   revoked,
   origin,
-}: ViewProps & { video: string | null; revoked: boolean; origin: Origin | null }) {
+  postText = null,
+}: ViewProps & {
+  video: string | null
+  revoked: boolean
+  origin: Origin | null
+  postText?: Omit<CaptionRequest, 'song_id'> | null
+}) {
   const [qrFailed, setQrFailed] = useState(false)
   const id = sale.licence_id
   const fileName = `sync-now-${id ?? sale.sale_id}-montaj-de-proba.mp4`
@@ -360,6 +371,8 @@ function DraftView({
             <VideoPlayer src={video} title={title} autoTry={0} />
           </div>
         )}
+
+        {postText && !revoked && <PostText key={sale.sale_id} request={{ ...postText, song_id: sale.song_id }} />}
 
         <section className="panel licence" aria-label="Draftul de licență">
           <p className="label">Număr draft</p>

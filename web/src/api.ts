@@ -50,6 +50,11 @@ export interface RenderResult {
   shots?: Shot[]
   elapsed_s?: number | null
   error: string | null
+  /** How the edit was made: "onetake" (cuts from the liveliest parts of one take) or "multishot" (the clip's own
+   *  shot changes moved onto beats). */
+  mode?: string | null
+  /** False when the montage was rendered without its end card. */
+  end_card?: boolean | null
 }
 
 /** Shape 4. */
@@ -67,6 +72,8 @@ export interface MatchCandidate {
   /** The one reason to show first (added 12 Dec); `reasons_more` are the measured ones, shown on demand. */
   reason_main?: string | null
   reasons_more?: string[] | null
+  /** The end card's two lines (the brand; "Muzică: artist, piesă"); null when the montage has none. */
+  end_card_lines?: string[] | null
 }
 
 export interface MatchResult {
@@ -87,6 +94,10 @@ export interface MatchAndRenderRequest {
   account_id?: string | null
   exclude_song_ids?: string[]
   nudge?: string | null
+  /** "Caută o piesă anume": the song the customer chose, cut and rendered as it is. */
+  song_ids?: string[]
+  /** The montage's length (15 or 30 s); absent: as long as the clip allows. */
+  target_length_s?: number
 }
 
 export interface RenderedCandidate extends MatchCandidate {
@@ -591,40 +602,44 @@ export interface UploadProgress {
 
 /** POST /api/clips (multipart `file`) with real upload progress. */
 export function uploadClip(
-  file: File | Blob,
+  file: File | Blob | (File | Blob)[],
   onProgress?: (p: UploadProgress) => void,
   signal?: AbortSignal,
 ): Promise<ClipUpload> {
-  const name = file instanceof File ? file.name : 'clip.mp4'
-  if (fetcher || isMock() || typeof XMLHttpRequest === 'undefined') {
+  // Several clips go in one request, one `file` part each, in the order chosen; the server joins them.
+  const files = Array.isArray(file) ? file : [file]
+  const size = files.reduce((n, f) => n + f.size, 0)
+  const formOf = (): FormData => {
     const form = new FormData()
-    form.append('file', file, name)
+    files.forEach((f, i) => form.append('file', f, f instanceof File ? f.name : `clip-${i + 1}.mp4`))
+    return form
+  }
+  if (fetcher || isMock() || typeof XMLHttpRequest === 'undefined') {
     // The mock (and tests) report progress themselves through this hook.
-    return withProgress(form, file.size, onProgress, signal)
+    return withProgress(formOf(), size, onProgress, signal)
   }
   return new Promise<ClipUpload>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', '/api/clips')
     xhr.responseType = 'text'
     xhr.upload.onprogress = (e) => {
-      if (onProgress) onProgress({ loaded: e.loaded, total: e.lengthComputable ? e.total : file.size })
+      if (onProgress) onProgress({ loaded: e.loaded, total: e.lengthComputable ? e.total : size })
     }
     xhr.onload = () => {
       let body: unknown = xhr.responseText
+      let json = true
       try {
-        body = JSON.parse(xhr.responseText)
+        body = xhr.responseText ? JSON.parse(xhr.responseText) : null
       } catch {
-        // keep text
+        json = false // keep text
       }
-      if (xhr.status >= 200 && xhr.status < 300) resolve(body as ClipUpload)
-      else reject(new ApiError(xhr.status, errorMessage(body, xhr.status), body))
+      if (xhr.status >= 200 && xhr.status < 300 && json) resolve(body as ClipUpload)
+      else reject(new ApiError(xhr.status, uploadErrorMessage(body, xhr.status, json), body))
     }
     xhr.onerror = () => reject(new ApiError(0, 'Încărcarea s-a întrerupt. Verifică legătura.', null))
     xhr.onabort = () => reject(new DOMException('Aborted', 'AbortError'))
     if (signal) signal.addEventListener('abort', () => xhr.abort(), { once: true })
-    const form = new FormData()
-    form.append('file', file, name)
-    xhr.send(form)
+    xhr.send(formOf())
   })
 }
 
@@ -645,14 +660,78 @@ async function withProgress(
   }
   const res = await f('/api/clips', init)
   const text = await res.text()
-  const body: unknown = text ? JSON.parse(text) : null
-  if (!res.ok) throw new ApiError(res.status, errorMessage(body, res.status), body)
+  let body: unknown = text
+  let json = true
+  try {
+    body = text ? JSON.parse(text) : null
+  } catch {
+    json = false
+  }
+  if (!res.ok || !json) throw new ApiError(res.status, uploadErrorMessage(body, res.status, json), body)
   onProgress?.({ loaded: size, total: size })
   return body as ClipUpload
 }
 
+/** An upload answer that is not JSON is a proxy's page (the https tunnel answers 413 above 100 MB). */
+function uploadErrorMessage(body: unknown, status: number, json: boolean): string {
+  // A gateway page means the laptop's server did not answer, not that the clip is too large.
+  if (!json && (status === 502 || status === 503 || status === 504)) return 'Serverul nu răspunde. Verifică legătura.'
+  if (!json || status === 413) return 'Clipul e prea mare pentru încărcare. Filmează mai scurt sau la o calitate mai mică.'
+  return errorMessage(body, status)
+}
+
+// ---- The text of the post (POST /api/assist/caption, added 12 Dec) ----
+
+export interface CaptionRequest {
+  account_id: string
+  song_id: string
+  /** The category in force. */
+  category: string | null
+  /** What the model saw in the clip, when the match said it. */
+  clip_summary?: string
+  /** The customer's own words, when typed. */
+  words?: string
+}
+
+export interface CaptionOption {
+  text: string
+  /** Each with its "#". */
+  hashtags: string[]
+}
+
+export interface CaptionResult {
+  captions: CaptionOption[]
+  /** "Muzică: artist, piesă"; null when not sent. */
+  credit: string | null
+  /** Who wrote the options, as the answer says it; null when not sent. */
+  writtenBy: string | null
+}
+
+/** Reads the caption answer: at most three options with text, hashtags with their "#", the credit as sent. */
+export function normaliseCaptions(raw: unknown): CaptionResult {
+  const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const list = Array.isArray(o.captions) ? o.captions : []
+  const captions = list
+    .map((c): CaptionOption | null => {
+      if (!c || typeof c !== 'object') return null
+      const r = c as Record<string, unknown>
+      const text = str(r.text)?.trim()
+      if (!text) return null
+      const tags = (Array.isArray(r.hashtags) ? r.hashtags : [])
+        .map((h) => (typeof h === 'string' ? h.trim().replace(/\s+/g, '') : ''))
+        .filter((h) => h && h !== '#')
+        .map((h) => (h.startsWith('#') ? h : `#${h}`))
+      return { text, hashtags: tags }
+    })
+    .filter((c): c is CaptionOption => c !== null)
+    .slice(0, 3)
+  return { captions, credit: str(o.credit)?.trim() || null, writtenBy: str(o.written_by)?.trim() || null }
+}
+
 export const api = {
   uploadClip,
+  caption: async (req: CaptionRequest, signal?: AbortSignal): Promise<CaptionResult> =>
+    normaliseCaptions(await request<unknown>('POST', '/api/assist/caption', req, signal)),
   match: (req: MatchRequest, signal?: AbortSignal) => request<MatchResult>('POST', '/api/match', req, signal),
   render: (req: RenderRequest, signal?: AbortSignal) => request<{ job_id: string }>('POST', '/api/render', req, signal),
   job: (jobId: string, signal?: AbortSignal) =>

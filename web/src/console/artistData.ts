@@ -333,6 +333,93 @@ export function parsePrice(text: string): number | null | undefined {
   return n >= PRICE_MIN && n <= PRICE_MAX ? n : undefined;
 }
 
+// ---------- the model's help (POST /api/assist/rules, POST /api/assist/screen/{sale_id}) ----------
+
+/** One change the model proposes for all of an artist's songs. `songs`: how many songs it applies to. */
+export interface ProposedChange {
+  category: string;
+  label: string;
+  from: Mode | "mixed";
+  to: Mode;
+  songs: number | null;
+}
+
+/** A proposal read from the artist's own words. Never applied by itself (`applied` is always false). */
+export interface RulesProposal {
+  changes: ProposedChange[];
+  unclear: string[];
+  summary: string | null;
+  written_by: string | null;
+}
+
+/** What the model saw in a request's ad. `checked: false`: no frame was sent (a face was found); `note` says so. */
+export interface AdLook {
+  checked: boolean;
+  summary: string | null;
+  seen_categories: string[];
+  warning: string | null;
+  note: string | null;
+  written_by: string | null;
+}
+
+export function readProposal(raw: unknown, cats: Category[] = []): RulesProposal {
+  const o = obj(raw) ?? {};
+  const changes: ProposedChange[] = [];
+  for (const c of list(o.changes, "changes")) {
+    const co = obj(c);
+    const category = str(co?.category);
+    const to = co?.to;
+    if (!co || !category || !isMode(to)) continue;
+    const from = co.from === "mixed" ? "mixed" : isMode(co.from) ? co.from : null;
+    if (from === to) continue;
+    changes.push({
+      category,
+      label: str(co.label) ?? cats.find((k) => k.id === category)?.label ?? category,
+      from: from ?? "mixed",
+      to,
+      songs: num(co.songs),
+    });
+  }
+  return {
+    changes,
+    unclear: list(o.unclear, "unclear").map(str).filter((u): u is string => u !== null),
+    summary: str(o.summary),
+    written_by: str(o.written_by),
+  };
+}
+
+export function readAdLook(raw: unknown): AdLook {
+  const o = obj(raw) ?? {};
+  const seen: string[] = [];
+  for (const c of list(o.seen_categories, "seen_categories")) {
+    const label = str(c) ?? str(obj(c)?.label) ?? str(obj(c)?.id);
+    if (label) seen.push(label);
+  }
+  return {
+    checked: o.checked !== false,
+    summary: str(o.summary),
+    seen_categories: seen,
+    warning: str(o.warning),
+    note: str(o.note),
+    written_by: str(o.written_by),
+  };
+}
+
+/** Whether the server has the model's help: true or false from GET /api/health (extras.routes_assist), null when
+ *  it does not say (then the page offers the help and hides it on a 404). */
+export function readAssistHealth(raw: unknown): boolean | null {
+  const extras = obj(obj(raw)?.extras);
+  if (!extras) return null;
+  const assist = obj(extras.routes_assist);
+  return assist ? assist.ok === true : false;
+}
+
+/** A 404 without an error code: the route itself is missing (an older server), not a missing record. */
+export const isMissingRoute = (e: unknown) => e instanceof ArtistApiError && e.status === 404 && e.code === null;
+
+/** The model's help can take up to 20 seconds. */
+const ASSIST_TIMEOUT_MS = 25_000;
+
 // ---------- HTTP (same origin) ----------
 
 export class ArtistApiError extends Error {
@@ -383,6 +470,12 @@ export interface ArtistSource {
   /** Takes a brand off the artist's list. */
   removeBrand(row: BrandRule, artist: string): Promise<void>;
   decide(saleId: string, decision: "approve" | "refuse", rememberBrand: boolean, artist: string): Promise<Decided>;
+  /** Whether the server has the model's help (null: it does not say). */
+  assistReady(): Promise<boolean | null>;
+  /** A proposal from the artist's own words; nothing is changed. */
+  proposeRules(artist: string, text: string, cats: Category[]): Promise<RulesProposal>;
+  /** What the model sees in a waiting request's ad. */
+  lookAtAd(saleId: string): Promise<AdLook>;
 }
 
 /** The body that removes a brand row: by account and artist, with the older shape's name and scope alongside. */
@@ -421,6 +514,77 @@ export const artistApiSource: ArtistSource = {
       await call("POST", `/api/sales/${encodeURIComponent(saleId)}/decision`, { decision, remember_brand: rememberBrand, by: "artist", artist }),
       saleId,
     ),
+  assistReady: async () => {
+    try {
+      return readAssistHealth(await call("GET", "/api/health"));
+    } catch {
+      return null;
+    }
+  },
+  proposeRules: async (artist, text, cats) => readProposal(await call("POST", "/api/assist/rules", { artist, text }, ASSIST_TIMEOUT_MS), cats),
+  lookAtAd: async (saleId) => readAdLook(await call("POST", `/api/assist/screen/${encodeURIComponent(saleId)}`, {}, ASSIST_TIMEOUT_MS)),
+};
+
+// ---------- the example's stand-in for the model (?mock=1): plain word matching, said so on screen ----------
+
+const fold = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+const MOCK_WORDS: { cat: string; re: RegExp }[] = [
+  { cat: "betting", re: /pariu|cazino|jocuri de noroc/ },
+  { cat: "politics", re: /politic/ },
+  { cat: "alcohol", re: /alcool|bere|vin\b|vinuri/ },
+  { cat: "tobacco", re: /tutun|vape|tigar/ },
+  { cat: "energy_drinks", re: /energizant/ },
+  { cat: "coffee", re: /cafe/ },
+  { cat: "fashion", re: /moda|haine/ },
+  { cat: "food", re: /mancare|restaurant/ },
+];
+
+/** The example's proposal: one sentence at a time, a category word and a rule word. */
+export function mockProposal(text: string, mine: RulesSong[], cats: Category[]): RulesProposal {
+  const changes: ProposedChange[] = [];
+  const unclear: string[] = [];
+  for (const sentence of text.split(/[.;\n]+/).map((x) => x.trim()).filter(Boolean)) {
+    const f = fold(sentence);
+    const to: Mode | null = /fara|niciodata|nu vreau|interzis/.test(f)
+      ? "refused"
+      : /acord|intreab|aprob/.test(f)
+        ? "approval"
+        : /orice|liber|automat|pot folosi/.test(f)
+          ? "auto"
+          : null;
+    const found = MOCK_WORDS.filter((w) => w.re.test(f));
+    if (!to || found.length === 0) {
+      unclear.push(sentence);
+      continue;
+    }
+    for (const w of found) {
+      if (changes.some((c) => c.category === w.cat)) continue;
+      const from = modeForAll(mine, w.cat);
+      if (from === to) continue;
+      changes.push({ category: w.cat, label: cats.find((c) => c.id === w.cat)?.label ?? w.cat, from, to, songs: mine.length });
+    }
+  }
+  const n = changes.length;
+  return {
+    changes,
+    unclear,
+    summary: n === 0 ? "Regulile tale sunt deja așa; nu e nimic de schimbat." : `Propun ${n} ${n === 1 ? "schimbare" : "schimbări"} pentru toate piesele tale.`,
+    written_by: "example",
+  };
+}
+
+const MOCK_LOOKS: Record<string, AdLook> = {
+  s_101: { checked: false, summary: null, seen_categories: [], warning: null, note: "În cadre apare o față, așa că niciun cadru nu a fost trimis.", written_by: "example" },
+  s_102: { checked: true, summary: "O sticlă de bere pe o masă de lemn, în lumină caldă.", seen_categories: ["Alcool"], warning: null, note: null, written_by: "example" },
+  s_103: {
+    checked: true,
+    summary: "Un telefon cu o aplicație de pariuri pe ecran, pe o masă.",
+    seen_categories: ["Pariuri și jocuri de noroc"],
+    warning: "Reclama arată o aplicație de pariuri: piesa ar apărea lângă jocuri de noroc.",
+    note: null,
+    written_by: "example",
+  },
 };
 
 // ---------- the example source (?mock=1): test songs and fictional brands only ----------
@@ -586,5 +750,15 @@ export function createArtistMockSource(): ArtistSource {
       happened.push({ credit: who, kind: "refused_by_decision", amount: 0 });
       return delay({ sale_id: saleId, status: "refused", licence_id: null, by: "artist", by_label: "Artistul, în consola lui" });
     },
+    assistReady: () => delay(true),
+    proposeRules: (artist, text) =>
+      new Promise((r) => setTimeout(() => r(mockProposal(text, songs.filter((s) => creditsInclude(s.artist, artist)), MOCK_CATEGORIES)), 1400)),
+    lookAtAd: (saleId) =>
+      new Promise((r) =>
+        setTimeout(
+          () => r(MOCK_LOOKS[saleId] ?? { checked: true, summary: "Un produs pe o masă, fără nimic sensibil.", seen_categories: [], warning: null, note: null, written_by: "example" }),
+          1600,
+        ),
+      ),
   };
 }

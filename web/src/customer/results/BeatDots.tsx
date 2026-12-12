@@ -13,10 +13,13 @@ export default function BeatDots({
   job,
   cut,
   playhead,
+  parts = null,
 }: {
   job: RenderResult | null
   cut: CutSpec | null
   playhead: Playhead
+  /** Several clips joined into one: how many. */
+  parts?: number | null
 }) {
   const marks = useMemo(() => cutMarks(job, cut), [job, cut])
   const [now, setNow] = useState(-1)
@@ -52,7 +55,7 @@ export default function BeatDots({
           />
         ))}
       </div>
-      <p className="label rs-beats-caption">{marksCaption(marks)}</p>
+      <p className="label rs-beats-caption">{marksCaption(marks, typeof job?.mode === 'string' ? job.mode : null, parts)}</p>
     </div>
   )
 }

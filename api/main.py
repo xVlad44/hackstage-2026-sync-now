@@ -155,7 +155,7 @@ except Exception as exc:  # noqa: BLE001 - the commerce half is written in paral
 
 # Routers added on 12 Dec, each written by its own builder: a half that fails to import is reported, not fatal.
 app.state.extras = {}
-for _name in ("routes_account", "routes_insights", "routes_detect"):
+for _name in ("routes_account", "routes_insights", "routes_detect", "routes_assist"):
     try:
         _mod = __import__(f"api.{_name}", fromlist=["router"])
         app.include_router(_mod.router)

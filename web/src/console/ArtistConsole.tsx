@@ -26,6 +26,7 @@ import {
   canRemember,
   countModes,
   createArtistMockSource,
+  isMissingRoute,
   modeForAll,
   modeOf,
   parsePrice,
@@ -37,10 +38,11 @@ import {
   waitingFor,
   ArtistApiError,
 } from "./artistData";
-import type { ArtistSource, BrandRule, Category, Mode, PendingSale, Rules, RulesSong, Today } from "./artistData";
+import type { AdLook, ArtistSource, BrandRule, Category, Mode, PendingSale, ProposedChange, Rules, RulesProposal, RulesSong, Today } from "./artistData";
 import { creditsInclude } from "./data";
 import { byLabel, fmtInt, fmtMoney, kindLabel, monthsLabel, platformLabel, plural, territoryLabel, videosLabel } from "./words";
 import { ClipPlayer } from "./requests/Clip";
+import { Busy } from "./sections/rulesParts";
 import { Board } from "./artist/Board";
 import type { MoveQuestion } from "./artist/Board";
 import { Mark } from "./artist/parts";
@@ -153,7 +155,16 @@ interface Undo {
 
 type Result<T> = { ok: true; value: T } | { ok: false; message: string };
 
-function useArtist(source: ArtistSource, artist: string | null) {
+/** The model's look at one request's ad, kept for the session. */
+type Look = { state: "busy" } | { state: "done"; look: AdLook } | { state: "failed"; message: string };
+
+/** What the model's answer for the rules panel turned into. */
+type Proposed = { ok: true; proposal: RulesProposal } | { ok: false; message: string } | { ok: false; missing: true };
+
+/** "Claude" for the model; the example's stand-in says it is one. */
+const byModel = (writtenBy: string | null) => writtenBy !== "example";
+
+function useArtist(source: ArtistSource, artist: string | null, example: boolean) {
   // the rules as read for one artist (the engine may keep only that artist's songs and brands)
   const [read, setRead] = useState<{ artist: string | null; rules: Rules } | null>(null);
   const rules = read && read.artist === artist ? read.rules : null;
@@ -169,6 +180,9 @@ function useArtist(source: ArtistSource, artist: string | null) {
   const [ruleNowRefused, setRuleNowRefused] = useState<ReadonlySet<string>>(() => new Set());
   const [undo, setUndo] = useState<Undo | null>(null);
   const [undoPaused, setUndoPaused] = useState(false);
+  // the model's help: null until /api/health says, false on an older server (or after a 404)
+  const [assist, setAssist] = useState<boolean | null>(null);
+  const [looks, setLooks] = useState<Record<string, Look>>({});
 
   const rulesRef = useRef<Rules | null>(null);
   rulesRef.current = rules;
@@ -256,6 +270,16 @@ function useArtist(source: ArtistSource, artist: string | null) {
       window.clearTimeout(timer);
     };
   }, [loadRules, source]);
+
+  useEffect(() => {
+    let alive = true;
+    void source.assistReady().then((ready) => {
+      if (alive) setAssist((now) => (now === false ? false : ready));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [source]);
 
   // another artist: read their rules at once
   useEffect(() => {
@@ -347,6 +371,10 @@ function useArtist(source: ArtistSource, artist: string | null) {
     busy,
     ruleNowRefused,
     undo,
+    assist,
+    looks,
+    example,
+    say,
     label,
     title,
     hold,
@@ -412,6 +440,63 @@ function useArtist(source: ArtistSource, artist: string | null) {
       });
       setUndo((cur) => (cur?.id === u.id ? null : cur));
       say(r.ok ? "Am pus la loc regulile de dinainte" : `Nu am putut anula tot: ${r.message}`);
+    },
+
+    /** The changes of a proposal, in one write for all the artist's songs, with the same undo as the board. */
+    applyChanges: async (changes: ProposedChange[]): Promise<boolean> => {
+      const cats = rulesRef.current?.categories ?? [];
+      const target: Record<string, Mode> = {};
+      for (const c of changes) if (cats.some((k) => k.id === c.category)) target[c.category] = c.to;
+      if (!artist || Object.keys(target).length === 0) return false;
+      const restore: Restore[] = [];
+      for (const s of songsOf(rulesRef.current?.songs ?? [], artist)) {
+        const back: Record<string, Mode> = {};
+        for (const [cat, to] of Object.entries(target)) if (modeOf(s, cat) !== to) back[cat] = modeOf(s, cat);
+        if (Object.keys(back).length) restore.push({ song_id: s.song_id, categories: back });
+      }
+      const r = await write("assist:apply", () => source.setAll(target, artist));
+      if (!r.ok) {
+        say(`Schimbările nu s-au salvat: ${r.message}`);
+        return false;
+      }
+      const n = Object.keys(target).length;
+      offerUndo(`Ai aplicat ${n} ${plural(n, "schimbare", "schimbări", "de schimbări")} la piesele tale`, restore);
+      return true;
+    },
+
+    /** Asks the model for a proposal from the artist's words. Changes nothing. */
+    proposeRules: async (text: string): Promise<Proposed> => {
+      if (!artist) return { ok: false, message: "Alege întâi un artist." };
+      try {
+        return { ok: true, proposal: await source.proposeRules(artist, text, rulesRef.current?.categories ?? []) };
+      } catch (e) {
+        if (isMissingRoute(e)) {
+          setAssist(false);
+          return { ok: false, missing: true };
+        }
+        return { ok: false, message: errText(e) };
+      }
+    },
+
+    /** What the model sees in a request's ad; asked only when the artist presses, kept for the session. */
+    lookAtAd: async (sale: PendingSale) => {
+      setLooks((m) => ({ ...m, [sale.sale_id]: { state: "busy" } }));
+      try {
+        const look = await source.lookAtAd(sale.sale_id);
+        setLooks((m) => ({ ...m, [sale.sale_id]: { state: "done", look } }));
+        say(look.checked ? (look.summary ?? "Descrierea reclamei a venit.") : (look.note ?? "Niciun cadru nu a fost trimis."), false);
+      } catch (e) {
+        if (isMissingRoute(e)) {
+          setAssist(false);
+          setLooks((m) => {
+            const next = { ...m };
+            delete next[sale.sale_id];
+            return next;
+          });
+          return;
+        }
+        setLooks((m) => ({ ...m, [sale.sale_id]: { state: "failed", message: errText(e) } }));
+      }
     },
 
     /** Resolves to null when saved, else the server's words. */
@@ -557,6 +642,8 @@ function RequestCard({ a, sale, onGone }: { a: Artist; sale: PendingSale; onGone
   const decide = async (kind: "approve" | "refuse") => {
     if ((await a.decide(sale, kind, on)) === "gone") onGone();
   };
+  const look = a.looks[sale.sale_id];
+  const warning = look?.state === "done" && look.look.checked ? look.look.warning : null;
   return (
     <article className="ac-req panel" aria-labelledby={`${id}-who`}>
       <figure className="ac-req-clip">
@@ -611,6 +698,7 @@ function RequestCard({ a, sale, onGone }: { a: Artist; sale: PendingSale; onGone
             <span>Regula ta pentru această categorie este acum Niciodată. Cererea se poate doar refuza.</span>
           </p>
         )}
+        {a.assist !== false && <AdLookBlock a={a} sale={sale} look={look} />}
         {tick && (
           <div className="ac-check">
             <input id={`${id}-tick`} type="checkbox" checked={remember} disabled={busy} aria-describedby={`${id}-tick-note`} onChange={(e) => setRemember(e.target.checked)} />
@@ -622,6 +710,7 @@ function RequestCard({ a, sale, onGone }: { a: Artist; sale: PendingSale; onGone
             </label>
           </div>
         )}
+        {warning && <p className="ac-look-warn">{warning}</p>}
         <div className="ac-req-actions">
           <button
             type="button"
@@ -638,6 +727,53 @@ function RequestCard({ a, sale, onGone }: { a: Artist; sale: PendingSale; onGone
         </div>
       </div>
     </article>
+  );
+}
+
+/** "Ce vede Claude în reclamă": asked only when the artist presses, then kept on the card for the session. */
+function AdLookBlock({ a, sale, look }: { a: Artist; sale: PendingSale; look: Look | undefined }) {
+  const ask = () => void a.lookAtAd(sale);
+  if (!look) {
+    return (
+      <button type="button" className="ac-link ac-look-ask" onClick={ask}>
+        Ce vede Claude în reclamă
+      </button>
+    );
+  }
+  if (look.state === "busy") {
+    return (
+      <p className="ac-look-busy" role="status">
+        <Busy /> {a.example ? "Citim reclama (exemplu, fără model)" : "Claude se uită la reclamă"}
+      </p>
+    );
+  }
+  if (look.state === "failed") {
+    return (
+      <div className="ac-look">
+        <p className="ac-look-error" role="alert">
+          {look.message}
+        </p>
+        <button type="button" className="ac-link" onClick={ask}>
+          Încearcă din nou
+        </button>
+      </div>
+    );
+  }
+  const l = look.look;
+  return (
+    <div className="ac-look" role="group" aria-label="Ce vede Claude în reclamă">
+      <p className="ac-look-label">Ce vede Claude în reclamă</p>
+      {l.checked ? (
+        <>
+          {l.summary && <p>{l.summary}</p>}
+          {l.seen_categories.length > 0 && <p>Categorii sensibile văzute: {l.seen_categories.join(", ")}</p>}
+          {!l.summary && l.seen_categories.length === 0 && <p>Nicio descriere pentru această reclamă.</p>}
+        </>
+      ) : (
+        <p>{l.note ?? "Niciun cadru nu a fost trimis."}</p>
+      )}
+      <p className="ac-look-by">{byModel(l.written_by) ? "Descriere scrisă de Claude din cadrele reclamei." : "Descriere de exemplu, scrisă fără model."}</p>
+    </div>
   );
 }
 
@@ -956,6 +1092,210 @@ function CopyAll({ a, song, mine, cats }: { a: Artist; song: RulesSong; mine: Ru
   );
 }
 
+const ASSIST_MAX = 400;
+const ASSIST_NEAR = 320;
+
+/** One proposed change in the board's words and shapes: "Pariuri: Doar cu acord → Niciodată, la 12 piese". */
+function ChangeRow({ c }: { c: ProposedChange }) {
+  return (
+    <li className="ac-proposal-row">
+      <span className="ac-proposal-cat">{c.label}:</span>
+      <span className="ac-proposal-modes">
+        <Mark mode={c.from} />
+        {c.from === "mixed" ? "reguli diferite" : MODE_LABEL[c.from]}
+        <span aria-hidden="true">→</span>
+        <span className="visually-hidden">devine</span>
+        <Mark mode={c.to} />
+        {MODE_LABEL[c.to]}
+      </span>
+      {c.songs !== null && <span className="ac-proposal-songs">la {songsWord(c.songs)}</span>}
+    </li>
+  );
+}
+
+/** "Spune regulile în cuvintele tale": the model reads the artist's words and proposes changes for all their songs.
+ *  Nothing changes until "Aplică schimbările", which saves in one write and offers the board's undo. */
+function AssistRules({ a }: { a: Artist }) {
+  const id = useId();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [answer, setAnswer] = useState<{ proposal: RulesProposal } | { message: string } | null>(null);
+  const [applying, setApplying] = useState(false);
+  const running = useRef(false);
+  const again = useRef<string | null>(null);
+  const alive = useRef(true);
+  const focusTo = useRef<"proposal" | "text" | "head" | null>(null);
+  const headRef = useRef<HTMLHeadingElement>(null);
+  const propRef = useRef<HTMLHeadingElement>(null);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(
+    () => () => {
+      alive.current = false;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const to = focusTo.current;
+    focusTo.current = null;
+    if (to === "proposal") propRef.current?.focus();
+    else if (to === "text") areaRef.current?.focus();
+    else if (to === "head") headRef.current?.focus();
+  }, [answer]);
+
+  // one request at a time: a second one waits for the first, then asks with the latest words
+  const run = async (words: string) => {
+    if (running.current) {
+      again.current = words;
+      return;
+    }
+    running.current = true;
+    setBusy(true);
+    setAnswer(null);
+    let next: string | null = words;
+    while (next !== null) {
+      again.current = null;
+      const r = await a.proposeRules(next);
+      if (!alive.current) return;
+      next = again.current;
+      if (next !== null) continue;
+      if (r.ok) {
+        focusTo.current = "proposal";
+        setAnswer({ proposal: r.proposal });
+        const n = r.proposal.changes.length;
+        a.say(`Propunere: ${r.proposal.summary ?? `${n} ${plural(n, "schimbare", "schimbări", "de schimbări")}`}`, false);
+      } else if ("message" in r) {
+        setAnswer({ message: r.message });
+      }
+    }
+    running.current = false;
+    setBusy(false);
+  };
+
+  const submit = () => {
+    const words = text.trim();
+    if (words) void run(words);
+  };
+
+  const dismiss = () => {
+    focusTo.current = "text";
+    setAnswer(null);
+  };
+
+  const apply = async (changes: ProposedChange[]) => {
+    setApplying(true);
+    const ok = await a.applyChanges(changes);
+    if (!alive.current) return;
+    setApplying(false);
+    if (ok) {
+      focusTo.current = "head";
+      setAnswer(null);
+    }
+  };
+
+  if (a.assist === false) return null;
+  const near = text.length >= ASSIST_NEAR;
+  const p = answer && "proposal" in answer ? answer.proposal : null;
+  return (
+    <section className="ac-assist panel" aria-labelledby={`${id}-h`}>
+      <h3 className="ac-assist-h" id={`${id}-h`} ref={headRef} tabIndex={-1}>
+        Spune regulile în cuvintele tale
+      </h3>
+      <form
+        className="ac-assist-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <label className="ac-assist-label" htmlFor={`${id}-t`}>
+          Scrie cum vrei să fie folosite piesele tale
+        </label>
+        <textarea
+          ref={areaRef}
+          id={`${id}-t`}
+          className="input ac-assist-text"
+          rows={3}
+          maxLength={ASSIST_MAX}
+          value={text}
+          aria-describedby={near ? `${id}-ex ${id}-n` : `${id}-ex`}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <div className="ac-assist-row">
+          <p className="ac-assist-ex" id={`${id}-ex`}>
+            De exemplu: Fără pariuri și fără politică. Alcoolul doar cu acordul meu. Cafenelele pot folosi orice.
+          </p>
+          {near && (
+            <p className="ac-assist-count" id={`${id}-n`}>
+              {text.length} din {ASSIST_MAX} de caractere
+            </p>
+          )}
+          <button type="submit" className="btn btn-secondary" disabled={busy || text.trim() === ""}>
+            Propune schimbările
+          </button>
+        </div>
+      </form>
+
+      {busy && (
+        <p className="ac-assist-busy" role="status">
+          <Busy /> {a.example ? "Citim regulile tale (exemplu, fără model)" : "Claude citește regulile tale"}
+        </p>
+      )}
+      {answer && "message" in answer && (
+        <p className="ac-assist-error" role="alert">
+          {answer.message}
+        </p>
+      )}
+      {p && (
+        <div
+          className="ac-proposal"
+          role="group"
+          aria-labelledby={`${id}-p`}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              dismiss();
+            }
+          }}
+        >
+          <h4 className="ac-proposal-h" id={`${id}-p`} ref={propRef} tabIndex={-1}>
+            Propunerea pentru piesele tale
+          </h4>
+          {p.summary && <p className="ac-proposal-sum">{p.summary}</p>}
+          {p.changes.length > 0 && (
+            <ul className="ac-proposal-list">
+              {p.changes.map((c) => (
+                <ChangeRow key={c.category} c={c} />
+              ))}
+            </ul>
+          )}
+          {p.unclear.length > 0 && <p className="ac-proposal-unclear">Nu am înțeles: {p.unclear.map((u) => `„${u}”`).join(", ")}</p>}
+          <p className="ac-proposal-by">
+            {byModel(p.written_by) ? "Propunere scrisă de Claude." : "Propunere de exemplu, scrisă fără model."} Nimic nu se schimbă până nu apeși Aplică.
+          </p>
+          <div className="ac-ask-btns">
+            {p.changes.length > 0 && (
+              <button type="button" className="btn btn-primary" disabled={applying} onClick={() => void apply(p.changes)}>
+                {applying ? "Aplicăm schimbările" : "Aplică schimbările"}
+              </button>
+            )}
+            <button type="button" className="btn btn-secondary" disabled={applying} onClick={dismiss}>
+              Renunță
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Songs({ a, rules, artist, mine, selected, onSelect }: { a: Artist; rules: Rules; artist: string; mine: RulesSong[]; selected: string; onSelect: (id: string) => void }) {
   const song = mine.find((s) => s.song_id === selected) ?? null;
   const id = song ? song.song_id : "all";
@@ -997,6 +1337,8 @@ function Songs({ a, rules, artist, mine, selected, onSelect }: { a: Artist; rule
       {mine.length === 0 ? (
         <p className="ac-down panel">Nicio piesă cu {artist} în catalog. Alege alt artist de sus.</p>
       ) : (
+        <>
+        <AssistRules a={a} />
         <div className="ac-grid">
           <SongList
             page={paging.page}
@@ -1050,6 +1392,7 @@ function Songs({ a, rules, artist, mine, selected, onSelect }: { a: Artist; rule
             {song && <CopyAll key={song.song_id} a={a} song={song} mine={mine} cats={cats} />}
           </section>
         </div>
+        </>
       )}
     </section>
   );
@@ -1066,7 +1409,7 @@ export default function ArtistConsole() {
   }, [mock]);
   const addr = useAddress();
   const artist = addr.artist;
-  const a = useArtist(source, artist);
+  const a = useArtist(source, artist, mock);
 
   const artists = a.catalogue?.artists ?? (a.rules ? artistsIn(a.rules.songs) : []);
   const mine = useMemo(() => (a.rules && artist ? songsOf(a.rules.songs, artist) : []), [a.rules, artist]);

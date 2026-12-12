@@ -13,7 +13,16 @@ export interface AccountState {
 /** What a run plays the songs over. A filmed clip may carry the customer's optional words. A rehearsed scene is a
  *  pre-loaded clip that carries the exact request body the engine built for it (`request`), sent unchanged. */
 export type Source =
-  | { type: 'clip'; file: File; brief?: string; /** length read on the phone before upload; null when unknown */ seconds?: number | null }
+  | {
+      type: 'clip'
+      /** The clip, or the first of several. */
+      file: File
+      /** Two to six clips the server joins into one, in the order chosen; absent for one clip. */
+      files?: File[]
+      brief?: string
+      /** length read on the phone before upload (the total for several); null when unknown */
+      seconds?: number | null
+    }
   | {
       type: 'preloaded'
       clipId: string
@@ -36,13 +45,31 @@ export interface RunSet {
   label: string | null
   /** Asked for with "Arată alte 3 piese": a fresh pick, never a saved run. */
   fresh: boolean
+  /** The montage length asked for (15 or 30 s); null: as long as the clip allows. */
+  target?: number | null
+  /** The clip's length as the answer gave it; null when unknown. */
+  clipLength?: number | null
+  /** What the set is, in words, for "Setul 3 din 3: aceleași piese, 30 s"; null for a set of new songs. */
+  note?: string | null
 }
 
 /** The "Arată alte 3 piese" action: idle, asking, failed (the set in view stays), or off with its sentence. */
 export interface MoreState {
   state: 'idle' | 'loading' | 'error' | 'done'
   message: string | null
+  /** What is being done while it loads ("Tăiem și montăm piesa aleasă"); null for the usual words. */
+  label?: string | null
 }
+
+/** "Durata montajului": as long as the clip, or 15 or 30 seconds. */
+export const LENGTHS: { value: string; label: string; seconds: number | null }[] = [
+  { value: 'clip', label: 'Cât clipul', seconds: null },
+  { value: '15', label: '15 s', seconds: 15 },
+  { value: '30', label: '30 s', seconds: 30 },
+]
+
+/** At most this many clips are joined into one montage. */
+export const MAX_CLIPS = 6
 
 export interface Run {
   source: Source
@@ -66,8 +93,19 @@ export interface Run {
   /** The set in view: the one "Alege piesa" uses. */
   view: number
   more: MoreState
+  /** "Caută o piesă anume": the customer's own song being cut, or why it could not be. */
+  pick: MoreState
   /** The body of the first pick, sent again (with the songs to leave out) for other songs. */
   request: MatchAndRenderRequest | null
+  /** The server kept only the first N seconds of the uploaded clip (said on the upload); null otherwise. */
+  uploadTrimmedTo?: number | null
+  /** Several clips: how many the server joined (`parts` on the upload answer); null when it did not say. */
+  parts?: number | null
+}
+
+/** A run of several clips (two to six chosen together). */
+export function isJoined(source: Source): boolean {
+  return source.type === 'clip' && Array.isArray(source.files) && source.files.length > 1
 }
 
 /** The run with set `i` in view. */
@@ -97,6 +135,11 @@ export const MIN_CLIP_SECONDS = 3
 // The server's default limit (SYNC_NOW_MAX_CLIP_S can lower it): a longer clip is used up to here. What was really
 // used comes back from the server as clip_trimmed_to_s, and the results screen shows that.
 export const MAX_CLIP_SECONDS = 60
+
+/** "Ștefan Bănică" and "stefan banica" match: lower case, no diacritics. */
+export function fold(s: string): string {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase('ro-RO')
+}
 
 // ---- The artist's rule for a song in a category (GET /api/catalogue) ----
 

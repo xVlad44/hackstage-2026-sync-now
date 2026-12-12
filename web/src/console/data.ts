@@ -104,6 +104,26 @@ export interface Summary {
   bySong: Record<string, SongCount> | null;
 }
 
+/** POST /api/assist/lead-brief/{sale_id}: a summary of a big campaign for the partnerships team. */
+export interface LeadBrief {
+  summary: string | null;
+  points: string[];
+  questions: string[];
+  note: string | null;
+  writtenBy: string | null;
+}
+
+/** POST /api/assist/screen/{sale_id}: what the model sees in the ad's frames. */
+export interface AdScreen {
+  summary: string | null;
+  /** Sensitive categories seen in the frames: an id, a Romanian label, or both. */
+  seen: { id: string | null; label: string | null }[];
+  warning: string | null;
+  /** false: the frames were not looked at (`note` says why). */
+  checked: boolean | null;
+  note: string | null;
+}
+
 export interface CatalogueSong {
   song_id: string;
   title: string | null;
@@ -429,6 +449,37 @@ export function readCatalogue(raw: unknown): CatalogueSong[] {
   return out;
 }
 
+export function readLeadBrief(raw: unknown): LeadBrief {
+  const o = obj(raw);
+  const b = obj(o?.brief) ?? o;
+  return {
+    summary: b ? str(b.summary) : null,
+    points: (b ? strList(b.points) : null) ?? [],
+    questions: (b ? strList(b.questions) : null) ?? [],
+    note: (o ? str(o.note) : null) ?? (b ? str(b.note) : null),
+    writtenBy: o ? str(o.written_by) : null,
+  };
+}
+
+export function readAdScreen(raw: unknown): AdScreen {
+  const o = obj(raw);
+  const s = obj(o?.screen) ?? o;
+  const seen: AdScreen["seen"] = [];
+  const list0 = s && Array.isArray(s.seen_categories) ? (s.seen_categories as unknown[]) : [];
+  for (const v of list0) {
+    if (typeof v === "string" && v.trim()) seen.push({ id: v, label: null });
+    const io = obj(v);
+    if (io && (str(io.id) || str(io.label))) seen.push({ id: str(io.id) ?? str(io.category), label: str(io.label) });
+  }
+  return {
+    summary: s ? str(s.summary) : null,
+    seen,
+    warning: s ? str(s.warning) : null,
+    checked: s ? bool(s.checked) : null,
+    note: (s ? str(s.note) : null) ?? (o ? str(o.note) : null),
+  };
+}
+
 // ---------- artists (the console's artist view) ----------
 // A song's credit can name several artists ("Carla's Dreams x INNA", "Vanotek feat. Eneli"). The artist view
 // lists each name once and keeps a song when its credit names that artist, ignoring case and accents (the same
@@ -571,7 +622,14 @@ export interface Source {
   decide(saleId: string, decision: Decision, rememberBrand: boolean): Promise<Sale | null>;
   /** POST /api/sales/{sale_id}/revoke, by the label. */
   revoke(saleId: string): Promise<Sale | null>;
+  /** POST /api/assist/lead-brief/{sale_id}. Up to ~20 s. 404 on an older server; 503 with a Romanian message. */
+  leadBrief(saleId: string): Promise<LeadBrief>;
+  /** POST /api/assist/screen/{sale_id}. Up to ~20 s. 404 on an older server; 503 with a Romanian message. */
+  screenAd(saleId: string): Promise<AdScreen>;
 }
+
+/** The model can take up to 20 seconds; a little more before the console gives up. */
+const ASSIST_MS = 25_000;
 
 const salePath = (id: string) => `/api/sales/${encodeURIComponent(id)}`;
 
@@ -589,6 +647,8 @@ export const apiSource: Source = {
     readSaleDetail(await postJson(`${salePath(id)}/decision`, { decision, remember_brand: rememberBrand, by: "label" }))
       .sale,
   revoke: async (id) => readSaleDetail(await postJson(`${salePath(id)}/revoke`, { by: "label" })).sale,
+  leadBrief: async (id) => readLeadBrief(await postJson(`/api/assist/lead-brief/${encodeURIComponent(id)}`, {}, ASSIST_MS)),
+  screenAd: async (id) => readAdScreen(await postJson(`/api/assist/screen/${encodeURIComponent(id)}`, {}, ASSIST_MS)),
 };
 
 // ---------- derived figures (used when /api/summary leaves a field out) ----------
@@ -931,6 +991,45 @@ export function createMockSource(opts: MockOptions = {}): Source {
         mockEvent("revoked", at, "label", `Draftul ${String(row.licence_id)} a fost retras de casa de discuri.`),
       ]);
       return delay(readSale(find(id)), 600);
+    },
+    leadBrief: async (id) => {
+      if (opts.failWrites) return fail();
+      const row = find(id);
+      const name = String(row.customer_name);
+      const reasons = Array.isArray(row.lead_reasons) ? (row.lead_reasons as unknown[]).map(String) : [];
+      return delay(
+        readLeadBrief({
+          brief: {
+            summary: `${name} cere piesa ${String(row.song_title)} pentru o campanie peste pragul unei cereri directe. Echipa stabilește oferta.`,
+            points: reasons.length ? reasons : ["Cererea e peste pragul unei cereri directe (prag exemplu)."],
+            questions: ["Pe ce perioadă rulează campania?", "Ce buget de promovare plătită are campania?"],
+          },
+          note: "Rezumat pregătit pentru echipa de parteneriate. Nimic nu a fost trimis.",
+          written_by: "claude",
+        }),
+        1800,
+      );
+    },
+    screenAd: async (id) => {
+      if (opts.failWrites) return fail();
+      const row = find(id);
+      const betting = row.category === "betting";
+      return delay(
+        readAdScreen(
+          row.video_url
+            ? {
+                summary: betting
+                  ? "Un ecran cu o ruletă și jetoane, fără persoane; textul din cadru promite câștiguri."
+                  : "Un produs pe o masă, în lumină caldă, fără persoane.",
+                seen_categories: betting ? [{ id: "betting", label: "Pariuri și jocuri de noroc" }] : [],
+                warning: betting ? "Reclama arată jocuri de noroc: verifică regula artistului înainte să aprobi." : null,
+                checked: true,
+                note: null,
+              }
+            : { summary: null, seen_categories: [], warning: null, checked: false, note: "Cererea nu are montaj, nu avem cadre de privit." },
+        ),
+        1600,
+      );
     },
   };
 }

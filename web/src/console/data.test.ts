@@ -6,8 +6,10 @@ import {
   deriveSummary,
   eventsFromSale,
   mergeSummary,
+  readAdScreen,
   readCatalogue,
   readEvents,
+  readLeadBrief,
   readSaleDetail,
   readSales,
   readSummary,
@@ -139,6 +141,16 @@ describe("console data readers", () => {
     expect(steps.find((e) => e.kind === "draft_issued")?.by).toBe("artist");
     const [r] = readSales([{ ...sale, licence_id: null, status: "refused", refusal_reason: "Refuzat: fără pariuri", decision: null }]);
     expect(r && eventsFromSale(r).map((e) => [e.kind, e.by])).toEqual([["requested", "brand"], ["refused", "rules"]]);
+  });
+
+  it("reads the model's campaign summary and ad description, missing fields and all", () => {
+    const b = readLeadBrief({ brief: { summary: "Rezumat.", points: ["a", 2], questions: null }, note: "Nimic nu a fost trimis.", written_by: "claude" });
+    expect(b).toEqual({ summary: "Rezumat.", points: ["a", "2"], questions: [], note: "Nimic nu a fost trimis.", writtenBy: "claude" });
+    expect(readLeadBrief(null)).toEqual({ summary: null, points: [], questions: [], note: null, writtenBy: null });
+    const sc = readAdScreen({ summary: "O ruletă.", seen_categories: ["betting", { id: "alcohol", label: "Alcool" }, 3], warning: "Verifică.", checked: true });
+    expect(sc.seen).toEqual([{ id: "betting", label: null }, { id: "alcohol", label: "Alcool" }]);
+    expect(sc.warning).toBe("Verifică.");
+    expect(readAdScreen({ checked: false, note: "Fără cadre." })).toMatchObject({ checked: false, note: "Fără cadre.", seen: [] });
   });
 
   it("counts customer kinds over every row given, any date", () => {
