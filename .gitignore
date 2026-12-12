@@ -1,0 +1,12 @@
+# media, the organiser's files and anything generated never go into git (Art. 9.3, 9.4)
+data/
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+web/dist/
+.DS_Store
