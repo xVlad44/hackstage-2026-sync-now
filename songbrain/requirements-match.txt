@@ -1,0 +1,7 @@
+# songbrain.match / songbrain.llm
+anthropic          # optional model call (only with ANTHROPIC_API_KEY)
+python-dotenv      # loads .env
+numpy
+opencv-python      # decoding sampled frames
+scikit-image       # bundled LBP frontal-face cascade for the face guard (OpenCV 5 wheels ship no Haar cascades)
+# ffmpeg / ffprobe on PATH: frame sampling and the duration fallback

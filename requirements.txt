@@ -27,3 +27,4 @@ scenedetect>=0.6
 
 # tests
 pytest>=8.0
+scikit-image

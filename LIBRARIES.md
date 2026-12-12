@@ -12,4 +12,6 @@ The submission has to list every library, dataset and AI tool, and what was AI-a
 | Jinja2 | api | The draft licence page |
 | segno | api | QR code for the licence page |
 | SQLite (Python standard library) | api | Sales |
+| Claude API through the `anthropic` Python SDK (optional, off without a key) | songbrain/llm.py | Richer match reasons from the brief, song data and clip frames. Not called so far |
+| OpenCV, scikit-image | songbrain, sync | Reading frames; a face check that stops frames with a person being sent to a model |
 | ElevenLabs forced alignment (optional, off without a key) | songbrain/lyrics.py | Word timings from lyrics. Not used so far |
