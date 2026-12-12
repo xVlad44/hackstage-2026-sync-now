@@ -591,3 +591,10 @@ def test_spa_fallback(client, tmp_path, monkeypatch):
     r = client.get("/api/does-not-exist")
     assert r.status_code == 404 and "id=root" not in r.text
     assert client.get("/media/renders/none.mp4").status_code == 404
+
+
+def test_a_named_preloaded_clip_of_real_footage_is_shown_to_the_picker_and_a_test_pattern_is_not():
+    from api import routes_media as rm
+
+    assert "un_singur_cadru.mp4" in rm.STAND_IN_CLIPS and "trei_cadre.mp4" in rm.STAND_IN_CLIPS
+    assert "doza_de_suc.mp4" not in rm.STAND_IN_CLIPS

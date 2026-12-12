@@ -335,6 +335,10 @@ class MatchAndRenderBody(MatchBody):
     output: dict[str, Any] | None = None
 
 
+# Pre-loaded clips made by tools/make_test_media.py: test patterns, never shown to the picker.
+STAND_IN_CLIPS = {"un_singur_cadru.mp4", "trei_cadre.mp4"}
+
+
 def _brief(text: str | None) -> str | None:
     text = (text or "").strip()
     return text or None
@@ -385,7 +389,11 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
     t0 = time.perf_counter()
     # With a model configured the matcher asks it once, here, before any render starts (SYNC_NOW_PICK).
     kind = customer_kind_id(body.customer_kind)
-    result = run_match(brief, None if used_preloaded else clip, kind, clip_length, body.category)
+    # The picker sees the customer's own clip. A pre-loaded clip is shown to it only when the request names one
+    # that is real footage; the generated test patterns are stand-ins for a typed brief and tell it nothing.
+    named = (body.preloaded or "").strip()
+    show_clip = not used_preloaded or (bool(named) and Path(clip).name not in STAND_IN_CLIPS)
+    result = run_match(brief, clip if show_clip else None, kind, clip_length, body.category)
     picked = result.pop("explain", None)
     match_s = round(time.perf_counter() - t0, 3)
     for cand in result["candidates"]:
