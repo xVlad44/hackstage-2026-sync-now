@@ -375,9 +375,9 @@ def match_and_render(body: MatchAndRenderBody) -> dict:
     """One call for the phone: match, then start a render for every candidate at once (decision 3)."""
     brief = _brief(body.brief)
     clip = resolve_clip(body.clip_id, body.clip_path)
-    if not brief and not clip:
-        raise HTTPException(422, "send a brief, a clip_id or a clip_path")
-    used_preloaded = clip is None
+    if not brief and not clip and not (body.preloaded or "").strip():
+        raise HTTPException(422, "send a brief, a clip_id, a clip_path or a pre-loaded clip's name")
+    used_preloaded = clip is None  # a pre-loaded clip named in the request also works with no brief
     if used_preloaded:
         clip = pick_preloaded(body.preloaded)  # decision 7: a typed brief plays over a pre-loaded clip
     load_seat("sync.render", "render")  # fail fast, before the match, when the renderer is missing

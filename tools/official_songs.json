@@ -43,12 +43,16 @@
       "tier": "new_release",
       "rights": "clear",
       "notes": {
-        "language": null,
+        "language": "ro",
         "genre": null,
-        "lyric_mood": [],
-        "theme": null,
+        "lyric_mood": [
+          "jucăuș",
+          "îndrăgostit",
+          "nerăbdător"
+        ],
+        "theme": "despre o atracție jucăușă, o iubire nemărturisită și dorința de a fi împreună",
         "flags": [],
-        "basis": "title"
+        "basis": "captions"
       }
     },
     {
@@ -126,10 +130,14 @@
       "notes": {
         "language": "en",
         "genre": null,
-        "lyric_mood": [],
-        "theme": null,
+        "lyric_mood": [
+          "neliniștit",
+          "trist",
+          "îndrăgostit"
+        ],
+        "theme": "despre așteptarea neliniștită a unui iubit plecat care poate nu se mai întoarce",
         "flags": [],
-        "basis": "title"
+        "basis": "captions"
       }
     },
     {
@@ -154,10 +162,14 @@
       "notes": {
         "language": "ro",
         "genre": null,
-        "lyric_mood": [],
-        "theme": null,
+        "lyric_mood": [
+          "trist",
+          "amar",
+          "rănit"
+        ],
+        "theme": "despre o despărțire dureroasă după o relație plină de certuri",
         "flags": [],
-        "basis": "title"
+        "basis": "captions"
       }
     },
     {
@@ -182,10 +194,16 @@
       "notes": {
         "language": "en",
         "genre": "pop, dance",
-        "lyric_mood": [],
-        "theme": null,
-        "flags": [],
-        "basis": "title"
+        "lyric_mood": [
+          "petrecere",
+          "îndrăzneț",
+          "provocator"
+        ],
+        "theme": "despre o petrecere cu băutură și o atitudine rebelă, periculoasă pentru băieți",
+        "flags": [
+          "alcohol"
+        ],
+        "basis": "captions"
       }
     },
     {
@@ -247,10 +265,14 @@
       "notes": {
         "language": "en",
         "genre": null,
-        "lyric_mood": [],
-        "theme": null,
+        "lyric_mood": [
+          "trist",
+          "singuratic",
+          "frustrat"
+        ],
+        "theme": "despre singurătate, o așteptare lungă și reproșuri într-o relație care nu merge",
         "flags": [],
-        "basis": "title"
+        "basis": "captions"
       }
     },
     {
@@ -259,7 +281,7 @@
       "tier": "hit",
       "rights": "clear",
       "notes": {
-        "language": null,
+        "language": "ar",
         "genre": "pop, dance",
         "lyric_mood": [],
         "theme": null,
@@ -275,10 +297,14 @@
       "notes": {
         "language": "en",
         "genre": "pop, dance",
-        "lyric_mood": [],
-        "theme": null,
+        "lyric_mood": [
+          "îndrăgostit",
+          "jucăuș",
+          "petrecere"
+        ],
+        "theme": "despre îndrăgostirea de cineva văzut dansând și invitația la dans și petrecere",
         "flags": [],
-        "basis": "title"
+        "basis": "captions"
       }
     },
     {
@@ -309,10 +335,14 @@
       "notes": {
         "language": "en",
         "genre": "pop, dance",
-        "lyric_mood": [],
-        "theme": null,
+        "lyric_mood": [
+          "melancolic",
+          "trist",
+          "nostalgic"
+        ],
+        "theme": "despre o iubire care se destramă și dorința unei ultime nopți împreună",
         "flags": [],
-        "basis": "title"
+        "basis": "captions"
       }
     },
     {
@@ -516,109 +546,287 @@
       "song_id": "te-ascund-in-vise",
       "video_id": "CYzM6A-58c8",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": "pop",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "bebe",
       "video_id": "RZ8bvibsbqs",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "es",
+        "genre": "pop",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "loca",
       "video_id": "ViFoUYzcwg8",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en+es",
+        "genre": null,
+        "lyric_mood": [
+          "melancolic",
+          "pasional",
+          "obsesiv"
+        ],
+        "theme": "despre dorul obsesiv de cineva de care nu se poate desprinde",
+        "flags": [],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "locura",
       "video_id": "gmJVVeh_Wxo",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "es",
+        "genre": "pop, latin",
+        "lyric_mood": [
+          "petrecere",
+          "senzual",
+          "dezinhibat"
+        ],
+        "theme": "despre o noapte de petrecere fără limite care nu vrea să se termine",
+        "flags": [],
+        "basis": "captions"
+      }
     },
     {
       "song_id": "ca-sa-fii-fericit",
       "video_id": "IGhfo697s7o",
       "tier": "hit",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "dulce-simfonie",
       "video_id": "AQhqb6V6NNg",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "hello",
       "video_id": "BhR0NaZ7GPc",
       "tier": "new_release",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "dirty-diamonds",
       "video_id": "KA_nXAixeYM",
       "tier": "catalogue",
-      "rights": "to_check"
+      "rights": "to_check",
+      "notes": {
+        "language": "en",
+        "genre": null,
+        "lyric_mood": [
+          "încurajator",
+          "optimist",
+          "hotărât"
+        ],
+        "theme": "despre încurajarea de a trăi clipa și de a lupta mai departe",
+        "flags": [],
+        "basis": "captions"
+      }
     },
     {
       "song_id": "pretty-please",
       "video_id": "B3EY0sX6yEY",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": null,
+        "lyric_mood": [
+          "rugător",
+          "romantic",
+          "intim"
+        ],
+        "theme": "despre rugămintea ca cineva drag să mai rămână la sfârșitul nopții",
+        "flags": [],
+        "basis": "captions"
+      }
     },
     {
       "song_id": "warm-winds",
       "video_id": "SdZsq0Pe-Zk",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "infinity",
       "video_id": "l-jZgOAd7x8",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": "dance, house",
+        "lyric_mood": [
+          "romantic",
+          "visător",
+          "singuratic"
+        ],
+        "theme": "despre dorința de a iubi pe cineva care vine și pleacă mereu",
+        "flags": [],
+        "basis": "captions"
+      }
     },
     {
       "song_id": "higher",
       "video_id": "a2n-h1zKwRo",
       "tier": "new_release",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": "dance",
+        "lyric_mood": [
+          "obosit",
+          "hotărât",
+          "melancolic"
+        ],
+        "theme": "despre o relație epuizantă și decizia de a merge mai departe separat",
+        "flags": [],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "la-vida",
       "video_id": "ZNnaGhZ1njo",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "es",
+        "genre": "pop, latin",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "sa-mi-canti",
       "video_id": "6YtVPKBiruE",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "atat-de-noi",
       "video_id": "2p_C0UvJ_mc",
       "tier": "catalogue",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [
+          "romantic",
+          "senzual",
+          "intim"
+        ],
+        "theme": "despre doi îndrăgostiți care se dezbracă și își trăiesc iubirea fără regrete",
+        "flags": [
+          "sexual"
+        ],
+        "basis": "captions"
+      }
     },
     {
       "song_id": "indigo",
       "video_id": "yPtKgj6gj50",
       "tier": "new_release",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "ro",
+        "genre": null,
+        "lyric_mood": [
+          "melancolic",
+          "nostalgic",
+          "îndrăgostit"
+        ],
+        "theme": "despre dorul de un fost iubit, deși ea e acum cu altcineva",
+        "flags": [],
+        "basis": "lyrics"
+      }
     },
     {
       "song_id": "baila-conmigo",
       "video_id": "qhBqwfP5_vo",
       "tier": "catalogue",
-      "rights": "to_check"
+      "rights": "to_check",
+      "notes": {
+        "language": "es",
+        "genre": "pop",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     },
     {
       "song_id": "low-key",
       "video_id": "-nbTGNzAIC0",
       "tier": "new_release",
-      "rights": "clear"
+      "rights": "clear",
+      "notes": {
+        "language": "en",
+        "genre": "pop",
+        "lyric_mood": [],
+        "theme": null,
+        "flags": [],
+        "basis": "title"
+      }
     }
   ],
   "example_rules": {
@@ -633,5 +841,5 @@
     "artist_share": 0.2
   },
   "tempo_hint_note": "tempo_hint is a published tempo found on 12 Dec 2026 (search snippets: karaoke-version.com and chordu.com for Up, songbpm.com for 4 Camere). It only chooses the octave; the tempo itself comes from the audio.",
-  "notes_note": "notes are our own short descriptions written on 12 Dec 2026 from each official video's own text (description, credits, lyrics when the page has them); no lyrics are quoted. basis says what a note rests on. Nobody has checked them by ear."
+  "notes_note": "notes are our own short descriptions written on 12 Dec 2026 from each official video's own text (description, credits, lyrics when the page has them) or, where the page has no lyrics, from the video's automatic captions; nothing is quoted. basis says what a note rests on (lyrics, captions, description, title). Nobody has checked them by ear."
 }
