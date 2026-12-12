@@ -1497,10 +1497,13 @@ export default function ArtistConsole() {
 
       <header className="ac-head">
         <h1 className="ac-h1">Consola artistului{artist ? `: ${artist}` : ""}</h1>
-        <p className="ac-muted ac-live">
-          <span className={a.offline ? "ac-live-dot ac-live-dot--off" : "ac-live-dot"} aria-hidden="true" />
-          {mock ? "Date de exemplu, nu de la server" : a.offline ? "Fără legătură cu serverul. Încercăm din nou." : "Live"}
-        </p>
+        {/* No "Live" line while all is well: the page says something only when the data is an example or stale. */}
+        {(mock || a.offline) && (
+          <p className="ac-muted ac-live">
+            <span className="ac-live-dot ac-live-dot--off" aria-hidden="true" />
+            {mock ? "Date de exemplu, nu de la server" : "Fără legătură cu serverul. Încercăm din nou."}
+          </p>
+        )}
       </header>
 
       <Stats queue={queue} today={a.today} />

@@ -331,8 +331,9 @@
   font-weight: 600;
 }
 
+/* The number font, not the display one: Syne's wide, low digits read as squashed at this size. */
 .ac-stat-n {
-  font-family: var(--display);
+  font-family: var(--num);
   font-size: 24px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
