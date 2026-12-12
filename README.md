@@ -6,6 +6,8 @@ a draft licence. The label's console shows the sale, the split and what its arti
 
 What it is not: the licences are drafts, the prices are examples, and nothing here keeps a post live on a platform.
 
+Screens of the running build: [docs/screens](docs/screens/README.md).
+
 ## Architecture
 
 ```mermaid

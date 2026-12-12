@@ -8,6 +8,7 @@ Run:  .venv/bin/python tools/make_test_media.py
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -185,6 +186,12 @@ def make_clips() -> None:
         labels.append(f"[{i}:v]")
     ffmpeg([*inputs, "-filter_complex", f"{''.join(labels)}concat=n={len(shots)}:v=1:a=0[v]", "-map", "[v]",
             *enc, str(clips / "test_short_portrait.mp4")])
+
+    # Pre-loaded clips for the typed-brief path (CONTRACTS decision 7): copies of two test clips, named for the screen
+    pre = clips / "preloaded"
+    pre.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(clips / "test_onetake_portrait.mp4", pre / "un_singur_cadru.mp4")
+    shutil.copyfile(clips / "test_short_portrait.mp4", pre / "trei_cadre.mp4")
 
 
 def make_catalogue() -> None:
