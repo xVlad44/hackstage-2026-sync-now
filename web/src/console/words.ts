@@ -146,7 +146,7 @@ export function plural(n: number, one: string, few: string, many: string): strin
 
 export function videosLabel(n: number | null): string | null {
   if (n === null) return null;
-  return `${fmtInt(n)} ${plural(n, "videoclip", "videoclipuri", "de videoclipuri")}`;
+  return `${fmtInt(n)} ${plural(n, "clip", "clipuri", "de clipuri")}`;
 }
 
 export function monthsLabel(n: number | null): string | null {

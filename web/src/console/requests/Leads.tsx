@@ -30,8 +30,8 @@ export function LeadsSection({
     <section className="cn-section" aria-labelledby="cn-leads-h">
       <h2 id="cn-leads-h">Campanii mari, pregătite pentru echipa de parteneriate</h2>
       <p className="cn-sub">
-        Cereri peste pragul unei cereri directe (prag exemplu): promovare plătită global, multe videoclipuri sau
-        artistul în campanie. Nu primesc preț exemplu și nici draft automat.
+        Cereri peste limita unei cereri directe (limite exemplu): folosire în toată lumea, buget mare de promovare,
+        multe clipuri sau artistul în reclamă. Nu primesc preț exemplu și nici draft automat.
         {items && n > 0 ? ` ${fmtInt(n)} ${plural(n, "campanie", "campanii", "de campanii")}${artist ? ` pentru piesele cu ${artist}` : ""}.` : ""}
       </p>
       <p className="cn-next">
@@ -51,7 +51,7 @@ export function LeadsSection({
       )}
       {items && n === 0 && (
         <Notice>
-          <p>Nicio campanie mare deocamdată. Apar aici cererile peste pragul unei cereri directe.</p>
+          <p>Nicio campanie mare deocamdată. Apar aici cererile peste limita unei cereri directe.</p>
         </Notice>
       )}
       {items && n > 0 && (

@@ -1098,7 +1098,7 @@ export default function ArtistConsole() {
         <h1 className="ac-h1">Consola artistului{artist ? `: ${artist}` : ""}</h1>
         <p className="ac-muted ac-live">
           <span className={a.offline ? "ac-live-dot ac-live-dot--off" : "ac-live-dot"} aria-hidden="true" />
-          {mock ? "Date de exemplu, nu de la server" : a.offline ? "Fără legătură cu serverul. Încercăm din nou." : "Live, cererile se verifică la fiecare 2 secunde"}
+          {mock ? "Date de exemplu, nu de la server" : a.offline ? "Fără legătură cu serverul. Încercăm din nou." : "Live"}
         </p>
       </header>
 

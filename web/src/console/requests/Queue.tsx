@@ -95,9 +95,10 @@ export function QueueSection({
     return () => window.clearTimeout(t);
   }, [shownNote]);
 
-  // Oldest first, like an inbox; on the stage the newest first.
+  // Oldest first, like an inbox; on the stage the newest first, and without the seeded example rows: the
+  // projector shows only what the room just did.
   const sorted = items
-    ? [...items].sort((a, b) => {
+    ? (stage ? items.filter((s) => !s.seed) : [...items]).sort((a, b) => {
         const d = (a.created_at ?? "").localeCompare(b.created_at ?? "");
         return stage ? -d : d;
       })
