@@ -147,6 +147,8 @@ Finder is open on the `handin` folder with `sync-now-prezentare.pdf` selected. T
 ### Claude · 02:52
 
 - ran: Refresh the AI chat export up to now with the rude word masked, scan it, push it, and gather what the form needs: the tools list, file sizes and the length of the description
+- ran: Find where the refreshed export still mentions the removed sentence [removed]
+- ran: Mask the remaining line in the export, regenerate it, scan again and push
 
 
 ---

@@ -373,7 +373,7 @@ The copy I published to claude.ai by mistake is still there, private to your acc
 
 ### Vlad · 14:44
 
-> i picked them. go fast unlimited agents. [removed]
+> i picked them. go fast unlimited agents. i have [removed] ready on usage so dont worry about that
 
 ### Claude · 14:44
 

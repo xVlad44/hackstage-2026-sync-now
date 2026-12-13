@@ -1557,7 +1557,7 @@ On it: a Fable agent is redesigning the deck in the film's look (the part you li
 
 The AI export is in the repo and the Fable redesign of the deck is running; nothing has been submitted anywhere, since that's the captain's step.
 
-**AI chat export:** public at `docs/ai-history/` in three parts, linked from the README table. As you chose, on top of the earlier redactions I masked the word in your Gemini prompt, cut the sentence about more Claude accounts and left out the organisers' e-mail. I scanned the public copy before pushing (no e-mail, address, key, surname or user path) and checked on GitHub that it renders. The export goes stale as we keep working, so it needs one more refresh and commit before 10:05.
+**AI chat export:** public at `docs/ai-history/` in three parts, linked from the README table. As you chose, on top of the earlier redactions I masked the word in your Gemini prompt, cut the sentence [removed] and left out the organisers' e-mail. I scanned the public copy before pushing (no e-mail, address, key, surname or user path) and checked on GitHub that it renders. The export goes stale as we keep working, so it needs one more refresh and commit before 10:05.
 
 **Repo as the whole hand-in:** the README now opens with the film teaser and one table: film, presentation PDF, live build, description, AI conversation history. The PDF in the repo is still the version you called sloppy until the new one lands.
 
