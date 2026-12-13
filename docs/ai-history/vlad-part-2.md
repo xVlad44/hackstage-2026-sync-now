@@ -1,6 +1,6 @@
-# SYNC NOW: AI conversation history, part 2 of 3
+# SYNC NOW: AI conversation history, part 2 of 4
 
-Vlad's Claude Code window, Saturday 12 December 13:47 to Saturday 12 December 17:57 (Bucharest time). [What this is and what was left out](README.md). [part 1](vlad-part-1.md) · part 2 · [part 3](vlad-part-3.md)
+Vlad's Claude Code window, Saturday 12 December 13:47 to Saturday 12 December 17:57 (Bucharest time). [What this is and what was left out](README.md). [part 1](vlad-part-1.md) · part 2 · [part 3](vlad-part-3.md) · [part 4](vlad-part-4.md)
 
 ## Saturday 12 December 2026
 
@@ -1684,4 +1684,4 @@ The app is getting exactly that prepared step now: the phone side is written, th
 
 ---
 
-[part 1](vlad-part-1.md) · part 2 · [part 3](vlad-part-3.md)
+[part 1](vlad-part-1.md) · part 2 · [part 3](vlad-part-3.md) · [part 4](vlad-part-4.md)

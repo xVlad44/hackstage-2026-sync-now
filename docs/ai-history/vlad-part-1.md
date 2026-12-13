@@ -1,6 +1,6 @@
-# SYNC NOW: AI conversation history, part 1 of 3
+# SYNC NOW: AI conversation history, part 1 of 4
 
-Vlad's Claude Code window, Saturday 12 December 10:00 to Saturday 12 December 13:34 (Bucharest time). [What this is and what was left out](README.md). part 1 · [part 2](vlad-part-2.md) · [part 3](vlad-part-3.md)
+Vlad's Claude Code window, Saturday 12 December 10:00 to Saturday 12 December 13:34 (Bucharest time). [What this is and what was left out](README.md). part 1 · [part 2](vlad-part-2.md) · [part 3](vlad-part-3.md) · [part 4](vlad-part-4.md)
 
 ## Saturday 12 December 2026
 
@@ -1558,4 +1558,4 @@ A pinned result is a saved earlier run. If a juror asks whether it is live, say 
 
 ---
 
-part 1 · [part 2](vlad-part-2.md) · [part 3](vlad-part-3.md)
+part 1 · [part 2](vlad-part-2.md) · [part 3](vlad-part-3.md) · [part 4](vlad-part-4.md)
